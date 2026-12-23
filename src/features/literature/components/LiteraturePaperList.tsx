@@ -1,0 +1,2440 @@
+import clsx from 'clsx';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
+import {
+  ArrowUpDown,
+  BookOpenText,
+  Check,
+  ChevronDown,
+  ExternalLink,
+  FilePlus2,
+  FileText,
+  Filter,
+  FolderInput,
+  GripVertical,
+  Languages,
+  NotebookText,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Star,
+  Tag,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useAppLocale, useLocaleText } from '../../../i18n/uiLanguage';
+import { useWheelScrollDelegate } from '../../../hooks/useWheelScrollDelegate';
+import type {
+  ListPapersRequest,
+  LiteratureCategory,
+  LiteraturePaper,
+  LiteratureTag,
+} from '../../../types/library';
+import type { CustomLibraryColumn, LibraryColumnKey, PdfReadingHeatmap } from '../../../types/reader';
+import {
+  collectCustomColumnOptionPool,
+  setPaperCustomFieldValue,
+  useCustomFieldValues,
+} from '../../../utils/customColumns';
+import {
+  loadPaperHistoryMap,
+  PAPER_READING_HEATMAP_UPDATED_EVENT,
+} from '../../../utils/paperHistory';
+import { formatReadingDuration } from '../../pdf/pdfReadingHeatmap';
+import { paperAuthors } from '../literatureUi';
+import { openExternalUrl } from '../../../services/desktop';
+import { ccfBadgeClassName, formatCcfTooltip, formatVenueShortName, lookupCcfRank } from '../../../utils/ccfRank';
+import { buildTagHueMap, tagBadgeStyle } from '../../../utils/tagColors';
+import { emitOpenNote } from '../../../app/appEvents';
+import type { Note } from '../../../types/notes';
+
+function formatCitationCount(count: number | undefined): string {
+  if (typeof count !== 'number' || !Number.isFinite(count)) return '—';
+  if (count >= 1000) return `${(count / 1000).toFixed(count >= 10000 ? 0 : 1)}k`;
+  return String(count);
+}
+
+function resolvePaperExternalUrl(paper: LiteraturePaper): string {
+  const doi = paper.doi?.trim();
+  if (doi) {
+    const normalized = doi.replace(/^doi:\s*/i, '');
+    return normalized.startsWith('http') ? normalized : `https://doi.org/${normalized}`;
+  }
+  const url = paper.url?.trim();
+  if (!url || !/^https?:\/\//i.test(url)) return '';
+  if (/^https?:\/\/(?:api\.)?openalex\.org\/W\d+/i.test(url)) return '';
+  return url;
+}
+
+export interface LiteraturePaperListStatus {
+  mineruParsed: boolean;
+  overviewGenerated: boolean;
+  checkingMineru?: boolean;
+}
+
+export type LiteraturePaperListSortBy = NonNullable<ListPapersRequest['sortBy']>;
+export type LiteraturePaperListSortDirection = NonNullable<ListPapersRequest['sortDirection']>;
+export type TitleDisplayMode = 'original' | 'bilingual';
+
+interface LiteraturePaperListProps {
+  loading: boolean;
+  working: boolean;
+  papers: LiteraturePaper[];
+  tags: LiteratureTag[];
+  userCategories?: LiteratureCategory[];
+  selectedTagId: string | null;
+  paperStatuses: Record<string, LiteraturePaperListStatus>;
+  notesByPaperId?: Record<string, Note[]>;
+  citationsByPaperId?: Record<string, number>;
+  showReadingHeatmap?: boolean;
+  visibleColumns?: LibraryColumnKey[];
+  customColumns?: CustomLibraryColumn[];
+  allowHorizontalScroll?: boolean;
+  selectedPaper: LiteraturePaper | null;
+  selectedPaperIds?: string[];
+  searchQuery: string;
+  searchInputRef?: RefObject<HTMLInputElement>;
+  sortBy: LiteraturePaperListSortBy;
+  sortDirection: LiteraturePaperListSortDirection;
+  titleDisplayMode: TitleDisplayMode;
+  error?: string;
+  onSearchQueryChange: (value: string) => void;
+  onHeySubmit?: (query: string) => void;
+  onSortChange: (sortBy: LiteraturePaperListSortBy, sortDirection: LiteraturePaperListSortDirection) => void;
+  onTitleDisplayModeChange: (mode: TitleDisplayMode) => void;
+  onTagChange: (tagId: string | null) => void;
+  onResolveVenues?: () => void;
+  resolvingVenues?: boolean;
+  onImportPdfs: () => void;
+  onImportPdfFolder?: () => void;
+  onRefresh: () => void;
+  onSelectPaper: (paperId: string) => void;
+  onToggleMultiSelectPaper?: (paperId: string) => void;
+  onSetMultiSelectPapers?: (paperIds: string[]) => void;
+  onClearMultiSelect?: () => void;
+  onBatchFavorite?: (paperIds: string[]) => void;
+  onBatchAssignCategory?: (paperIds: string[], categoryId: string) => void;
+  onBatchTranslate?: (paperIds: string[]) => void;
+  onBatchDelete?: (paperIds: string[]) => void;
+  onOpenPaper: (paper: LiteraturePaper) => void;
+  onPaperDragStart: (
+    event: DragEvent<HTMLDivElement>,
+    paper: LiteraturePaper,
+  ) => void;
+  onPaperReorder: (
+    draggedPaperId: string,
+    targetPaperId: string,
+    placement: 'before' | 'after',
+  ) => void;
+  onPaperDropOnCategory: (paperId: string, categoryId: string) => void;
+  onPaperPointerDragOverCategory: (categoryId: string | null) => void;
+  onPaperContextMenu: (
+    event: MouseEvent<HTMLDivElement>,
+    paper: LiteraturePaper,
+  ) => void;
+}
+
+interface SortOption {
+  value: `${LiteraturePaperListSortBy}:${LiteraturePaperListSortDirection}`;
+  labelZh: string;
+  labelEn: string;
+}
+
+const SORT_OPTIONS: SortOption[] = [
+  { value: 'manual:asc', labelZh: '手动排序', labelEn: 'Manual Order' },
+  { value: 'importedAt:desc', labelZh: '最近添加', labelEn: 'Recently Added' },
+  { value: 'lastReadAt:desc', labelZh: '最近阅读', labelEn: 'Recently Read' },
+  { value: 'updatedAt:desc', labelZh: '最近更新', labelEn: 'Recently Updated' },
+];
+
+export default function LiteraturePaperList({
+  loading,
+  working,
+  papers,
+  tags,
+  userCategories = [],
+  selectedTagId,
+  paperStatuses,
+  notesByPaperId = {},
+  citationsByPaperId = {},
+  showReadingHeatmap = true,
+  visibleColumns,
+  customColumns = [],
+  allowHorizontalScroll = false,
+  selectedPaper,
+  selectedPaperIds = [],
+  searchQuery,
+  searchInputRef,
+  sortBy,
+  sortDirection,
+  titleDisplayMode,
+  error = '',
+  onSearchQueryChange,
+  onHeySubmit,
+  onSortChange,
+  onTitleDisplayModeChange,
+  onTagChange,
+  onResolveVenues,
+  resolvingVenues = false,
+  onImportPdfs,
+  onImportPdfFolder,
+  onRefresh,
+  onSelectPaper,
+  onToggleMultiSelectPaper,
+  onSetMultiSelectPapers,
+  onClearMultiSelect,
+  onBatchFavorite,
+  onBatchAssignCategory,
+  onBatchTranslate,
+  onBatchDelete,
+  onOpenPaper,
+  onPaperDragStart,
+  onPaperReorder,
+  onPaperDropOnCategory,
+  onPaperPointerDragOverCategory,
+  onPaperContextMenu,
+}: LiteraturePaperListProps) {
+  const l = useLocaleText();
+  const locale = useAppLocale();
+  const rootRef = useRef<HTMLElement | null>(null);
+  const selectionAnchorIdRef = useRef<string | null>(null);
+  const [notePicker, setNotePicker] = useState<{ notes: Note[]; x: number; y: number } | null>(null);
+  const tagMenuRef = useRef<HTMLDivElement | null>(null);
+  const sortMenuRef = useRef<HTMLDivElement | null>(null);
+  const batchCatMenuRef = useRef<HTMLDivElement | null>(null);
+  const handleWheelCapture = useWheelScrollDelegate({ rootRef });
+  const customValuesMap = useCustomFieldValues();
+  const customColumnByKey = useMemo(() => {
+    const map = new Map<string, CustomLibraryColumn>();
+    for (const col of customColumns) {
+      map.set(`custom:${col.id}`, col);
+    }
+    return map;
+  }, [customColumns]);
+  const filterableCustomCols = useMemo(
+    () =>
+      customColumns.filter(
+        (col) => col.filterable && (col.type === 'select' || col.type === 'tags' || col.type === 'checkbox'),
+      ),
+    [customColumns],
+  );
+  const [customFilters, setCustomFilters] = useState<Record<string, Set<string>>>({});
+  const [tagMenuOpen, setTagMenuOpen] = useState(false);
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [importMenuOpen, setImportMenuOpen] = useState(false);
+  const importMenuRef = useRef<HTMLDivElement | null>(null);
+  const DEFAULT_COL_WIDTHS: Record<string, number> = {
+    title: 360,
+    authors: 136,
+    venue: 184,
+    tags: 112,
+    citations: 58,
+    year: 56,
+    doi: 148,
+    keywords: 160,
+    importedAt: 96,
+    lastReadAt: 96,
+    readingProgress: 74,
+    source: 76,
+    abstract: 220,
+    userNote: 180,
+  };
+  const [colWidths, setColWidths] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem('readit-paper-cols-v3');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, number>;
+        const next: Record<string, number> = { ...DEFAULT_COL_WIDTHS };
+        for (const [key, val] of Object.entries(parsed)) {
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            next[key] = Math.min(760, Math.max(46, Math.round(val)));
+          }
+        }
+        return next;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_COL_WIDTHS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('readit-paper-cols-v3', JSON.stringify(colWidths));
+    } catch {
+      // ignore
+    }
+  }, [colWidths]);
+
+  useEffect(() => {
+    if (!importMenuOpen) return undefined;
+    const handlePointerDown = (event: globalThis.PointerEvent) => {
+      if (importMenuRef.current && !importMenuRef.current.contains(event.target as Node)) {
+        setImportMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    return () => window.removeEventListener('pointerdown', handlePointerDown);
+  }, [importMenuOpen]);
+
+  const startColResize = (
+    event: PointerEvent<HTMLDivElement>,
+    col: string,
+    min: number,
+    max: number,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const headerRow = event.currentTarget.closest('[data-col-header-row]') as HTMLElement | null;
+    const fullCols = ['title', ...orderedTableColumns];
+    const colIdx = fullCols.indexOf(col);
+    const neighborCol = !allowHorizontalScroll && colIdx >= 0 ? fullCols[colIdx + 1] ?? null : null;
+
+    if (!allowHorizontalScroll && !neighborCol) {
+      return;
+    }
+
+    const leftEl = headerRow?.querySelector(`[data-col-key="${col}"]`) as HTMLElement | null;
+    const rightEl = neighborCol
+      ? (headerRow?.querySelector(`[data-col-key="${neighborCol}"]`) as HTMLElement | null)
+      : null;
+    const startLeft = leftEl?.getBoundingClientRect().width || colWidths[col] || DEFAULT_COL_WIDTHS[col] || 120;
+    const startRight = neighborCol
+      ? rightEl?.getBoundingClientRect().width || colWidths[neighborCol] || DEFAULT_COL_WIDTHS[neighborCol] || 120
+      : 0;
+    const minRight = neighborCol === 'title' ? 160 : 48;
+
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    const onMove = (moveEvent: globalThis.PointerEvent) => {
+      const rawDelta = moveEvent.clientX - startX;
+      if (neighborCol) {
+        // Adjacent-pair resize: ONLY this column and its immediate right neighbor trade width.
+        // Every other column stays frozen in place.
+        const minDelta = Math.max(min - startLeft, -startLeft + min);
+        const maxDelta = startRight - minRight;
+        const delta = Math.max(minDelta, Math.min(maxDelta, rawDelta));
+        const nextLeft = Math.round(startLeft + delta);
+        const nextRight = Math.round(startLeft + startRight - nextLeft);
+        setColWidths((prev) => ({
+          ...prev,
+          [col]: nextLeft,
+          [neighborCol]: nextRight,
+        }));
+        return;
+      }
+      setColWidths((prev) => ({
+        ...prev,
+        [col]: Math.min(max, Math.max(min, Math.round(startLeft + rawDelta))),
+      }));
+    };
+    const onUp = () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const INLINE_ONLY_COLS = useMemo(() => new Set<LibraryColumnKey>(['title', 'ccf', 'overview', 'readStatus']), []);
+  const orderedVisibleColumns: LibraryColumnKey[] = useMemo(
+    () =>
+      visibleColumns && visibleColumns.length > 0
+        ? visibleColumns
+        : ['title', 'authors', 'venue', 'ccf', 'citations', 'year', 'tags', 'overview', 'readStatus'],
+    [visibleColumns],
+  );
+  const visibleColSet = useMemo(() => new Set<LibraryColumnKey>(orderedVisibleColumns), [orderedVisibleColumns]);
+  const orderedTableColumns = useMemo(
+    () =>
+      orderedVisibleColumns.filter(
+        (key) =>
+          !INLINE_ONLY_COLS.has(key) &&
+          (!key.startsWith('custom:') || customColumnByKey.has(key)),
+      ),
+    [INLINE_ONLY_COLS, customColumnByKey, orderedVisibleColumns],
+  );
+  const showAuthors = visibleColSet.has('authors');
+  const showVenue = visibleColSet.has('venue');
+  const showCcf = visibleColSet.has('ccf');
+  const showCitations = visibleColSet.has('citations');
+  const showYear = visibleColSet.has('year');
+  const showTags = visibleColSet.has('tags');
+  const showOverview = visibleColSet.has('overview');
+  const showReadStatus = visibleColSet.has('readStatus');
+
+  const resetColWidths = () => setColWidths(DEFAULT_COL_WIDTHS);
+  const wideGridStyle = allowHorizontalScroll
+    ? {
+        gridTemplateColumns: [
+          `${colWidths.title ?? 360}px`,
+          ...orderedTableColumns.map((col) => `${colWidths[col] ?? DEFAULT_COL_WIDTHS[col] ?? 120}px`),
+          'minmax(0, 1fr)',
+        ].join(' '),
+        minWidth: '100%',
+        width: 'max-content',
+      }
+    : {
+        gridTemplateColumns:
+          orderedTableColumns.length === 0
+            ? 'minmax(180px, 1fr)'
+            : [
+                `${colWidths.title ?? 360}px`,
+                ...orderedTableColumns.map((col, idx) =>
+                  idx === orderedTableColumns.length - 1
+                    ? 'minmax(48px, 1fr)'
+                    : `${colWidths[col] ?? DEFAULT_COL_WIDTHS[col] ?? 120}px`,
+                ),
+              ].join(' '),
+        width: '100%',
+      };
+  const formatDateCell = (ts?: number | null) => {
+    if (!ts || !Number.isFinite(ts)) return '—';
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const [venueSortDirection, setVenueSortDirection] = useState<'asc' | 'desc' | null>(null);
+  const [citationSortDirection, setCitationSortDirection] = useState<'asc' | 'desc' | null>(null);
+  const [ccfFilters, setCcfFilters] = useState<Set<'A' | 'B*' | 'B' | 'C' | 'none'>>(() => new Set());
+  const [readFilters, setReadFilters] = useState<Set<'unread' | 'read'>>(() => new Set());
+  const [onlyFavorite, setOnlyFavorite] = useState(false);
+  const [onlyOverview, setOnlyOverview] = useState(false);
+  const [onlyMissingVenue, setOnlyMissingVenue] = useState(false);
+  const [venueFilters, setVenueFilters] = useState<Set<string>>(() => new Set());
+  const [tagFilters, setTagFilters] = useState<Set<string>>(() => new Set());
+  const [yearFrom, setYearFrom] = useState<string>('');
+  const [yearTo, setYearTo] = useState<string>('');
+  const [batchCategoryMenuOpen, setBatchCategoryMenuOpen] = useState(false);
+  const [dropIndicator, setDropIndicator] = useState<{
+    paperId: string;
+    placement: 'before' | 'after';
+  } | null>(null);
+  const [draggingPaperId, setDraggingPaperId] = useState<string | null>(null);
+  const sortDragRef = useRef<{
+    paperId: string;
+    paperTitle: string;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+  const categoryDragRef = useRef<{
+    paperId: string;
+    paperTitle: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+  const [sortDraggingPaperId, setSortDraggingPaperId] = useState<string | null>(null);
+  const [categoryDraggingPaperId, setCategoryDraggingPaperId] = useState<string | null>(null);
+  const [dragGhost, setDragGhost] = useState<{
+    paperTitle: string;
+    x: number;
+    y: number;
+    mode: 'sort' | 'category';
+    targetCategoryName: string | null;
+  } | null>(null);
+  const [suppressClickPaperId, setSuppressClickPaperId] = useState<string | null>(null);
+  const [heatmapRevision, setHeatmapRevision] = useState(0);
+
+  useEffect(() => {
+    if (!dragGhost) {
+      return undefined;
+    }
+
+    const previousCursor = document.body.style.cursor;
+    const previousUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'grabbing';
+    document.body.style.userSelect = 'none';
+
+    return () => {
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousUserSelect;
+    };
+  }, [dragGhost]);
+
+  const manualSortingEnabled = sortBy === 'manual' && !selectedTagId;
+  const sortValue = `${sortBy}:${sortDirection}`;
+  const selectedIdSet = useMemo(() => new Set(selectedPaperIds), [selectedPaperIds]);
+  const multiSelectActive = selectedPaperIds.length > 0;
+  const currentTag = useMemo(
+    () => tags.find((tag) => tag.id === selectedTagId) ?? null,
+    [selectedTagId, tags],
+  );
+  const currentSortLabel = useMemo(() => {
+    if (venueSortDirection || citationSortDirection) {
+      return locale === 'en-US' ? 'Sort' : '排序';
+    }
+    const found = SORT_OPTIONS.find((opt) => opt.value === sortValue);
+    if (!found) {
+      return locale === 'en-US' ? 'Sort' : '排序';
+    }
+    return locale === 'en-US' ? found.labelEn : found.labelZh;
+  }, [citationSortDirection, locale, sortValue, venueSortDirection]);
+
+  useEffect(() => {
+    if (!tagMenuOpen && !sortMenuOpen && !batchCategoryMenuOpen) {
+      return undefined;
+    }
+
+    const handlePointerDown = (event: globalThis.MouseEvent) => {
+      const target = event.target as Node;
+      if (tagMenuOpen && tagMenuRef.current && !tagMenuRef.current.contains(target)) {
+        setTagMenuOpen(false);
+      }
+      if (sortMenuOpen && sortMenuRef.current && !sortMenuRef.current.contains(target)) {
+        setSortMenuOpen(false);
+      }
+      if (batchCategoryMenuOpen && batchCatMenuRef.current && !batchCatMenuRef.current.contains(target)) {
+        setBatchCategoryMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setTagMenuOpen(false);
+        setSortMenuOpen(false);
+        setBatchCategoryMenuOpen(false);
+      }
+    };
+
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [batchCategoryMenuOpen, sortMenuOpen, tagMenuOpen]);
+
+  const heatmapsByPaperId = useMemo(() => {
+    if (!showReadingHeatmap || papers.length === 0) {
+      return {} as Record<string, PdfReadingHeatmap | null>;
+    }
+
+    const historyMap = loadPaperHistoryMap();
+    const nextHeatmaps: Record<string, PdfReadingHeatmap | null> = {};
+
+    for (const paper of papers) {
+      const history = historyMap[`native-library:${paper.id}`];
+      const latestHeatmap = Object.values(history?.pdfReadingHeatmaps ?? {})
+        .filter((heatmap) => heatmap.totalMs > 0)
+        .sort((left, right) => right.updatedAt - left.updatedAt)[0] ?? null;
+
+      nextHeatmaps[paper.id] = latestHeatmap;
+    }
+
+    return nextHeatmaps;
+  }, [heatmapRevision, papers, showReadingHeatmap]);
+
+  useEffect(() => {
+    if (!showReadingHeatmap) {
+      return undefined;
+    }
+
+    const handleHeatmapUpdated = () => {
+      setHeatmapRevision((current) => current + 1);
+    };
+
+    window.addEventListener(PAPER_READING_HEATMAP_UPDATED_EVENT, handleHeatmapUpdated);
+    return () => {
+      window.removeEventListener(PAPER_READING_HEATMAP_UPDATED_EVENT, handleHeatmapUpdated);
+    };
+  }, [showReadingHeatmap]);
+
+  const findPointerDropTarget = (
+    clientX: number,
+    clientY: number,
+  ): { paperId: string; placement: 'before' | 'after' } | null => {
+    const element = document.elementFromPoint(clientX, clientY);
+    const row = element?.closest<HTMLElement>('[data-paper-row-id]');
+    const paperId = row?.dataset.paperRowId;
+
+    if (!row || !paperId) {
+      return null;
+    }
+
+    const rect = row.getBoundingClientRect();
+    const placement: 'before' | 'after' =
+      clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+
+    return { paperId, placement };
+  };
+
+  const findCategoryDropTarget = (
+    clientX: number,
+    clientY: number,
+  ): { id: string; name: string | null } | null => {
+    const element = document.elementFromPoint(clientX, clientY);
+    const target = element?.closest<HTMLElement>('[data-paperquay-category-drop-id]');
+    const id = target?.dataset.paperquayCategoryDropId;
+
+    return id ? { id, name: target?.dataset.paperquayCategoryName ?? null } : null;
+  };
+
+  const handlePaperDragOver = (
+    event: DragEvent<HTMLDivElement>,
+    paper: LiteraturePaper,
+  ) => {
+    const draggedPaperId =
+      draggingPaperId || event.dataTransfer.getData('application/x-paperquay-paper-id');
+
+    if (!draggedPaperId || draggedPaperId === paper.id) {
+      return;
+    }
+
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const placement = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    setDropIndicator({ paperId: paper.id, placement });
+  };
+
+  const handlePaperDrop = (
+    event: DragEvent<HTMLDivElement>,
+    paper: LiteraturePaper,
+  ) => {
+    const draggedPaperId =
+      draggingPaperId || event.dataTransfer.getData('application/x-paperquay-paper-id');
+
+    setDropIndicator(null);
+    setDraggingPaperId(null);
+
+    if (!draggedPaperId || draggedPaperId === paper.id) {
+      return;
+    }
+
+    event.preventDefault();
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const placement = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    onPaperReorder(draggedPaperId, paper.id, placement);
+  };
+
+  const resetSortDrag = () => {
+    sortDragRef.current = null;
+    setDropIndicator(null);
+    setSortDraggingPaperId(null);
+    setDragGhost(null);
+    onPaperPointerDragOverCategory(null);
+  };
+
+  const resetCategoryDrag = () => {
+    categoryDragRef.current = null;
+    setCategoryDraggingPaperId(null);
+    setDragGhost(null);
+    onPaperPointerDragOverCategory(null);
+  };
+
+  const handleSortPointerDown = (
+    event: PointerEvent<HTMLElement>,
+    paper: LiteraturePaper,
+  ) => {
+    if (!manualSortingEnabled || event.button !== 0) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    sortDragRef.current = {
+      paperId: paper.id,
+      paperTitle: paper.title,
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+    };
+  };
+
+  const handleSortPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const dragState = sortDragRef.current;
+
+    if (!dragState) {
+      return;
+    }
+
+    const distance = Math.hypot(
+      event.clientX - dragState.startX,
+      event.clientY - dragState.startY,
+    );
+
+    if (!dragState.active && distance < 4) {
+      return;
+    }
+
+    event.preventDefault();
+    dragState.active = true;
+    setSortDraggingPaperId(dragState.paperId);
+    const categoryTarget = findCategoryDropTarget(event.clientX, event.clientY);
+    onPaperPointerDragOverCategory(categoryTarget?.id ?? null);
+    setDragGhost({
+      paperTitle: dragState.paperTitle,
+      x: event.clientX,
+      y: event.clientY,
+      mode: categoryTarget ? 'category' : 'sort',
+      targetCategoryName: categoryTarget?.name ?? null,
+    });
+    const target = categoryTarget ? null : findPointerDropTarget(event.clientX, event.clientY);
+
+    if (!target || target.paperId === dragState.paperId) {
+      setDropIndicator(null);
+      return;
+    }
+
+    setDropIndicator(target);
+  };
+
+  const handleSortPointerUp = (event: PointerEvent<HTMLElement>) => {
+    const dragState = sortDragRef.current;
+
+    if (!dragState) {
+      return;
+    }
+
+    event.currentTarget.releasePointerCapture(event.pointerId);
+    const categoryTarget = findCategoryDropTarget(event.clientX, event.clientY);
+    const target = categoryTarget ? null : findPointerDropTarget(event.clientX, event.clientY);
+
+    if (dragState.active && categoryTarget) {
+      onPaperDropOnCategory(dragState.paperId, categoryTarget.id);
+    } else if (dragState.active && target && target.paperId !== dragState.paperId) {
+      onPaperReorder(dragState.paperId, target.paperId, target.placement);
+    }
+
+    resetSortDrag();
+  };
+
+  const handleCategoryPointerDown = (
+    event: PointerEvent<HTMLDivElement>,
+    paper: LiteraturePaper,
+  ) => {
+    if (event.button !== 0) {
+      return;
+    }
+
+    const targetEl = event.target as HTMLElement;
+    if (targetEl.closest('[data-paper-sort-handle]') || targetEl.closest('button')) {
+      return;
+    }
+
+    event.currentTarget.setPointerCapture(event.pointerId);
+    categoryDragRef.current = {
+      paperId: paper.id,
+      paperTitle: paper.title,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+    };
+  };
+
+  const handleCategoryPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const dragState = categoryDragRef.current;
+
+    if (!dragState) {
+      return;
+    }
+
+    const distance = Math.hypot(
+      event.clientX - dragState.startX,
+      event.clientY - dragState.startY,
+    );
+
+    if (!dragState.active && distance < 6) {
+      return;
+    }
+
+    event.preventDefault();
+    dragState.active = true;
+    setCategoryDraggingPaperId(dragState.paperId);
+    const categoryTarget = findCategoryDropTarget(event.clientX, event.clientY);
+    onPaperPointerDragOverCategory(categoryTarget?.id ?? null);
+    setDragGhost({
+      paperTitle: dragState.paperTitle,
+      x: event.clientX,
+      y: event.clientY,
+      mode: 'category',
+      targetCategoryName: categoryTarget?.name ?? null,
+    });
+  };
+
+  const handleCategoryPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const dragState = categoryDragRef.current;
+
+    if (!dragState) {
+      return;
+    }
+
+    event.currentTarget.releasePointerCapture(event.pointerId);
+    const categoryTarget = findCategoryDropTarget(event.clientX, event.clientY);
+
+    if (dragState.active) {
+      event.preventDefault();
+      setSuppressClickPaperId(dragState.paperId);
+      window.setTimeout(() => setSuppressClickPaperId(null), 0);
+
+      if (categoryTarget) {
+        onPaperDropOnCategory(dragState.paperId, categoryTarget.id);
+      }
+    }
+
+    resetCategoryDrag();
+  };
+
+  const handleRowKeyDown = (
+    event: KeyboardEvent<HTMLDivElement>,
+    paper: LiteraturePaper,
+  ) => {
+    if (event.key === 'Enter') {
+      onOpenPaper(paper);
+      return;
+    }
+
+    if (event.key === ' ') {
+      event.preventDefault();
+      onSelectPaper(paper.id);
+    }
+  };
+
+  const toggleSetValue = <T,>(
+    setter: (updater: (prev: Set<T>) => Set<T>) => void,
+    value: T,
+  ) => {
+    setter((prev) => {
+      const next = new Set(prev);
+      if (next.has(value)) next.delete(value);
+      else next.add(value);
+      return next;
+    });
+  };
+
+  const tagHueMap = useMemo(() => {
+    const allNames: string[] = [];
+    for (const tag of tags) allNames.push(tag.name);
+    for (const paper of papers) {
+      for (const tag of paper.tags ?? []) allNames.push(tag.name);
+    }
+    return buildTagHueMap(allNames);
+  }, [papers, tags]);
+
+  const activeFilterCount =
+    (showCcf ? ccfFilters.size : 0) +
+    (showReadStatus ? readFilters.size : 0) +
+    (onlyFavorite ? 1 : 0) +
+    (showOverview && onlyOverview ? 1 : 0) +
+    (showVenue && onlyMissingVenue ? 1 : 0) +
+    (showVenue ? venueFilters.size : 0) +
+    (showYear && (yearFrom.trim() || yearTo.trim()) ? 1 : 0) +
+    (showTags ? new Set([...tagFilters, ...(selectedTagId ? [selectedTagId] : [])]).size : 0) +
+    filterableCustomCols.reduce((sum, col) => sum + (customFilters[col.id]?.size ?? 0), 0);
+
+  const resetAllFilters = () => {
+    setCcfFilters(new Set());
+    setReadFilters(new Set());
+    setOnlyFavorite(false);
+    setOnlyOverview(false);
+    setOnlyMissingVenue(false);
+    setVenueFilters(new Set());
+    setTagFilters(new Set());
+    setCustomFilters({});
+    setYearFrom('');
+    setYearTo('');
+    onTagChange(null);
+  };
+
+  const venueFilterOptions = useMemo(() => {
+    if (!showVenue) return [];
+    const counts = new Map<string, { count: number; tierOrder: number }>();
+    let otherCount = 0;
+    const rankOrder = (tier: 'A' | 'B' | 'C', isStar: boolean) =>
+      tier === 'A' ? 0 : tier === 'B' && isStar ? 1 : tier === 'B' ? 2 : 3;
+
+    for (const paper of papers) {
+      const ccf = lookupCcfRank(paper.publication);
+      if (showCcf) {
+        if (!ccf) {
+          otherCount += 1;
+          continue;
+        }
+        const existing = counts.get(ccf.shortName);
+        counts.set(ccf.shortName, {
+          count: (existing?.count ?? 0) + 1,
+          tierOrder: rankOrder(ccf.tier, ccf.coreRank === 'A*'),
+        });
+      } else {
+        const label = formatVenueShortName(paper.publication, ccf);
+        if (!label) continue;
+        const existing = counts.get(label);
+        counts.set(label, { count: (existing?.count ?? 0) + 1, tierOrder: 0 });
+      }
+    }
+
+    const items = Array.from(counts.entries())
+      .sort((a, b) => a[1].tierOrder - b[1].tierOrder || b[1].count - a[1].count || a[0].localeCompare(b[0]))
+      .slice(0, 24)
+      .map(([name, info]) => ({ key: name, label: name, count: info.count }));
+
+    if (showCcf && otherCount > 0) {
+      items.push({ key: '__other__', label: l('其他', 'Other'), count: otherCount });
+    }
+    return items;
+  }, [l, papers, showCcf, showVenue]);
+
+  const visiblePapers = useMemo(() => {
+    let list = papers;
+    if (showCcf && ccfFilters.size > 0) {
+      list = list.filter((paper) => {
+        const ccf = lookupCcfRank(paper.publication);
+        if (!ccf) return ccfFilters.has('none');
+        if (ccf.tier === 'B' && ccf.coreRank === 'A*') return ccfFilters.has('B*') || ccfFilters.has('B');
+        return ccfFilters.has(ccf.tier);
+      });
+    }
+    if (showReadStatus && readFilters.size > 0 && readFilters.size < 2) {
+      list = list.filter((paper) => {
+        const isUnread = (heatmapsByPaperId[paper.id]?.totalMs ?? 0) <= 0 && !paper.lastReadAt;
+        return readFilters.has('unread') ? isUnread : !isUnread;
+      });
+    }
+    if (onlyFavorite) {
+      list = list.filter((paper) => Boolean(paper.isFavorite));
+    }
+    if (showOverview && onlyOverview) {
+      list = list.filter((paper) => Boolean(paperStatuses[paper.id]?.overviewGenerated ?? paper.aiSummary?.trim()));
+    }
+    if (showVenue && onlyMissingVenue) {
+      list = list.filter((paper) => {
+        const pub = (paper.publication ?? '').trim().toLowerCase();
+        return !pub || pub === 'corr' || pub.includes('arxiv');
+      });
+    }
+    if (showVenue && venueFilters.size > 0) {
+      list = list.filter((paper) => {
+        const ccf = lookupCcfRank(paper.publication);
+        if (showCcf) {
+          return ccf ? venueFilters.has(ccf.shortName) : venueFilters.has('__other__');
+        }
+        return venueFilters.has(formatVenueShortName(paper.publication, ccf));
+      });
+    }
+    if (showTags && tagFilters.size > 0) {
+      list = list.filter((paper) => (paper.tags ?? []).some((tag) => tagFilters.has(tag.id)));
+    }
+    for (const col of filterableCustomCols) {
+      const activeVals = customFilters[col.id];
+      if (!activeVals || activeVals.size === 0) continue;
+      list = list.filter((paper) => {
+        const raw = customValuesMap[paper.id]?.[col.id];
+        if (col.type === 'checkbox') {
+          const checked = Boolean(raw);
+          return (activeVals.has('true') && checked) || (activeVals.has('false') && !checked);
+        }
+        if (col.type === 'tags') {
+          return Array.isArray(raw) && raw.some((item) => typeof item === 'string' && activeVals.has(item));
+        }
+        return typeof raw === 'string' && activeVals.has(raw);
+      });
+    }
+    const minYear = showYear && yearFrom.trim() ? Number.parseInt(yearFrom.trim(), 10) : NaN;
+    const maxYear = showYear && yearTo.trim() ? Number.parseInt(yearTo.trim(), 10) : NaN;
+    if (Number.isFinite(minYear) || Number.isFinite(maxYear)) {
+      list = list.filter((paper) => {
+        const y = Number.parseInt(String(paper.year ?? ''), 10);
+        if (!Number.isFinite(y)) return false;
+        if (Number.isFinite(minYear) && y < minYear) return false;
+        if (Number.isFinite(maxYear) && y > maxYear) return false;
+        return true;
+      });
+    }
+    if (showCitations && citationSortDirection) {
+      const dir = citationSortDirection === 'asc' ? 1 : -1;
+      return list.slice().sort((left, right) => {
+        const lc = citationsByPaperId[left.id];
+        const rc = citationsByPaperId[right.id];
+        const hasL = typeof lc === 'number';
+        const hasR = typeof rc === 'number';
+        if (!hasL && !hasR) return 0;
+        if (!hasL) return 1;
+        if (!hasR) return -1;
+        return (lc - rc) * dir;
+      });
+    }
+    if (!showVenue || !venueSortDirection) return list;
+    const rankWeight = (tier?: 'A' | 'B' | 'C', isCoreStar?: boolean) => {
+      if (tier === 'A') return 0;
+      if (tier === 'B' && isCoreStar) return 1;
+      if (tier === 'B') return 2;
+      if (tier === 'C') return 3;
+      return 4;
+    };
+    const dir = venueSortDirection === 'asc' ? 1 : -1;
+    return list.slice().sort((left, right) => {
+      const leftCcf = lookupCcfRank(left.publication);
+      const rightCcf = lookupCcfRank(right.publication);
+      if (showCcf) {
+        const tierDelta =
+          rankWeight(leftCcf?.tier, leftCcf?.coreRank === 'A*') -
+          rankWeight(rightCcf?.tier, rightCcf?.coreRank === 'A*');
+        if (tierDelta !== 0) return tierDelta * dir;
+      }
+      const leftName = formatVenueShortName(left.publication, leftCcf);
+      const rightName = formatVenueShortName(right.publication, rightCcf);
+      if (!leftName && !rightName) return 0;
+      if (!leftName) return 1;
+      if (!rightName) return -1;
+      return leftName.localeCompare(rightName) * dir;
+    });
+  }, [ccfFilters, citationSortDirection, citationsByPaperId, customFilters, customValuesMap, filterableCustomCols, heatmapsByPaperId, onlyFavorite, onlyMissingVenue, onlyOverview, paperStatuses, papers, readFilters, showCcf, showCitations, showOverview, showReadStatus, showTags, showVenue, showYear, tagFilters, venueFilters, venueSortDirection, yearFrom, yearTo]);
+
+  const titleSegments: Array<{ id: TitleDisplayMode; label: string }> = [
+    { id: 'original', label: l('原标题', 'Original') },
+    { id: 'bilingual', label: l('双语', 'Bilingual') },
+  ];
+  const activeSegmentIndex = Math.max(
+    0,
+    titleSegments.findIndex((seg) => seg.id === titleDisplayMode),
+  );
+
+  return (
+    <section
+      ref={rootRef}
+      onWheelCapture={handleWheelCapture}
+      className="pq-floating-canvas pq-paper-list-container relative flex h-full min-h-0 flex-col overflow-hidden"
+    >
+      <header className="shrink-0 px-3.5 pb-2 pt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[160px] flex-1">
+            <Search
+              className={clsx(
+                'pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 transition-colors',
+                /^\/hey(?:\s|$)/i.test(searchQuery) ? 'text-[var(--pq-accent)]' : 'text-[var(--pq-text-faint)]',
+              )}
+              strokeWidth={1.9}
+            />
+            <input
+              ref={searchInputRef}
+              value={searchQuery}
+              onChange={(event) => {
+                const nextVal = event.target.value;
+                if (onHeySubmit && /^\/hey$/i.test(nextVal.trim())) {
+                  onSearchQueryChange('');
+                  onHeySubmit('');
+                  return;
+                }
+                const heyMatch = onHeySubmit ? nextVal.match(/^\/hey\s+([\s\S]*)$/i) : null;
+                if (onHeySubmit && heyMatch) {
+                  onSearchQueryChange('');
+                  onHeySubmit((heyMatch[1] ?? '').trim());
+                  return;
+                }
+                onSearchQueryChange(nextVal);
+              }}
+              placeholder={l('搜索文献，或输入 /hey 问 Buddy…', 'Search papers, or /hey to ask Buddy…')}
+              className="h-9 w-full rounded-full bg-[var(--pq-surface-2)] pl-9 pr-9 text-[12.5px] text-[var(--pq-text)] outline-none transition-all duration-[180ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] placeholder:text-[var(--pq-text-faint)] focus:bg-[var(--pq-surface-1)] focus:shadow-[0_0_0_3px_var(--pq-focus-ring)]"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => onSearchQueryChange('')}
+                className="pq-icon-button absolute right-2 top-1/2 h-5 w-5 -translate-y-1/2"
+                aria-label={l('清空搜索', 'Clear search')}
+              >
+                <X className="h-3 w-3" strokeWidth={2.2} />
+              </button>
+            ) : (
+              <span className="pointer-events-none absolute right-2 top-1/2 inline-flex h-[18px] min-w-[18px] -translate-y-1/2 items-center justify-center rounded-[4px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-1 text-[10px] font-medium text-[var(--pq-text-faint)]">
+                /
+              </span>
+            )}
+          </div>
+
+          <div
+            role="radiogroup"
+            aria-label={l('标题显示模式', 'Title display mode')}
+            className="relative grid h-8 shrink-0 grid-cols-2 items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-[2px]"
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-[2px] left-[2px] top-[2px] rounded-[4px] bg-[var(--pq-surface-1)] transition-transform duration-150"
+              style={{
+                width: 'calc((100% - 4px) / 2)',
+                transform: `translateX(${activeSegmentIndex * 100}%)`,
+              }}
+            />
+            {titleSegments.map((segment) => {
+              const active = titleDisplayMode === segment.id;
+              return (
+                <button
+                  key={segment.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => onTitleDisplayModeChange(segment.id)}
+                  className={clsx(
+                    'relative z-10 h-full rounded-[4px] px-2.5 text-[11.5px] font-medium transition-colors duration-150',
+                    active
+                      ? 'text-[var(--pq-text)]'
+                      : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
+                  )}
+                >
+                  {segment.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1">
+            <div ref={tagMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setTagMenuOpen((open) => !open);
+                  setSortMenuOpen(false);
+                }}
+                className={clsx(
+                  'inline-flex h-8 items-center gap-1 rounded-[var(--pq-radius-sm)] border px-2 text-[12px] font-medium transition-colors',
+                  activeFilterCount > 0
+                    ? 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                    : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
+                )}
+              >
+                <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+                <span className="whitespace-nowrap">
+                  {activeFilterCount > 0
+                    ? l(`筛选 ${activeFilterCount}`, `Filter ${activeFilterCount}`)
+                    : l('筛选', 'Filter')}
+                </span>
+                <ChevronDown className="h-3 w-3 opacity-70" strokeWidth={2} />
+              </button>
+              {tagMenuOpen ? (
+                <div className="pq-acrylic pq-model-menu absolute right-0 top-[calc(100%+4px)] z-40 max-h-[75vh] w-80 space-y-3 overflow-y-auto p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-semibold text-[var(--pq-text)]">
+                      {l('筛选', 'Filters')}
+                    </span>
+                    {activeFilterCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={resetAllFilters}
+                        className="text-[11.5px] text-[var(--pq-accent)] hover:underline"
+                      >
+                        {l('重置', 'Reset')}
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {showCcf ? (
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-faint)]">
+                      CCF
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {([
+                        { id: 'A' as const, label: 'A' },
+                        { id: 'B*' as const, label: 'B*' },
+                        { id: 'B' as const, label: 'B' },
+                        { id: 'C' as const, label: 'C' },
+                        { id: 'none' as const, label: l('未分级', 'Unranked') },
+                      ]).map((item) => {
+                        const active = ccfFilters.has(item.id);
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => toggleSetValue(setCcfFilters, item.id)}
+                            className={clsx(
+                              'rounded-[5px] border px-2.5 py-1 text-[11.5px] font-medium transition-colors',
+                              active
+                                ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                                : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
+                            )}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  ) : null}
+
+                  {showVenue && venueFilterOptions.length > 0 ? (
+                    <div>
+                      <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-faint)]">
+                        {l('会议 / 期刊', 'Venue')}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {venueFilterOptions.map((item) => {
+                          const active = venueFilters.has(item.key);
+                          return (
+                            <button
+                              key={item.key}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => toggleSetValue(setVenueFilters, item.key)}
+                              className={clsx(
+                                'inline-flex items-center gap-1 rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                                active
+                                  ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
+                                  : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
+                              )}
+                            >
+                              <span>{item.label}</span>
+                              <span className="text-[10.5px] tabular-nums opacity-65">{item.count}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {showYear ? (
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--pq-text-faint)]">
+                      <span>{l('年份', 'Year')}</span>
+                      <div className="flex gap-1">
+                        {[1, 3, 5].map((span) => {
+                          const currentYear = new Date().getFullYear();
+                          const targetFrom = String(currentYear - span + 1);
+                          const active = yearFrom === targetFrom && yearTo === String(currentYear);
+                          return (
+                            <button
+                              key={span}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                if (active) {
+                                  setYearFrom('');
+                                  setYearTo('');
+                                } else {
+                                  setYearFrom(targetFrom);
+                                  setYearTo(String(currentYear));
+                                }
+                              }}
+                              className={clsx(
+                                'rounded-[4px] border px-1.5 py-[1px] text-[10.5px] transition-colors',
+                                active
+                                  ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                                  : 'border-transparent text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
+                              )}
+                            >
+                              {l(`近${span}年`, `${span}y`)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        value={yearFrom}
+                        onChange={(event) => setYearFrom(event.target.value)}
+                        placeholder={l('起', 'From')}
+                        className="pq-input h-7 w-full px-2 text-[12px] tabular-nums"
+                      />
+                      <span className="text-[11px] text-[var(--pq-text-faint)]">—</span>
+                      <input
+                        type="number"
+                        value={yearTo}
+                        onChange={(event) => setYearTo(event.target.value)}
+                        placeholder={l('止', 'To')}
+                        className="pq-input h-7 w-full px-2 text-[12px] tabular-nums"
+                      />
+                    </div>
+                  </div>
+                  ) : null}
+
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-faint)]">
+                      {l('状态', 'Status')}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {showReadStatus ? ([
+                        { id: 'unread' as const, label: l('未读', 'Unread') },
+                        { id: 'read' as const, label: l('已读', 'Read') },
+                      ]).map((item) => {
+                        const active = readFilters.has(item.id);
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => toggleSetValue(setReadFilters, item.id)}
+                            className={clsx(
+                              'rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                              active
+                                ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
+                                : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
+                            )}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      }) : null}
+                      <button
+                        type="button"
+                        aria-pressed={onlyFavorite}
+                        onClick={() => setOnlyFavorite((v) => !v)}
+                        className={clsx(
+                          'rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                          onlyFavorite
+                            ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
+                            : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
+                        )}
+                      >
+                        {l('收藏', 'Starred')}
+                      </button>
+                      {showOverview ? (
+                        <button
+                          type="button"
+                          aria-pressed={onlyOverview}
+                          onClick={() => setOnlyOverview((v) => !v)}
+                          className={clsx(
+                            'rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                            onlyOverview
+                              ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
+                              : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
+                          )}
+                        >
+                          {l('已概览', 'Overview')}
+                        </button>
+                      ) : null}
+                      {showVenue ? (
+                        <button
+                          type="button"
+                          aria-pressed={onlyMissingVenue}
+                          onClick={() => setOnlyMissingVenue((v) => !v)}
+                          className={clsx(
+                            'rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                            onlyMissingVenue
+                              ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
+                              : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
+                          )}
+                        >
+                          {l('缺收录', 'No Venue')}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {showTags && tags.length > 0 ? (
+                    <div>
+                      <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-faint)]">
+                        {l('标签', 'Tags')}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {tags.map((tag) => {
+                          const active = tagFilters.has(tag.id) || selectedTagId === tag.id;
+                          const hue = tagHueMap.get(tag.name.trim()) ?? 214;
+                          return (
+                            <button
+                              key={tag.id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                if (selectedTagId === tag.id && !tagFilters.has(tag.id)) {
+                                  onTagChange(null);
+                                  return;
+                                }
+                                toggleSetValue(setTagFilters, tag.id);
+                              }}
+                              className={clsx(
+                                'inline-flex max-w-[148px] items-center gap-1.5 rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                                active
+                                  ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
+                                  : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
+                              )}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: `hsl(${hue}, 62%, 48%)` }}
+                              />
+                              <span className="truncate">{tag.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {filterableCustomCols.map((col) => {
+                    const activeVals = customFilters[col.id] ?? new Set<string>();
+                    const toggleVal = (val: string) => {
+                      setCustomFilters((prev) => {
+                        const nextSet = new Set(prev[col.id] ?? []);
+                        if (nextSet.has(val)) nextSet.delete(val);
+                        else nextSet.add(val);
+                        return { ...prev, [col.id]: nextSet };
+                      });
+                    };
+                    const pool =
+                      col.type === 'checkbox'
+                        ? [
+                            { key: 'true', label: l('是', 'Yes') },
+                            { key: 'false', label: l('否', 'No') },
+                          ]
+                        : collectCustomColumnOptionPool(col, customValuesMap).map((v) => ({
+                            key: v,
+                            label: v,
+                          }));
+                    if (pool.length === 0) return null;
+                    return (
+                      <div key={col.id}>
+                        <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-faint)]">
+                          {col.name}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {pool.map((opt) => {
+                            const active = activeVals.has(opt.key);
+                            return (
+                              <button
+                                key={opt.key}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => toggleVal(opt.key)}
+                                className={clsx(
+                                  'rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                                  active
+                                    ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
+                                    : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
+                                )}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+
+            <div ref={sortMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setSortMenuOpen((open) => !open);
+                  setTagMenuOpen(false);
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-[12px] font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
+                title={l('排序方式', 'Sort by')}
+              >
+                <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+                <span className="hidden max-w-[84px] truncate sm:inline">{currentSortLabel}</span>
+                <ChevronDown className="h-3 w-3 opacity-70" strokeWidth={2} />
+              </button>
+              {sortMenuOpen ? (
+                <div className="pq-acrylic pq-model-menu absolute right-0 top-[calc(100%+4px)] z-40 w-44 p-1">
+                  {SORT_OPTIONS.map((option) => {
+                    const active = !venueSortDirection && !citationSortDirection && option.value === sortValue;
+                    const label = locale === 'en-US' ? option.labelEn : option.labelZh;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => {
+                          const [nextBy, nextDir] = option.value.split(':') as [
+                            LiteraturePaperListSortBy,
+                            LiteraturePaperListSortDirection,
+                          ];
+                          setVenueSortDirection(null);
+                          setCitationSortDirection(null);
+                          onSortChange(nextBy, nextDir);
+                          setSortMenuOpen(false);
+                        }}
+                        className={clsx(
+                          'flex w-full items-center justify-between rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[12px] transition-colors',
+                          active
+                            ? 'bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
+                            : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
+                        )}
+                      >
+                        <span className="truncate">{label}</span>
+                        {active ? <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={working || resolvingVenues}
+              className="pq-icon-button h-8 w-8 shrink-0 border border-[var(--pq-border)] bg-[var(--pq-surface-1)]"
+              title={l('刷新', 'Refresh')}
+              aria-label={l('刷新', 'Refresh')}
+            >
+              <RefreshCw className={clsx('h-3.5 w-3.5', (working || resolvingVenues) && 'animate-spin')} strokeWidth={1.8} />
+            </button>
+
+            <div
+              ref={importMenuRef}
+              className="relative inline-flex h-8 shrink-0 items-center overflow-visible rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-button-bg)] text-[var(--pq-accent-button-text)]"
+            >
+              <button
+                type="button"
+                onClick={onImportPdfs}
+                disabled={working}
+                className="inline-flex h-full shrink-0 items-center gap-1.5 rounded-l-[var(--pq-radius-sm)] px-2.5 text-[12px] font-medium transition-colors hover:bg-[var(--pq-accent-button-bg-hover)] disabled:opacity-50"
+                title={l('导入 PDF', 'Import PDF')}
+              >
+                <FilePlus2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                <span className="pq-paper-toolbar-label">{l('导入 PDF', 'Import')}</span>
+              </button>
+              {onImportPdfFolder ? (
+                <>
+                  <span aria-hidden="true" className="h-4 w-[1px] bg-current opacity-20" />
+                  <button
+                    type="button"
+                    onClick={() => setImportMenuOpen((open) => !open)}
+                    disabled={working}
+                    aria-label={l('更多导入方式', 'More import options')}
+                    className="inline-flex h-full shrink-0 items-center justify-center rounded-r-[var(--pq-radius-sm)] px-1.5 transition-colors hover:bg-[var(--pq-accent-button-bg-hover)] disabled:opacity-50"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" strokeWidth={2} />
+                  </button>
+                </>
+              ) : null}
+              {importMenuOpen && onImportPdfFolder ? (
+                <div className="pq-acrylic absolute right-0 top-[calc(100%+4px)] z-40 w-44 p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImportMenuOpen(false);
+                      onImportPdfs();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                  >
+                    <FilePlus2 className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+                    <span>{l('选择 PDF 文件', 'Select PDF Files')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImportMenuOpen(false);
+                      onImportPdfFolder();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                  >
+                    <FolderInput className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+                    <span>{l('导入整个文件夹', 'Import Folder')}</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        {error ? (
+          <div className="mt-2 flex items-center gap-2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2.5 py-1 text-[11.5px] text-[var(--pq-error)]">
+            <span className="truncate">{error}</span>
+          </div>
+        ) : null}
+      </header>
+
+      <div
+        data-wheel-scroll-target
+        className={clsx(
+          'h-0 min-h-0 flex-1 overscroll-y-contain',
+          allowHorizontalScroll ? 'overflow-auto' : 'overflow-y-auto overflow-x-hidden',
+          multiSelectActive ? 'pb-14' : 'pb-0',
+        )}
+        onKeyDown={(event) => {
+          const target = event.target as HTMLElement | null;
+          if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && onSetMultiSelectPapers && visiblePapers.length > 0) {
+            event.preventDefault();
+            onSetMultiSelectPapers(visiblePapers.map((p) => p.id));
+            return;
+          }
+          if (event.key === 'Escape' && multiSelectActive && onClearMultiSelect) {
+            event.preventDefault();
+            onClearMultiSelect();
+            return;
+          }
+          if (visiblePapers.length === 0 || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+          event.preventDefault();
+          const currentIndex = selectedPaper ? visiblePapers.findIndex((p) => p.id === selectedPaper.id) : -1;
+          const nextIndex = event.key === 'ArrowDown'
+            ? Math.min(visiblePapers.length - 1, currentIndex + 1)
+            : Math.max(0, currentIndex - 1);
+          const nextPaper = visiblePapers[nextIndex];
+          if (nextPaper) onSelectPaper(nextPaper.id);
+        }}
+      >
+        {!loading && visiblePapers.length > 0 ? (
+          <div
+            data-col-header-row="true"
+            className="sticky top-0 z-20 grid shrink-0 items-stretch border-b border-l-2 border-b-[var(--pq-border)] border-l-transparent bg-[var(--pq-surface-2)] text-[11.5px] font-medium text-[var(--pq-text-muted)] select-none"
+            style={wideGridStyle}
+          >
+            <div data-col-key="title" className="relative flex h-8 min-w-0 items-center gap-2 pl-3 pr-2">
+              {onSetMultiSelectPapers ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allVisibleIds = visiblePapers.map((p) => p.id);
+                    const allSelected =
+                      allVisibleIds.length > 0 &&
+                      allVisibleIds.every((id) => selectedIdSet.has(id));
+                    onSetMultiSelectPapers(allSelected ? [] : allVisibleIds);
+                  }}
+                  aria-label={l('全选当前列表', 'Select all visible')}
+                  aria-pressed={
+                    visiblePapers.length > 0 &&
+                    visiblePapers.every((p) => selectedIdSet.has(p.id))
+                  }
+                  className={clsx(
+                    'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border transition-colors',
+                    visiblePapers.length > 0 && visiblePapers.every((p) => selectedIdSet.has(p.id))
+                      ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
+                      : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] hover:border-[var(--pq-accent)]',
+                  )}
+                >
+                  {visiblePapers.length > 0 && visiblePapers.every((p) => selectedIdSet.has(p.id)) ? (
+                    <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                  ) : null}
+                </button>
+              ) : (
+                <span className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setVenueSortDirection(null);
+                  setCitationSortDirection(null);
+                  onSortChange('title', sortBy === 'title' && sortDirection === 'asc' ? 'desc' : 'asc');
+                }}
+                className="flex h-8 min-w-0 flex-1 items-center gap-1 truncate text-left hover:text-[var(--pq-text)]"
+              >
+                <span>{l('标题', 'Title')}</span>
+                {!venueSortDirection && !citationSortDirection && sortBy === 'title' ? <span>{sortDirection === 'asc' ? '↑' : '↓'}</span> : null}
+              </button>
+              <div
+                onPointerDown={(event) => startColResize(event, 'title', 180, 760)}
+                onDoubleClick={resetColWidths}
+                className="group/resize absolute -right-[5px] top-0 bottom-0 z-10 flex w-[10px] cursor-col-resize items-center justify-center"
+              >
+                <span className="h-3.5 w-[1px] bg-[var(--pq-border-strong)] transition-all group-hover/resize:h-full group-hover/resize:w-[2px] group-hover/resize:bg-[var(--pq-accent)]" />
+              </div>
+            </div>
+            {orderedTableColumns.map((colKey, colIndex) => {
+              const isLastTableCol = !allowHorizontalScroll && colIndex === orderedTableColumns.length - 1;
+              const handleResize = (min = 64, max = 420) =>
+                isLastTableCol ? null : (
+                  <div
+                    onPointerDown={(event) => startColResize(event, colKey, min, max)}
+                    onDoubleClick={resetColWidths}
+                    className="group/resize absolute -right-[5px] top-0 bottom-0 z-10 flex w-[10px] cursor-col-resize items-center justify-center"
+                  >
+                    <span className="h-3.5 w-[1px] bg-[var(--pq-border-strong)] transition-all group-hover/resize:h-full group-hover/resize:w-[2px] group-hover/resize:bg-[var(--pq-accent)]" />
+                  </div>
+                );
+              if (colKey === 'authors') {
+                return (
+                  <div key={colKey} data-col-key={colKey} className="relative flex h-8 min-w-0 items-center px-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVenueSortDirection(null);
+                        setCitationSortDirection(null);
+                        onSortChange('author', sortBy === 'author' && sortDirection === 'asc' ? 'desc' : 'asc');
+                      }}
+                      className="flex w-full items-center gap-1 truncate text-left hover:text-[var(--pq-text)]"
+                    >
+                      <span>{l('作者', 'Authors')}</span>
+                      {!venueSortDirection && !citationSortDirection && sortBy === 'author' ? <span>{sortDirection === 'asc' ? '↑' : '↓'}</span> : null}
+                    </button>
+                    {handleResize(72, 360)}
+                  </div>
+                );
+              }
+              if (colKey === 'venue') {
+                return (
+                  <div key={colKey} data-col-key={colKey} className="relative flex h-8 min-w-0 items-center px-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCitationSortDirection(null);
+                        setVenueSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+                      }}
+                      className="flex w-full items-center gap-1 truncate text-left hover:text-[var(--pq-text)]"
+                    >
+                      <span>{showCcf ? l('会议 / CCF', 'Venue / CCF') : l('会议 / 期刊', 'Venue')}</span>
+                      {venueSortDirection ? <span>{venueSortDirection === 'asc' ? '↑' : '↓'}</span> : null}
+                    </button>
+                    {handleResize(96, 380)}
+                  </div>
+                );
+              }
+              if (colKey === 'citations') {
+                return (
+                  <div key={colKey} data-col-key={colKey} className="relative flex h-8 min-w-0 items-center justify-center px-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVenueSortDirection(null);
+                        setCitationSortDirection((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+                      }}
+                      className="flex w-full items-center justify-center gap-0.5 truncate text-center hover:text-[var(--pq-text)]"
+                    >
+                      <span>{l('引用', 'Cites')}</span>
+                      {citationSortDirection ? <span>{citationSortDirection === 'asc' ? '↑' : '↓'}</span> : null}
+                    </button>
+                    {handleResize(46, 140)}
+                  </div>
+                );
+              }
+              if (colKey === 'year') {
+                return (
+                  <div key={colKey} data-col-key={colKey} className="relative flex h-8 min-w-0 items-center justify-center px-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVenueSortDirection(null);
+                        setCitationSortDirection(null);
+                        onSortChange('year', sortBy === 'year' && sortDirection === 'desc' ? 'asc' : 'desc');
+                      }}
+                      className="flex w-full items-center justify-center gap-0.5 truncate text-center hover:text-[var(--pq-text)]"
+                    >
+                      <span>{l('年份', 'Year')}</span>
+                      {!venueSortDirection && !citationSortDirection && sortBy === 'year' ? <span>{sortDirection === 'asc' ? '↑' : '↓'}</span> : null}
+                    </button>
+                    {handleResize(46, 120)}
+                  </div>
+                );
+              }
+              if (colKey === 'importedAt' || colKey === 'lastReadAt') {
+                const isImported = colKey === 'importedAt';
+                return (
+                  <div key={colKey} data-col-key={colKey} className="relative flex h-8 min-w-0 items-center justify-center px-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVenueSortDirection(null);
+                        setCitationSortDirection(null);
+                        onSortChange(colKey, sortBy === colKey && sortDirection === 'desc' ? 'asc' : 'desc');
+                      }}
+                      className="flex w-full items-center justify-center gap-0.5 truncate text-center hover:text-[var(--pq-text)]"
+                    >
+                      <span>{isImported ? l('添加时间', 'Added') : l('最近阅读', 'Last Read')}</span>
+                      {!venueSortDirection && !citationSortDirection && sortBy === colKey ? <span>{sortDirection === 'asc' ? '↑' : '↓'}</span> : null}
+                    </button>
+                    {handleResize(72, 180)}
+                  </div>
+                );
+              }
+              const customCol = customColumnByKey.get(colKey);
+              const staticLabels: Record<string, string> = {
+                tags: l('标签', 'Tags'),
+                doi: 'DOI',
+                keywords: l('关键词', 'Keywords'),
+                readingProgress: l('进度', 'Progress'),
+                source: l('来源', 'Source'),
+                abstract: l('摘要', 'Abstract'),
+                userNote: l('备注', 'Note'),
+              };
+              const isCentered =
+                colKey === 'readingProgress' ||
+                colKey === 'source' ||
+                customCol?.type === 'checkbox';
+              return (
+                <div
+                  key={colKey}
+                  data-col-key={colKey}
+                  className={clsx(
+                    'relative flex h-8 min-w-0 items-center',
+                    isCentered ? 'justify-center px-2' : 'px-2.5',
+                  )}
+                >
+                  <span className="truncate">{customCol?.name ?? staticLabels[colKey] ?? colKey}</span>
+                  {handleResize(colKey === 'readingProgress' || colKey === 'source' || customCol?.type === 'checkbox' ? 56 : 72, 460)}
+                </div>
+              );
+            })}
+            {allowHorizontalScroll ? <div aria-hidden="true" /> : null}
+          </div>
+        ) : null}
+        {loading ? (
+          <div className="divide-y divide-[var(--pq-border-subtle)]">
+            <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]/40" />
+            <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]/40" />
+            <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]/40" />
+          </div>
+        ) : visiblePapers.length === 0 ? (
+          <div className="flex h-full min-h-[280px] flex-col items-center justify-center px-6 text-center">
+            <p className="text-[13px] text-[var(--pq-text-muted)]">
+              {activeFilterCount > 0
+                ? l('没有符合当前筛选条件的文献。', 'No papers match the current filters.')
+                : l('暂无文献，拖入 PDF 或点击导入。', 'No papers yet. Drop PDFs or click import.')}
+            </p>
+            {activeFilterCount > 0 ? (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="pq-button mt-3 h-8 px-3 text-[12.5px]"
+              >
+                {l('重置筛选', 'Reset Filters')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onImportPdfs}
+                disabled={working}
+                className="pq-button mt-3 h-8 px-3 text-[12.5px]"
+              >
+                <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                {l('导入 PDF', 'Import PDF')}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="divide-y divide-[var(--pq-border-subtle)]">
+            {visiblePapers.map((paper, rowIndex) => {
+              const active = selectedPaper?.id === paper.id;
+              const checked = selectedIdSet.has(paper.id);
+              const showBeforeIndicator =
+                dropIndicator?.paperId === paper.id && dropIndicator.placement === 'before';
+              const showAfterIndicator =
+                dropIndicator?.paperId === paper.id && dropIndicator.placement === 'after';
+              const hasTranslatedTitle = Boolean(paper.translatedTitle?.trim());
+              const overviewGenerated =
+                paperStatuses[paper.id]?.overviewGenerated ?? Boolean(paper.aiSummary?.trim());
+              const readingMs = heatmapsByPaperId[paper.id]?.totalMs ?? 0;
+              const readingProgress = Math.max(0, Math.min(1, Number(paper.readingProgress) || 0));
+              const isUnread = readingMs <= 0 && !paper.lastReadAt;
+              const authorLabel = paperAuthors(paper, locale);
+              const venueLabel = paper.publication?.trim() || '';
+              const ccfMatch = lookupCcfRank(venueLabel);
+              const visibleTags = (paper.tags ?? []).slice(0, 2);
+              const extraTagCount = Math.max(0, (paper.tags ?? []).length - 2);
+
+              const primaryTitle = paper.title;
+              const secondaryTitle =
+                titleDisplayMode === 'bilingual' && hasTranslatedTitle
+                  ? paper.translatedTitle!.trim()
+                  : null;
+
+              return (
+                <div key={paper.id} className="relative">
+                  {showBeforeIndicator ? (
+                    <div className="pointer-events-none absolute -top-[1px] left-0 right-0 z-20 h-[2px] bg-[var(--pq-accent)]" />
+                  ) : null}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    data-paper-row-id={paper.id}
+                    draggable={false}
+                    onPointerDown={(event) => handleCategoryPointerDown(event, paper)}
+                    onPointerMove={handleCategoryPointerMove}
+                    onPointerUp={handleCategoryPointerUp}
+                    onPointerCancel={resetCategoryDrag}
+                    onDragStart={(event) => {
+                      setDraggingPaperId(paper.id);
+                      onPaperDragStart(event, paper);
+                    }}
+                    onDragOver={(event) => handlePaperDragOver(event, paper)}
+                    onDragLeave={() => setDropIndicator(null)}
+                    onDragEnd={() => {
+                      setDropIndicator(null);
+                      setDraggingPaperId(null);
+                    }}
+                    onDrop={(event) => handlePaperDrop(event, paper)}
+                    onContextMenu={(event) => onPaperContextMenu(event, paper)}
+                    onClick={(event) => {
+                      if (suppressClickPaperId === paper.id) {
+                        return;
+                      }
+                      if (event.shiftKey && onSetMultiSelectPapers) {
+                        const anchorId = selectionAnchorIdRef.current ?? selectedPaper?.id ?? paper.id;
+                        const anchorIdx = visiblePapers.findIndex((p) => p.id === anchorId);
+                        const currentIdx = visiblePapers.findIndex((p) => p.id === paper.id);
+                        if (anchorIdx !== -1 && currentIdx !== -1) {
+                          const start = Math.min(anchorIdx, currentIdx);
+                          const end = Math.max(anchorIdx, currentIdx);
+                          const rangeIds = visiblePapers.slice(start, end + 1).map((p) => p.id);
+                          const merged = new Set([...selectedPaperIds, ...rangeIds]);
+                          onSetMultiSelectPapers([...merged]);
+                          return;
+                        }
+                      }
+                      if ((event.ctrlKey || event.metaKey || multiSelectActive) && onToggleMultiSelectPaper) {
+                        selectionAnchorIdRef.current = paper.id;
+                        onToggleMultiSelectPaper(paper.id);
+                        return;
+                      }
+                      selectionAnchorIdRef.current = paper.id;
+                      onSelectPaper(paper.id);
+                    }}
+                    onDoubleClick={() => onOpenPaper(paper)}
+                    onKeyDown={(event) => handleRowKeyDown(event, paper)}
+                    style={wideGridStyle}
+                    className={clsx(
+                      'group relative grid w-full items-start border-l-2 py-2.5 text-left transition-colors',
+                      active
+                        ? 'border-l-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
+                        : checked
+                          ? 'border-l-[var(--pq-accent)]/60 bg-[var(--pq-accent-soft)]/55'
+                          : dropIndicator?.paperId === paper.id
+                            ? 'border-l-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
+                            : rowIndex % 2 === 1
+                              ? 'border-l-transparent bg-[var(--pq-surface-2)]/40 hover:bg-[var(--pq-hover)]'
+                              : 'border-l-transparent bg-transparent hover:bg-[var(--pq-hover)]',
+                      (sortDraggingPaperId === paper.id || categoryDraggingPaperId === paper.id) && 'opacity-55',
+                    )}
+                  >
+                    <div className="flex min-w-0 items-start gap-2 pl-3 pr-2">
+                      <div className="relative mt-[5px] flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                        {onToggleMultiSelectPaper ? (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (event.shiftKey && onSetMultiSelectPapers) {
+                                const anchorId = selectionAnchorIdRef.current ?? selectedPaper?.id ?? paper.id;
+                                const anchorIdx = visiblePapers.findIndex((p) => p.id === anchorId);
+                                const currentIdx = visiblePapers.findIndex((p) => p.id === paper.id);
+                                if (anchorIdx !== -1 && currentIdx !== -1) {
+                                  const start = Math.min(anchorIdx, currentIdx);
+                                  const end = Math.max(anchorIdx, currentIdx);
+                                  const merged = new Set([
+                                    ...selectedPaperIds,
+                                    ...visiblePapers.slice(start, end + 1).map((p) => p.id),
+                                  ]);
+                                  onSetMultiSelectPapers([...merged]);
+                                  return;
+                                }
+                              }
+                              selectionAnchorIdRef.current = paper.id;
+                              onToggleMultiSelectPaper(paper.id);
+                            }}
+                            aria-label={l('选择文献', 'Select paper')}
+                            aria-pressed={checked}
+                            className={clsx(
+                              'flex h-3.5 w-3.5 items-center justify-center rounded-[3px] border transition-colors',
+                              checked
+                                ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)] opacity-100'
+                                : multiSelectActive
+                                  ? 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] opacity-100 hover:border-[var(--pq-accent)]'
+                                  : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] opacity-0 group-hover:opacity-100 hover:border-[var(--pq-accent)]',
+                            )}
+                          >
+                            {checked ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : null}
+                          </button>
+                        ) : null}
+                        {showReadStatus && !checked && !multiSelectActive && isUnread ? (
+                          <span
+                            title={l('未读', 'Unread')}
+                            className="pointer-events-none absolute h-1.5 w-1.5 rounded-full bg-[var(--pq-accent)] group-hover:opacity-0"
+                          />
+                        ) : null}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start gap-1.5">
+                          {paper.isFavorite ? (
+                            <Star
+                              className="mt-[3px] h-3 w-3 shrink-0 text-[var(--pq-warning)]"
+                              fill="currentColor"
+                              strokeWidth={1.8}
+                            />
+                          ) : null}
+                          <div
+                            className={clsx(
+                              'min-w-0 flex-1 line-clamp-2 text-[13.5px] leading-[1.38] text-[var(--pq-text)]',
+                              titleDisplayMode === 'bilingual' || (showReadStatus && isUnread)
+                                ? 'font-bold'
+                                : 'font-medium',
+                            )}
+                          >
+                            {primaryTitle}
+                          </div>
+                          {showOverview && overviewGenerated ? (
+                            <span
+                              title={l('已概览', 'Overview')}
+                              className="mt-[3px] shrink-0 text-[var(--pq-accent)]"
+                            >
+                              <Sparkles className="h-3 w-3" strokeWidth={2} />
+                            </span>
+                          ) : null}
+                          {(notesByPaperId[paper.id] ?? []).length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                const linked = notesByPaperId[paper.id] ?? [];
+                                if (linked.length === 1) {
+                                  emitOpenNote(linked[0].id);
+                                  return;
+                                }
+                                const rect = event.currentTarget.getBoundingClientRect();
+                                const x = Math.min(rect.left, window.innerWidth - 236);
+                                const y = Math.min(rect.bottom + 4, window.innerHeight - 200);
+                                setNotePicker({ notes: linked, x: Math.max(8, x), y: Math.max(8, y) });
+                              }}
+                              title={l(
+                                `打开关联笔记 (${(notesByPaperId[paper.id] ?? []).length})`,
+                                `Open linked notes (${(notesByPaperId[paper.id] ?? []).length})`,
+                              )}
+                              aria-label={l('打开关联笔记', 'Open linked notes')}
+                              className="mt-[2px] inline-flex shrink-0 items-center gap-0.5 rounded-[4px] p-[1px] text-[var(--pq-success)] transition-colors hover:bg-[var(--pq-hover)]"
+                            >
+                              <NotebookText className="h-3 w-3" strokeWidth={2} />
+                              {(notesByPaperId[paper.id] ?? []).length > 1 ? (
+                                <span className="text-[10px] font-semibold tabular-nums leading-none">
+                                  {(notesByPaperId[paper.id] ?? []).length}
+                                </span>
+                              ) : null}
+                            </button>
+                          ) : null}
+                        </div>
+                        {secondaryTitle ? (
+                          <div className="mt-1 line-clamp-2 border-l-2 border-[var(--pq-border)] pl-2 text-[12px] font-normal leading-[1.4] text-[var(--pq-text-muted)]">
+                            {secondaryTitle}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {orderedTableColumns.map((colKey) => {
+                      if (colKey === 'authors') {
+                        return (
+                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-left text-[12px] text-[var(--pq-text-muted)]">
+                            {authorLabel || '—'}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'venue') {
+                        return (
+                          <div key={colKey} className="flex min-w-0 items-center justify-between gap-1 px-2.5 pt-[1px]">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              {showCcf && ccfMatch ? (
+                                <span
+                                  title={formatCcfTooltip(ccfMatch)}
+                                  className={clsx(
+                                    'inline-flex h-[22px] min-w-[28px] shrink-0 items-center justify-center rounded-[4px] border px-1.5 text-[12.5px] font-bold tabular-nums leading-none',
+                                    ccfBadgeClassName(ccfMatch.tier),
+                                  )}
+                                >
+                                  <span>{ccfMatch.tier}</span>
+                                  {ccfMatch.coreRank ? (
+                                    <sup className="ml-[1px] text-[10px] leading-none">*</sup>
+                                  ) : null}
+                                </span>
+                              ) : null}
+                              <span
+                                title={ccfMatch?.fullName || venueLabel || undefined}
+                                className="min-w-0 truncate text-[13px] font-medium text-[var(--pq-text)]"
+                              >
+                                {formatVenueShortName(venueLabel, ccfMatch) || '—'}
+                              </span>
+                            </div>
+                            {resolvePaperExternalUrl(paper) ? (
+                              <button
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void openExternalUrl(resolvePaperExternalUrl(paper));
+                                }}
+                                title={resolvePaperExternalUrl(paper)}
+                                aria-label={l('打开外部链接', 'Open external link')}
+                                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-[var(--pq-text-faint)] opacity-0 transition-opacity hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)] group-hover:opacity-100"
+                              >
+                                <ExternalLink className="h-3 w-3" strokeWidth={1.9} />
+                              </button>
+                            ) : null}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'tags') {
+                        return (
+                          <div key={colKey} className="flex min-w-0 flex-wrap items-start gap-1 px-2.5 pt-[1px]">
+                            {(paper.tags ?? []).length > 0 ? (
+                              <>
+                                {(paper.tags ?? []).slice(0, 4).map((tag) => (
+                                  <span
+                                    key={tag.id}
+                                    title={tag.name}
+                                    style={tagBadgeStyle(tagHueMap.get(tag.name.trim()) ?? 214)}
+                                    className="pq-tag-badge inline-flex max-w-full items-center truncate rounded-[4px] px-1.5 py-[2px] text-[11px] font-medium leading-tight"
+                                  >
+                                    <span className="truncate">{tag.name}</span>
+                                  </span>
+                                ))}
+                                {(paper.tags ?? []).length > 4 ? (
+                                  <span className="self-center text-[10.5px] text-[var(--pq-text-faint)]">
+                                    +{(paper.tags ?? []).length - 4}
+                                  </span>
+                                ) : null}
+                              </>
+                            ) : (
+                              <span className="text-[12px] text-[var(--pq-text-faint)]">—</span>
+                            )}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'doi') {
+                        return (
+                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-left text-[11.5px] text-[var(--pq-text-faint)]" title={paper.doi || undefined}>
+                            {paper.doi || '—'}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'citations') {
+                        return (
+                          <div key={colKey} className="px-2 pt-[2px] text-center text-[12px] tabular-nums text-[var(--pq-text-muted)]">
+                            {formatCitationCount(citationsByPaperId[paper.id])}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'year') {
+                        return (
+                          <div key={colKey} className="flex items-center justify-center gap-0.5 px-2 pt-[2px] text-center text-[12px] tabular-nums text-[var(--pq-text-muted)]">
+                            <span>{paper.year || '—'}</span>
+                            {manualSortingEnabled ? (
+                              <span
+                                data-paper-sort-handle
+                                draggable={false}
+                                title={l('拖拽排序', 'Drag to reorder')}
+                                onPointerDown={(event) => handleSortPointerDown(event, paper)}
+                                onPointerMove={handleSortPointerMove}
+                                onPointerUp={handleSortPointerUp}
+                                onPointerCancel={resetSortDrag}
+                                className="flex h-4 w-3.5 cursor-grab items-center justify-center rounded text-[var(--pq-text-faint)] opacity-0 transition group-hover:opacity-100 hover:text-[var(--pq-accent)] active:cursor-grabbing"
+                              >
+                                <GripVertical className="h-3 w-3" strokeWidth={1.8} />
+                              </span>
+                            ) : null}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'keywords') {
+                        const kw = (paper.keywords ?? []).join(', ');
+                        return (
+                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-[12px] text-[var(--pq-text-muted)]" title={kw || undefined}>
+                            {kw || '—'}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'importedAt') {
+                        return (
+                          <div key={colKey} className="px-2 pt-[2px] text-center text-[11.5px] tabular-nums text-[var(--pq-text-muted)]">
+                            {formatDateCell(paper.importedAt)}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'lastReadAt') {
+                        return (
+                          <div key={colKey} className="px-2 pt-[2px] text-center text-[11.5px] tabular-nums text-[var(--pq-text-muted)]">
+                            {formatDateCell(paper.lastReadAt)}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'readingProgress') {
+                        const pct = Math.round(Math.min(100, Math.max(0, (paper.readingProgress || 0) * (paper.readingProgress <= 1 ? 100 : 1))));
+                        return (
+                          <div key={colKey} className="px-2 pt-[2px] text-center text-[11.5px] tabular-nums text-[var(--pq-text-muted)]">
+                            {pct > 0 ? `${pct}%` : '—'}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'source') {
+                        return (
+                          <div key={colKey} className="truncate px-2 pt-[2px] text-center text-[11.5px] text-[var(--pq-text-muted)]">
+                            {paper.source === 'zotero' ? 'Zotero' : l('本地', 'Local')}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'abstract') {
+                        return (
+                          <div key={colKey} className="line-clamp-2 px-2.5 pt-[2px] text-[11.5px] leading-[1.35] text-[var(--pq-text-muted)]" title={paper.abstractText || undefined}>
+                            {paper.abstractText?.trim() || '—'}
+                          </div>
+                        );
+                      }
+                      if (colKey === 'userNote') {
+                        return (
+                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-[11.5px] text-[var(--pq-text-muted)]" title={paper.userNote || undefined}>
+                            {paper.userNote?.trim() || '—'}
+                          </div>
+                        );
+                      }
+                      const customCol = customColumnByKey.get(colKey);
+                      if (customCol) {
+                        const rawVal = customValuesMap[paper.id]?.[customCol.id];
+                        if (customCol.type === 'checkbox') {
+                          const checked = Boolean(rawVal);
+                          return (
+                            <div key={colKey} className="flex items-center justify-center px-2 pt-[2px]">
+                              <button
+                                type="button"
+                                aria-pressed={checked}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setPaperCustomFieldValue(paper.id, customCol.id, !checked);
+                                }}
+                                className={clsx(
+                                  'flex h-4 w-4 items-center justify-center rounded-[3px] border transition-colors',
+                                  checked
+                                    ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
+                                    : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-transparent hover:border-[var(--pq-accent)]',
+                                )}
+                              >
+                                <Check className="h-3 w-3" strokeWidth={3} />
+                              </button>
+                            </div>
+                          );
+                        }
+                        if (customCol.type === 'select') {
+                          const strVal = typeof rawVal === 'string' ? rawVal : '';
+                          const options = collectCustomColumnOptionPool(customCol, customValuesMap);
+                          return (
+                            <div key={colKey} className="flex min-w-0 items-center px-2 pt-[1px]" onClick={(e) => e.stopPropagation()}>
+                              <select
+                                value={strVal}
+                                onChange={(event) =>
+                                  setPaperCustomFieldValue(paper.id, customCol.id, event.target.value)
+                                }
+                                className="h-6 w-full min-w-0 truncate rounded-[4px] border border-[var(--pq-border-subtle)] bg-transparent px-1.5 text-[11.5px] text-[var(--pq-text)] outline-none hover:border-[var(--pq-border-strong)] focus:border-[var(--pq-accent)]"
+                              >
+                                <option value="">—</option>
+                                {options.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          );
+                        }
+                        if (customCol.type === 'tags') {
+                          const tagsList = Array.isArray(rawVal)
+                            ? rawVal.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+                            : [];
+                          const pool = collectCustomColumnOptionPool(customCol, customValuesMap);
+                          const hueMap = buildTagHueMap(pool);
+                          return (
+                            <div key={colKey} className="flex min-w-0 flex-wrap items-start gap-1 px-2.5 pt-[1px]">
+                              {tagsList.length > 0 ? (
+                                <>
+                                  {tagsList.slice(0, 3).map((tag) => (
+                                    <span
+                                      key={tag}
+                                      style={tagBadgeStyle(hueMap.get(tag) ?? 210)}
+                                      className="pq-tag-badge inline-flex max-w-full items-center truncate rounded-[4px] px-1.5 py-[2px] text-[11px] font-medium leading-tight"
+                                    >
+                                      <span className="truncate">{tag}</span>
+                                    </span>
+                                  ))}
+                                  {tagsList.length > 3 ? (
+                                    <span className="self-center text-[10.5px] text-[var(--pq-text-faint)]">
+                                      +{tagsList.length - 3}
+                                    </span>
+                                  ) : null}
+                                </>
+                              ) : (
+                                <span className="text-[12px] text-[var(--pq-text-faint)]">—</span>
+                              )}
+                            </div>
+                          );
+                        }
+                        const displayStr = rawVal === undefined || rawVal === null || rawVal === '' ? '—' : String(rawVal);
+                        return (
+                          <div
+                            key={colKey}
+                            className="truncate px-2.5 pt-[2px] text-[12px] text-[var(--pq-text-muted)]"
+                            title={displayStr !== '—' ? displayStr : undefined}
+                          >
+                            {displayStr}
+                          </div>
+                        );
+                      }
+                      return null;
+                    })}
+                    {allowHorizontalScroll ? <div aria-hidden="true" /> : null}
+                  </div>
+                  {showAfterIndicator ? (
+                    <div className="pointer-events-none absolute -bottom-[1px] left-0 right-0 z-20 h-[2px] bg-[var(--pq-accent)]" />
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {multiSelectActive ? (
+        <div className="pointer-events-none absolute bottom-3 left-0 right-0 z-30 flex justify-center px-3">
+          <div className="pq-acrylic pointer-events-auto flex flex-wrap items-center gap-1 rounded-[var(--pq-radius-md)] px-2.5 py-1.5">
+            <span className="px-2 text-[12px] font-medium tabular-nums text-[var(--pq-text)]">
+              {l(`已选 ${selectedPaperIds.length} 篇`, `${selectedPaperIds.length} selected`)}
+            </span>
+
+            {onBatchFavorite ? (
+              <button
+                type="button"
+                onClick={() => onBatchFavorite(selectedPaperIds)}
+                className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-[12px] font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+              >
+                <Star className="h-3.5 w-3.5 text-[var(--pq-warning)]" strokeWidth={1.8} />
+                {l('收藏', 'Favorite')}
+              </button>
+            ) : null}
+
+            {onBatchAssignCategory && userCategories.length > 0 ? (
+              <div ref={batchCatMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setBatchCategoryMenuOpen((open) => !open)}
+                  className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-[12px] font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                >
+                  <FolderInput className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  {l('归类', 'Move')}
+                </button>
+                {batchCategoryMenuOpen ? (
+                  <div className="pq-acrylic pq-model-menu absolute bottom-[calc(100%+6px)] left-0 z-50 max-h-56 w-44 overflow-y-auto p-1">
+                    {userCategories.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          onBatchAssignCategory(selectedPaperIds, cat.id);
+                          setBatchCategoryMenuOpen(false);
+                        }}
+                        className="flex w-full items-center truncate rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                      >
+                        {cat.name}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {onBatchTranslate ? (
+              <button
+                type="button"
+                onClick={() => onBatchTranslate(selectedPaperIds)}
+                className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+              >
+                <Languages className="h-3.5 w-3.5" strokeWidth={1.9} />
+                {l('翻译', 'Translate')}
+              </button>
+            ) : null}
+
+            {onBatchDelete ? (
+              <button
+                type="button"
+                onClick={() => onBatchDelete(selectedPaperIds)}
+                className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-[var(--pq-danger)] transition hover:bg-[var(--pq-error-bg)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />
+                {l('删除', 'Delete')}
+              </button>
+            ) : null}
+
+            {onClearMultiSelect ? (
+              <button
+                type="button"
+                onClick={onClearMultiSelect}
+                className="pq-icon-button h-7 w-7"
+                title={l('取消选择', 'Clear selection')}
+                aria-label={l('取消选择', 'Clear selection')}
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      {dragGhost ? createPortal(
+        <div
+          className="pq-acrylic pointer-events-none fixed z-[10050] flex max-w-[280px] items-center gap-2.5 rounded-[12px] px-3 py-2 shadow-[var(--pq-shadow-dialog)] ring-1 ring-[var(--pq-accent-border-strong)]"
+          style={{
+            left: Math.min(dragGhost.x + 14, window.innerWidth - 296),
+            top: Math.min(dragGhost.y + 14, window.innerHeight - 64),
+          }}
+        >
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]">
+            {dragGhost.targetCategoryName ? (
+              <FolderInput className="h-4 w-4" strokeWidth={2} />
+            ) : (
+              <FileText className="h-4 w-4" strokeWidth={2} />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12px] font-semibold text-[var(--pq-text)]">
+              {dragGhost.paperTitle}
+            </div>
+            <div className="mt-0.5 truncate text-[11px] font-medium text-[var(--pq-accent)]">
+              {dragGhost.targetCategoryName
+                ? l(`松开归入「${dragGhost.targetCategoryName}」`, `Drop into "${dragGhost.targetCategoryName}"`)
+                : dragGhost.mode === 'sort'
+                  ? l('拖动调整排序位置', 'Drag to reorder')
+                  : l('拖到左侧分类以归类', 'Drop on a category to file')}
+            </div>
+          </div>
+        </div>,
+        document.body,
+      ) : null}
+      {notePicker ? createPortal(
+        <div
+          className="fixed inset-0 z-[10000]"
+          onClick={() => setNotePicker(null)}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setNotePicker(null);
+          }}
+        >
+          <div
+            className="pq-popover-in fixed w-56 overflow-hidden rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
+            style={{ left: notePicker.x, top: notePicker.y }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--pq-text-faint)]">
+              {l('关联笔记', 'Linked Notes')}
+            </div>
+            <div className="max-h-56 overflow-y-auto">
+              {notePicker.notes.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setNotePicker(null);
+                    emitOpenNote(item.id);
+                  }}
+                  className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                >
+                  <NotebookText className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+                  <span className="min-w-0 flex-1 truncate">{item.title || l('未命名笔记', 'Untitled')}</span>
+                  {item.type === 'ai-chat' ? (
+                    <Sparkles className="h-3 w-3 shrink-0 text-[var(--pq-accent)]" strokeWidth={2} />
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>,
+        document.body,
+      ) : null}
+    </section>
+  );
+}

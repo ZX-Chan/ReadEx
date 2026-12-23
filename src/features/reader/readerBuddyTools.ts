@@ -1,0 +1,486 @@
+import type { LiteraturePaper } from '../../types/library';
+import type { DocumentChatAttachment } from '../../types/reader';
+
+export type ReaderLensKey =
+  | 'default'
+  | 'reviewer'
+  | 'reproduce'
+  | 'related-work'
+  | 'eli5'
+  | 'symbols';
+
+export interface ReaderLensOption {
+  key: ReaderLensKey;
+  labelZh: string;
+  labelEn: string;
+  promptHintZh: string;
+  promptHintEn: string;
+}
+
+export const READER_LENSES: ReaderLensOption[] = [
+  {
+    key: 'default',
+    labelZh: '默认',
+    labelEn: 'Default',
+    promptHintZh: '',
+    promptHintEn: '',
+  },
+  {
+    key: 'reviewer',
+    labelZh: '审稿人',
+    labelEn: 'Reviewer',
+    promptHintZh:
+      '【视角：严格审稿人】优先核查核心 Claim 是否有充分实验支撑、对比基线是否偏弱、指标/消融是否缺失、隐含假设与潜在失败边界，引用页码（如 p.4）。',
+    promptHintEn:
+      '[Lens: Critical Reviewer] Verify whether each core claim is backed by solid experiments, check weak baselines, missing ablations, implicit assumptions, and failure cases. Cite page numbers like p.4.',
+  },
+  {
+    key: 'reproduce',
+    labelZh: '复现党',
+    labelEn: 'Repro',
+    promptHintZh:
+      '【视角：复现工程】重点提取实现细节、模型结构、超参数、数据集预处理、评估口径以及论文未交代清楚的暗坑，尽量条理化清单输出，附页码。',
+    promptHintEn:
+      '[Lens: Reproducibility] Focus on architecture, hyperparameters, preprocessing, evaluation protocol, and missing/underspecified details as a crisp checklist with page citations.',
+  },
+  {
+    key: 'related-work',
+    labelZh: 'Related Work',
+    labelEn: 'Related Work',
+    promptHintZh:
+      '【视角：写 Related Work】提炼该文定位、方法特点、核心定量结果与局限性，便于直接改写进学术论文 Related Work 段落；语体客观克制。',
+    promptHintEn:
+      '[Lens: Related Work] Summarize positioning, method, key quantitative results, and limitations concisely so it can be cited directly in a Related Work paragraph.',
+  },
+  {
+    key: 'eli5',
+    labelZh: '通俗讲解',
+    labelEn: 'Plain',
+    promptHintZh:
+      '【视角：直觉讲解】先用一句话讲清本质直觉，再配合简单例子拆解复杂概念或公式，尽量少堆砌未解释术语。',
+    promptHintEn:
+      '[Lens: Intuitive] Start with a one-sentence intuition, then unpack math/concepts with a concrete small example avoiding unexplained jargon.',
+  },
+  {
+    key: 'symbols',
+    labelZh: '符号词典',
+    labelEn: 'Symbols',
+    promptHintZh:
+      '【视角：符号词典】优先回溯文中符号/公式的首次定义位置、含义、维度/取值范围及相互关系，用简洁 Markdown 表格呈现并标明页码（如 p.3）。',
+    promptHintEn:
+      '[Lens: Symbol Sheet] Trace each symbol/notation back to its first definition, meaning, shape/domain, and relation to others in a compact table with page numbers like p.3.',
+  },
+];
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were', 'been',
+  'have', 'has', 'had', 'not', 'but', 'can', 'will', 'into', 'over', 'such', 'than',
+  'then', 'they', 'their', 'them', 'also', 'more', 'most', 'very', 'only', 'using',
+  'used', 'based', 'approach', 'method', 'paper', 'propose', 'proposed', 'model',
+  'models', 'result', 'results', 'show', 'shows', 'learning', 'neural', 'network',
+  'networks', 'data', 'task', 'tasks', 'performance', 'system', 'systems', 'novel',
+  'via', 'towards', 'toward', 'study', 'analysis', 'framework', 'deep', 'large',
+  '语言', '模型', '方法', '论文', '研究', '提出', '基于', '实现', '结果', '实验',
+]);
+
+function tokenizeText(input: string): string[] {
+  const normalized = input.toLowerCase();
+  const latinTokens = normalized.match(/[a-z][a-z0-9_-]{2,}/g) ?? [];
+  const cjkChunks = normalized.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
+  const tokens: string[] = [];
+
+  for (const token of latinTokens) {
+    if (!STOP_WORDS.has(token)) {
+      tokens.push(token);
+    }
+  }
+
+  for (const chunk of cjkChunks) {
+    if (chunk.length <= 4 && !STOP_WORDS.has(chunk)) {
+      tokens.push(chunk);
+    }
+    for (let i = 0; i < chunk.length - 1; i += 1) {
+      const bigram = chunk.slice(i, i + 2);
+      if (!STOP_WORDS.has(bigram)) {
+        tokens.push(bigram);
+      }
+    }
+  }
+
+  return tokens;
+}
+
+function buildPaperCorpus(paper: {
+  title?: string | null;
+  abstractText?: string | null;
+  keywords?: string[];
+  tags?: Array<string | { name: string }>;
+  aiSummary?: string | null;
+  publication?: string | null;
+}): string {
+  const tagNames = (paper.tags ?? []).map((t) => (typeof t === 'string' ? t : t.name));
+  return [
+    paper.title ?? '',
+    paper.title ?? '',
+    (paper.keywords ?? []).join(' '),
+    tagNames.join(' '),
+    paper.publication ?? '',
+    paper.abstractText ?? '',
+    (paper.aiSummary ?? '').slice(0, 600),
+  ].join(' ');
+}
+
+export interface RelatedPaperMatch {
+  paper: LiteraturePaper;
+  score: number;
+  sharedTerms: string[];
+}
+
+export function findRelatedLibraryPapers(
+  current: {
+    workspaceId: string;
+    itemKey?: string;
+    title: string;
+    abstractText?: string;
+    tags?: string[];
+    aiSummary?: string;
+  },
+  allPapers: LiteraturePaper[],
+  limit = 3,
+): RelatedPaperMatch[] {
+  const currentPaperId = current.workspaceId.startsWith('native-library:')
+    ? current.workspaceId.slice('native-library:'.length)
+    : current.itemKey ?? '';
+  const currentRecord = allPapers.find((item) => item.id === currentPaperId);
+  const queryText = buildPaperCorpus({
+    title: currentRecord?.title || current.title,
+    abstractText: currentRecord?.abstractText || current.abstractText,
+    keywords: currentRecord?.keywords,
+    tags: currentRecord?.tags || current.tags,
+    aiSummary: currentRecord?.aiSummary || current.aiSummary,
+    publication: currentRecord?.publication,
+  });
+
+  const candidates = allPapers.filter((item) => item.id !== currentPaperId);
+  if (!queryText.trim() || candidates.length === 0) {
+    return [];
+  }
+
+  const allDocs = [tokenizeText(queryText), ...candidates.map((p) => tokenizeText(buildPaperCorpus(p)))];
+  const docFreq = new Map<string, number>();
+
+  for (const tokens of allDocs) {
+    const seen = new Set(tokens);
+    for (const token of seen) {
+      docFreq.set(token, (docFreq.get(token) ?? 0) + 1);
+    }
+  }
+
+  const totalDocs = allDocs.length;
+  const toVector = (tokens: string[]) => {
+    const tf = new Map<string, number>();
+    for (const token of tokens) {
+      tf.set(token, (tf.get(token) ?? 0) + 1);
+    }
+    const vec = new Map<string, number>();
+    let normSq = 0;
+    for (const [token, count] of tf.entries()) {
+      const idf = Math.log((totalDocs + 1) / ((docFreq.get(token) ?? 0) + 1)) + 1;
+      const weight = (1 + Math.log(count)) * idf;
+      vec.set(token, weight);
+      normSq += weight * weight;
+    }
+    return { vec, norm: Math.sqrt(normSq) };
+  };
+
+  const queryVec = toVector(allDocs[0]);
+  if (queryVec.norm === 0) {
+    return [];
+  }
+
+  const matches: RelatedPaperMatch[] = [];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const docVec = toVector(allDocs[i + 1]);
+    if (docVec.norm === 0) {
+      continue;
+    }
+    let dot = 0;
+    const shared: Array<{ token: string; weight: number }> = [];
+    for (const [token, qw] of queryVec.vec.entries()) {
+      const dw = docVec.vec.get(token);
+      if (dw) {
+        const contribution = qw * dw;
+        dot += contribution;
+        shared.push({ token, weight: contribution });
+      }
+    }
+    const score = dot / (queryVec.norm * docVec.norm);
+    if (score > 0.03) {
+      shared.sort((a, b) => b.weight - a.weight);
+      matches.push({
+        paper: candidates[i],
+        score,
+        sharedTerms: shared.slice(0, 4).map((s) => s.token),
+      });
+    }
+  }
+
+  matches.sort((a, b) => b.score - a.score);
+  return matches.slice(0, limit);
+}
+
+export function buildPaperContextAttachment(
+  paper: LiteraturePaper,
+  locale: 'zh-CN' | 'en-US',
+): DocumentChatAttachment {
+  const summaryParts = [
+    paper.publication || '',
+    paper.year ? String(paper.year) : '',
+  ].filter(Boolean);
+  const textParts = [
+    `Title: ${paper.title}`,
+    paper.authors?.length
+      ? `Authors: ${paper.authors.slice(0, 6).map((a) => (typeof a === 'string' ? a : a.name)).join(', ')}`
+      : '',
+    paper.publication ? `Venue: ${paper.publication}` : '',
+    paper.year ? `Year: ${paper.year}` : '',
+    paper.abstractText ? `Abstract:\n${paper.abstractText.slice(0, 1200)}` : '',
+    paper.aiSummary ? `Overview:\n${paper.aiSummary.slice(0, 1600)}` : '',
+  ].filter(Boolean);
+  const textContent = textParts.join('\n');
+  const shortTitle = paper.title.length > 26 ? `${paper.title.slice(0, 26)}…` : paper.title;
+
+  return {
+    id: `paper-${paper.id}`,
+    kind: 'paper',
+    name: shortTitle,
+    mimeType: 'text/plain',
+    size: textContent.length,
+    textContent,
+    summary:
+      summaryParts.join(' · ') ||
+      (locale === 'en-US' ? 'Library paper' : '库内文献'),
+  };
+}
+
+export interface ParsedPdfReference {
+  index?: number;
+  rawText: string;
+  searchTitle: string;
+  year?: string;
+}
+
+function cleanRefSearchTitle(raw: string): string {
+  const compact = raw.replace(/\s+/g, ' ').replace(/^\[\d+\]\s*|^\d+\.\s*/, '').trim();
+  // Try quoted title first: "Title..."
+  const quoted = compact.match(/[“"']([^”"']{12,180})[”"']/);
+  if (quoted?.[1]) {
+    return quoted[1].replace(/[.,;:\s]+$/, '').trim();
+  }
+  // Heuristic: Author et al. (2023). Title here. In Proceedings...
+  const afterYear = compact.match(/\(\s*(?:19|20)\d{2}[a-z]?\s*\)\.?\s*([^.]{12,200})\./);
+  if (afterYear?.[1]) {
+    return afterYear[1].trim();
+  }
+  // Heuristic: Authors. Title here. In / Proceedings / arXiv / IEEE / ACM / Journal
+  const segments = compact
+    .split(/\.\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 12);
+  if (segments.length >= 2) {
+    // Prefer the longest segment that doesn't look like an author list or venue
+    const candidate = segments
+      .slice(1, 4)
+      .find((s) => !/^(?:in |proc\.|proceedings|ieee |acm |arxiv|springer|journal|conference|transactions)/i.test(s));
+    if (candidate) {
+      return candidate.replace(/[.,;:\s]+$/, '').trim();
+    }
+    return segments[1];
+  }
+  return compact.slice(0, 120);
+}
+
+export function extractPdfReferenceEntry(
+  pdfText: string,
+  query: string,
+): ParsedPdfReference | null {
+  const trimmedQuery = query.trim();
+  if (!pdfText.trim() || !trimmedQuery) {
+    return null;
+  }
+
+  // Locate the last "References" / "Bibliography" heading
+  const refHeaderRegex = /\n\s*(?:\d+\.?\s*)?(?:references|bibliography)\s*\n/gi;
+  let lastMatchIndex = -1;
+  let match: RegExpExecArray | null = null;
+  while ((match = refHeaderRegex.exec(pdfText)) !== null) {
+    lastMatchIndex = match.index + match[0].length;
+  }
+  const refSection = lastMatchIndex >= 0 ? pdfText.slice(lastMatchIndex) : pdfText.slice(-16000);
+
+  // Check if user entered a reference number like "17" or "[17]"
+  const numMatch = trimmedQuery.match(/^\[?(\d{1,3})\]?$/);
+  if (numMatch) {
+    const targetNum = Number(numMatch[1]);
+    const bracketPattern = new RegExp(
+      `\\[${targetNum}\\]\\s*([\\s\\S]{15,520}?)(?=\\s*\\[\\d{1,3}\\]|\\n\\s*(?:appendix|acknowledg|$)|$)`,
+      'i',
+    );
+    const dotPattern = new RegExp(
+      `(?:^|\\n)\\s*${targetNum}\\.\\s+([\\s\\S]{15,520}?)(?=\\n\\s*\\d{1,3}\\.\\s+|\\n\\s*(?:appendix|acknowledg|$)|$)`,
+      'i',
+    );
+    const found = refSection.match(bracketPattern) ?? refSection.match(dotPattern);
+    if (!found?.[1]) {
+      return null;
+    }
+    const rawText = found[1].replace(/-\s*\n\s*/g, '').replace(/\s+/g, ' ').trim();
+    const yearMatch = rawText.match(/\b((?:19|20)\d{2})\b/);
+    return {
+      index: targetNum,
+      rawText,
+      searchTitle: cleanRefSearchTitle(rawText),
+      year: yearMatch?.[1],
+    };
+  }
+
+  // Otherwise keyword match inside References lines/entries
+  const lowerQuery = trimmedQuery.toLowerCase();
+  const entries = refSection.split(/(?=\[\d{1,3}\])|\n(?=\s*\d{1,3}\.\s+)/);
+  const hit = entries.find((entry) => entry.toLowerCase().includes(lowerQuery));
+  if (!hit) {
+    return null;
+  }
+  const rawText = hit.replace(/-\s*\n\s*/g, '').replace(/\s+/g, ' ').trim().slice(0, 520);
+  const idxMatch = rawText.match(/^\[?(\d{1,3})\]?\.?\s*/);
+  const yearMatch = rawText.match(/\b((?:19|20)\d{2})\b/);
+  return {
+    index: idxMatch ? Number(idxMatch[1]) : undefined,
+    rawText,
+    searchTitle: cleanRefSearchTitle(rawText),
+    year: yearMatch?.[1],
+  };
+}
+
+function normalizeMatchTitle(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ').trim();
+}
+
+export function matchLocalLibraryPaper(
+  ref: ParsedPdfReference,
+  allPapers: LiteraturePaper[],
+): LiteraturePaper | null {
+  const refNorm = normalizeMatchTitle(ref.searchTitle);
+  const rawNorm = normalizeMatchTitle(ref.rawText);
+  if (refNorm.length < 8) {
+    return null;
+  }
+
+  for (const paper of allPapers) {
+    const paperNorm = normalizeMatchTitle(paper.title);
+    if (paperNorm.length < 8) {
+      continue;
+    }
+    if (paperNorm === refNorm || (paperNorm.length >= 16 && rawNorm.includes(paperNorm))) {
+      return paper;
+    }
+    const refTokens = new Set(refNorm.split(' ').filter((w) => w.length >= 3));
+    const paperTokens = new Set(paperNorm.split(' ').filter((w) => w.length >= 3));
+    if (refTokens.size >= 3 && paperTokens.size >= 3) {
+      let overlap = 0;
+      for (const t of paperTokens) {
+        if (refTokens.has(t)) overlap += 1;
+      }
+      if (overlap / Math.max(refTokens.size, paperTokens.size) >= 0.82) {
+        return paper;
+      }
+    }
+  }
+  return null;
+}
+
+export function buildAnnotationSummaryPrompt(input: {
+  question: string;
+  answer: string;
+  quote?: string;
+  locale: 'zh-CN' | 'en-US';
+}): string {
+  const quoteBlock = input.quote?.trim() ? `\n原文/引文：\n${input.quote.trim().slice(0, 800)}` : '';
+  if (input.locale === 'en-US') {
+    return [
+      'Distill this reading Q&A into a very concise PDF margin annotation (plain text, <= 90 words total, no title banner, no fluff).',
+      'Use exactly two lines/blocks:',
+      'Doubt: <1 sentence capturing the user question/confusion>',
+      'Takeaway: <1-3 concise core points>',
+      quoteBlock,
+      `\nQuestion:\n${input.question.slice(0, 600)}`,
+      `\nAnswer:\n${input.answer.slice(0, 2200)}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  return [
+    '把下面这次读论文的问答提炼成一条极简的 PDF 批注（支持 Markdown 与 LaTeX 公式 `$...$` / `$$...$$`，总字数 ≤ 140 字，不要标题、不要客套话）。',
+    '严格按两行/两段输出：',
+    '疑惑：<1 句话概括我当时困惑或提问的点>',
+    '要点：<2~3 条核心结论，简洁准确，可用 LaTeX 行内公式 $...$>',
+    quoteBlock,
+    `\n提问：\n${input.question.slice(0, 600)}`,
+    `\n回答：\n${input.answer.slice(0, 2200)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function buildFallbackAnnotationNote(
+  question: string,
+  answer: string,
+  locale: 'zh-CN' | 'en-US',
+): string {
+  const q = question.replace(/\s+/g, ' ').trim().slice(0, 90);
+  const aClean = answer
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/[#>*_`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 180);
+  if (locale === 'en-US') {
+    return [q ? `Doubt: ${q}` : '', aClean ? `Takeaway: ${aClean}` : '']
+      .filter(Boolean)
+      .join('\n');
+  }
+  return [q ? `疑惑：${q}` : '', aClean ? `要点：${aClean}` : '']
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * Turns standalone page mentions like `p.4`, `P.12`, or `第 4 页` outside code blocks
+ * into markdown links `[p.4](#pq-page-4)` so the reader chat can jump straight to that page.
+ */
+export function injectPageJumpLinks(markdown: string): string {
+  if (!markdown) {
+    return markdown;
+  }
+
+  const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return segments
+    .map((segment, index) => {
+      // Odd indexes are fenced/inline code blocks
+      if (index % 2 === 1) {
+        return segment;
+      }
+      return segment.replace(
+        /(?<![[\w/(])(?:第\s*(\d{1,3})\s*页|[Pp]\.\s*(\d{1,3})(?![\d.\w]))(?![^[]*\])/g,
+        (full, zhPage, enPage) => {
+          const page = Number(zhPage || enPage);
+          if (!Number.isFinite(page) || page < 1 || page > 999) {
+            return full;
+          }
+          return `[${full.trim()}](#pq-page-${page})`;
+        },
+      );
+    })
+    .join('');
+}

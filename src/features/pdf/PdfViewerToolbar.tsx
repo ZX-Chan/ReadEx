@@ -1,0 +1,570 @@
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Activity,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Highlighter,
+  Loader2,
+  Moon,
+  MousePointer2,
+  PenTool,
+  Sun,
+  Trash2,
+  Type,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { cn } from '../../utils/cn';
+import { useThemeStore } from '../../stores/useThemeStore';
+import { emitTogglePdfDarkInvert } from '../../app/appEvents';
+import {
+  getPdfAnnotationColorValue,
+  PDF_ANNOTATION_COLOR_PRESETS,
+  type PdfAnnotationColorTool,
+  type PdfAnnotationToolColors,
+} from './annotationColors';
+import {
+  getPdfAnnotationColorLabel,
+  getPercentProgress,
+} from './pdfViewerUtils';
+
+type Localize = (zh: string, en: string) => string;
+
+export type AnnotationEditorTool = 'none' | 'freetext' | 'ink';
+
+type ToolbarToolKey = 'select' | 'highlight' | 'freetext' | 'ink';
+type EditableToolbarToolKey = Extract<ToolbarToolKey, 'freetext' | 'ink'>;
+
+interface ToolbarTool {
+  key: ToolbarToolKey;
+  label: string;
+  icon: ReactNode;
+}
+
+interface PdfViewerToolbarProps {
+  activeColorTool: PdfAnnotationColorTool;
+  annotationColors: PdfAnnotationToolColors;
+  canShowReadingHeatmapBar: boolean;
+  currentPage: number;
+  documentError: string;
+  editorTool: AnnotationEditorTool;
+  enableReadingHeatmap: boolean;
+  hasLiveTextSelection: boolean;
+  hasSelectedEditor: boolean;
+  hideToolbar: boolean;
+  l: Localize;
+  loading: boolean;
+  onActiveColorToolChange: Dispatch<SetStateAction<PdfAnnotationColorTool>>;
+  onAnnotationToolColorChange: (tool: PdfAnnotationColorTool, value: string) => void;
+  onCreateHighlight: () => void | Promise<void>;
+  onDeleteSelected: () => void;
+  onEditorToolChange: Dispatch<SetStateAction<AnnotationEditorTool>>;
+  onSave: () => void | Promise<void>;
+  onScrollToPage: (pageIndex: number) => void;
+  onToggleReadingHeatmapBar: () => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onSetZoomValue?: (value: string) => void;
+  scaleMode?: 'page-width' | 'page-fit' | 'auto' | 'custom';
+  invertPdfInDarkMode?: boolean;
+  pageCount: number;
+  readingHeatmapToggleLabel: string;
+  saveMessage: string;
+  saving: boolean;
+  showReadingHeatmapBar: boolean;
+  translating: boolean;
+  translationProgressCompleted: number;
+  translationProgressTotal: number;
+  zoomLabel: string;
+}
+
+function PdfZoomControl({
+  zoomLabel,
+  scaleMode,
+  onSetZoomValue,
+  l,
+}: {
+  zoomLabel: string;
+  scaleMode?: 'page-width' | 'page-fit' | 'auto' | 'custom';
+  onSetZoomValue?: (value: string) => void;
+  l: Localize;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const updateMenuPosition = useCallback(() => {
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (!rect) {
+      return;
+    }
+
+    const menuWidth = 136;
+    const estimatedHeight = 276;
+    const margin = 8;
+    const gap = 6;
+    const left = Math.min(
+      Math.max(margin, rect.right - menuWidth),
+      Math.max(margin, window.innerWidth - menuWidth - margin),
+    );
+    const belowTop = rect.bottom + gap;
+    const top =
+      belowTop + estimatedHeight <= window.innerHeight - margin
+        ? belowTop
+        : Math.max(margin, rect.top - estimatedHeight - gap);
+
+    setMenuStyle({ left, top });
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+
+    updateMenuPosition();
+    const numericMatch = zoomLabel.match(/^(\d+)%$/);
+    setDraft(numericMatch ? numericMatch[1] : '');
+    const frame = window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    });
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        (buttonRef.current?.contains(target) || menuRef.current?.contains(target))
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+
+    window.addEventListener('resize', updateMenuPosition);
+    window.addEventListener('scroll', updateMenuPosition, true);
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('resize', updateMenuPosition);
+      window.removeEventListener('scroll', updateMenuPosition, true);
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open, updateMenuPosition, zoomLabel]);
+
+  const applyZoom = (value: string) => {
+    onSetZoomValue?.(value);
+    setOpen(false);
+  };
+
+  if (!onSetZoomValue) {
+    return (
+      <div className="pq-chip h-7 px-2.5 text-[11.5px] font-medium tabular-nums">
+        {zoomLabel}
+      </div>
+    );
+  }
+
+  const presets: Array<{ value: string; label: string }> = [
+    { value: 'page-width', label: l('适应宽度', 'Fit Width') },
+    { value: 'page-fit', label: l('适应整页', 'Fit Page') },
+    { value: '50', label: '50%' },
+    { value: '75', label: '75%' },
+    { value: '100', label: '100%' },
+    { value: '125', label: '125%' },
+    { value: '150', label: '150%' },
+    { value: '200', label: '200%' },
+  ];
+
+  const menu = open ? (
+    <div
+      ref={menuRef}
+      style={menuStyle}
+      className="pq-popover-in fixed z-[10000] w-[136px] rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-1.5 shadow-[var(--pq-shadow-dialog)]"
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (draft.trim()) {
+            applyZoom(draft.trim());
+          }
+        }}
+        className="mb-1 flex items-center gap-1 rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-1"
+      >
+        <input
+          ref={inputRef}
+          type="text"
+          inputMode="numeric"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value.replace(/[^\d]/g, '').slice(0, 3))}
+          placeholder="25-400"
+          className="w-full min-w-0 bg-transparent text-[12px] tabular-nums text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+        />
+        <span className="shrink-0 text-[11px] text-[var(--pq-text-faint)]">%</span>
+      </form>
+
+      <div className="flex flex-col">
+        {presets.map((preset) => {
+          const active =
+            scaleMode && scaleMode !== 'custom'
+              ? preset.value === scaleMode
+              : zoomLabel === preset.label;
+
+          return (
+            <button
+              key={preset.value}
+              type="button"
+              onClick={() => applyZoom(preset.value)}
+              className={cn(
+                'flex h-7 w-full items-center justify-between rounded-[5px] bg-transparent px-2 text-left text-[12px] tabular-nums transition-colors hover:bg-[var(--pq-hover)]',
+                active ? 'font-medium text-[var(--pq-accent)]' : 'text-[var(--pq-text)]',
+              )}
+            >
+              <span>{preset.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  ) : null;
+
+  return (
+    <div className="relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        className="pq-chip h-7 cursor-pointer px-2 text-[11.5px] font-medium tabular-nums transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
+        title={l('调整 PDF 缩放比例', 'Adjust PDF zoom')}
+        aria-expanded={open}
+      >
+        {zoomLabel}
+      </button>
+
+      {typeof document === 'undefined' || !menu ? null : createPortal(menu, document.body)}
+    </div>
+  );
+}
+
+export function PdfViewerToolbar({
+  activeColorTool,
+  annotationColors,
+  canShowReadingHeatmapBar,
+  currentPage,
+  documentError,
+  editorTool,
+  enableReadingHeatmap,
+  hasLiveTextSelection,
+  hasSelectedEditor,
+  hideToolbar,
+  l,
+  loading,
+  onActiveColorToolChange,
+  onAnnotationToolColorChange,
+  onCreateHighlight,
+  onDeleteSelected,
+  onEditorToolChange,
+  onSave,
+  onScrollToPage,
+  onToggleReadingHeatmapBar,
+  onZoomIn,
+  onZoomOut,
+  onSetZoomValue,
+  scaleMode,
+  invertPdfInDarkMode = false,
+  pageCount,
+  readingHeatmapToggleLabel,
+  saveMessage,
+  saving,
+  showReadingHeatmapBar,
+  translating,
+  translationProgressCompleted,
+  translationProgressTotal,
+  zoomLabel,
+}: PdfViewerToolbarProps) {
+  const resolvedTheme = useThemeStore((state) => state.resolved);
+  const activeToolColor = annotationColors[activeColorTool];
+  const translationProgressRatio = getPercentProgress(
+    translationProgressCompleted,
+    translationProgressTotal,
+  );
+  const toolbarTools: ToolbarTool[] = [
+    {
+      key: 'select',
+      label: l('选择联动', 'Select & Link'),
+      icon: <MousePointer2 className="h-4 w-4" strokeWidth={1.8} />,
+    },
+    {
+      key: 'highlight',
+      label: l('高亮', 'Highlight'),
+      icon: <Highlighter className="h-4 w-4" strokeWidth={1.8} />,
+    },
+    {
+      key: 'freetext',
+      label: l('文本', 'Text'),
+      icon: <Type className="h-4 w-4" strokeWidth={1.8} />,
+    },
+    {
+      key: 'ink',
+      label: l('手写', 'Ink'),
+      icon: <PenTool className="h-4 w-4" strokeWidth={1.8} />,
+    },
+  ];
+
+  const getToolLabel = (key: ToolbarToolKey) => {
+    if (key === 'select') return l('选择联动', 'Select & Link');
+    if (key === 'highlight') return l('高亮', 'Highlight');
+    if (key === 'freetext') return l('文本批注', 'Text Annotation');
+    return l('手写批注', 'Ink Annotation');
+  };
+
+  return (
+    <div
+      className={cn(
+        'grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+        hideToolbar ? 'pointer-events-none grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100',
+      )}
+      aria-hidden={hideToolbar}
+    >
+      <div className="min-h-0 overflow-hidden">
+        <div className="border-b border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5">
+          {toolbarTools.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => {
+                if (item.key === 'highlight') {
+                  onActiveColorToolChange('highlight');
+                  void onCreateHighlight();
+                  return;
+                }
+
+                if (item.key === 'select') {
+                  onEditorToolChange('none');
+                  return;
+                }
+
+                const editableTool = item.key as EditableToolbarToolKey;
+                onActiveColorToolChange(editableTool);
+                onEditorToolChange((current) => (current === editableTool ? 'none' : editableTool));
+              }}
+              disabled={
+                item.key === 'highlight'
+                  ? !hasLiveTextSelection || editorTool !== 'none' || loading || saving
+                  : loading || saving
+              }
+              title={getToolLabel(item.key)}
+              aria-label={getToolLabel(item.key)}
+              className={cn(
+                'inline-flex h-8 w-8 items-center justify-center rounded-lg border text-[var(--pq-text-muted)] transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-45',
+                ((item.key === 'select' && editorTool === 'none') ||
+                  (item.key !== 'select' &&
+                    item.key !== 'highlight' &&
+                    editorTool === item.key))
+                  ? 'border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)] text-[var(--pq-accent)] shadow-[var(--pq-shadow-sm)]'
+                  : 'border-transparent bg-transparent hover:border-[var(--pq-border)] hover:bg-[var(--pq-surface-1)] hover:text-[var(--pq-text)]',
+              )}
+            >
+              {item.icon}
+            </button>
+          ))}
+        </div>
+
+        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/80 px-2 py-1">
+          <div className="flex items-center gap-1.5">
+            {PDF_ANNOTATION_COLOR_PRESETS.map((preset) => {
+              const colorValue = getPdfAnnotationColorValue(preset, activeColorTool);
+              const active = colorValue.toLowerCase() === activeToolColor.toLowerCase();
+              const colorLabel = getPdfAnnotationColorLabel(preset.id, l);
+
+              return (
+                <button
+                  key={`${activeColorTool}-${preset.id}`}
+                  type="button"
+                  onClick={() => onAnnotationToolColorChange(activeColorTool, colorValue)}
+                  className={cn(
+                    'h-5 w-5 rounded-full border-2 transition-all duration-150',
+                    active
+                      ? 'scale-110 border-[var(--pq-text)] ring-2 ring-[var(--pq-surface-1)]'
+                      : 'border-[var(--pq-surface-1)] hover:scale-105 hover:border-[var(--pq-border-strong)]',
+                  )}
+                  style={{ backgroundColor: colorValue }}
+                  title={colorLabel}
+                  aria-label={colorLabel}
+                />
+              );
+            })}
+          </div>
+          <label
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-[11px] font-medium text-[var(--pq-text-muted)] transition hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
+            title={l('自定义颜色', 'Custom color')}
+          >
+            <input
+              type="color"
+              value={activeToolColor}
+              onChange={(event) => onAnnotationToolColorChange(activeColorTool, event.target.value)}
+              className="sr-only"
+            />
+            <span
+              className="h-3.5 w-3.5 rounded-full border border-[var(--pq-border)]"
+              style={{ backgroundColor: activeToolColor }}
+            />
+            <span className="hidden sm:inline">{l('自定义', 'Custom')}</span>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="pq-chip h-7 px-2.5 text-[11.5px] font-medium tabular-nums">
+            {l(`${currentPage}/${Math.max(pageCount, 1)} 页`, `P.${currentPage}/${Math.max(pageCount, 1)}`)}
+          </div>
+          <PdfZoomControl
+            zoomLabel={zoomLabel}
+            scaleMode={scaleMode}
+            onSetZoomValue={onSetZoomValue}
+            l={l}
+          />
+          {resolvedTheme === 'dark' ? (
+            <button
+              type="button"
+              onClick={emitTogglePdfDarkInvert}
+              className={cn(
+                'pq-icon-button h-7 w-7 border',
+                invertPdfInDarkMode
+                  ? 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                  : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)]',
+              )}
+              title={
+                invertPdfInDarkMode
+                  ? l('恢复 PDF 白底显示', 'Show original white PDF')
+                  : l('反色暗黑模式阅读 PDF', 'Invert PDF for dark mode')
+              }
+              aria-label={l('切换 PDF 暗黑反色', 'Toggle PDF dark inversion')}
+              aria-pressed={invertPdfInDarkMode}
+            >
+              {invertPdfInDarkMode ? (
+                <Sun className="h-3.5 w-3.5" strokeWidth={1.8} />
+              ) : (
+                <Moon className="h-3.5 w-3.5" strokeWidth={1.8} />
+              )}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => onScrollToPage(Math.max(0, currentPage - 2))}
+            className="pq-icon-button h-8 w-8 border border-[var(--pq-border)] bg-[var(--pq-surface-1)]"
+            title={l('上一页', 'Previous page')}
+          >
+            <ChevronLeft className="h-4 w-4" strokeWidth={1.9} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onScrollToPage(Math.min(Math.max(pageCount - 1, 0), currentPage))}
+            className="pq-icon-button h-8 w-8 border border-[var(--pq-border)] bg-[var(--pq-surface-1)]"
+            title={l('下一页', 'Next page')}
+          >
+            <ChevronRight className="h-4 w-4" strokeWidth={1.9} />
+          </button>
+          <button
+            type="button"
+            onClick={onZoomOut}
+            className="pq-icon-button h-8 w-8 border border-[var(--pq-border)] bg-[var(--pq-surface-1)]"
+            title={l('缩小', 'Zoom out')}
+          >
+            <ZoomOut className="h-4 w-4" strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            onClick={onZoomIn}
+            className="pq-icon-button h-8 w-8 border border-[var(--pq-border)] bg-[var(--pq-surface-1)]"
+            title={l('放大', 'Zoom in')}
+          >
+            <ZoomIn className="h-4 w-4" strokeWidth={1.8} />
+          </button>
+          {enableReadingHeatmap ? (
+            <button
+              type="button"
+              onClick={onToggleReadingHeatmapBar}
+              disabled={!canShowReadingHeatmapBar}
+              className={cn(
+                'pq-icon-button h-8 w-8 border disabled:cursor-not-allowed disabled:opacity-45',
+                showReadingHeatmapBar
+                  ? 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-bg)] text-[var(--pq-accent)]'
+                  : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)]',
+              )}
+              title={readingHeatmapToggleLabel}
+              aria-label={readingHeatmapToggleLabel}
+            >
+              <Activity className="h-4 w-4" strokeWidth={1.8} />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onDeleteSelected}
+            disabled={!hasSelectedEditor || loading || saving}
+            className={cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] border px-2.5 text-xs font-medium transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-45',
+              hasSelectedEditor && !loading && !saving
+                ? 'border-rose-500/30 bg-[var(--pq-error-bg)] text-[var(--pq-error)]'
+                : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-faint)]',
+            )}
+            title={l('删除当前选中的 PDF 批注', 'Delete the selected PDF annotation')}
+          >
+            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+            <span className="hidden xl:inline">{l('删除批注', 'Delete')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void onSave()}
+            disabled={saving || loading}
+            className="pq-button-primary h-8 px-2.5 text-xs disabled:opacity-55"
+            title={l('导出批注 PDF', 'Export Annotated PDF')}
+          >
+            {saving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
+            ) : (
+              <Download className="h-3.5 w-3.5" strokeWidth={1.8} />
+            )}
+            <span className="hidden sm:inline">
+              {saving ? l('导出中...', 'Exporting...') : l('导出 PDF', 'Export PDF')}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {saveMessage ? <div className="mt-1.5 text-xs text-[var(--pq-success)]">{saveMessage}</div> : null}
+      {documentError ? <div className="mt-1.5 text-xs text-[var(--pq-error)]">{documentError}</div> : null}
+      {translating && translationProgressTotal > 0 ? (
+        <div className="mt-2 rounded-[var(--pq-radius-sm)] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-3 py-2">
+          <div className="flex items-center justify-between gap-3 text-xs font-medium text-[var(--pq-accent)]">
+            <span>{l('MinerU 块翻译进度', 'MinerU block translation progress')}</span>
+            <span className="tabular-nums">
+              {translationProgressCompleted}/{translationProgressTotal}
+            </span>
+          </div>
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--pq-surface-3)]">
+            <div
+              className="h-full rounded-full bg-[var(--pq-accent)] transition-all duration-300"
+              style={{ width: `${translationProgressRatio}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

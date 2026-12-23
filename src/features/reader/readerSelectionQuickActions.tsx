@@ -1,0 +1,391 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
+import { useLocaleText } from '../../i18n/uiLanguage';
+import type { ClientAnchorRect, SelectedExcerpt } from '../../types/reader';
+import { MarkdownPreview } from './assistantSidebarPrimitives';
+
+function clampSelectionPopoverPosition(value: number, min: number, max: number) {
+  if (max < min) {
+    return min;
+  }
+
+  return Math.min(max, Math.max(min, value));
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function normalizeAnchorRect(rect: ClientAnchorRect | undefined): ClientAnchorRect | undefined {
+  if (
+    !rect ||
+    !isFiniteNumber(rect.left) ||
+    !isFiniteNumber(rect.top) ||
+    !isFiniteNumber(rect.width) ||
+    !isFiniteNumber(rect.height)
+  ) {
+    return undefined;
+  }
+
+  return rect;
+}
+
+const POPOVER_VIEWPORT_MARGIN = 16;
+const POPOVER_ANCHOR_GAP = 12;
+const FALLBACK_POPOVER_WIDTH = 460;
+const FALLBACK_POPOVER_HEIGHT = 320;
+
+function getRectOverlapArea(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  anchorRect: ClientAnchorRect,
+) {
+  const overlapWidth = Math.max(
+    0,
+    Math.min(left + width, anchorRect.left + anchorRect.width) - Math.max(left, anchorRect.left),
+  );
+  const overlapHeight = Math.max(
+    0,
+    Math.min(top + height, anchorRect.top + anchorRect.height) - Math.max(top, anchorRect.top),
+  );
+
+  return overlapWidth * overlapHeight;
+}
+
+function resolveAnchorRectPopoverPosition({
+  anchorRect,
+  panelWidth,
+  panelHeight,
+  viewportWidth,
+  viewportHeight,
+}: {
+  anchorRect: ClientAnchorRect;
+  panelWidth: number;
+  panelHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+}) {
+  const viewportMinLeft = POPOVER_VIEWPORT_MARGIN;
+  const viewportMinTop = POPOVER_VIEWPORT_MARGIN;
+  const viewportMaxLeft = viewportWidth - POPOVER_VIEWPORT_MARGIN - panelWidth;
+  const viewportMaxTop = viewportHeight - POPOVER_VIEWPORT_MARGIN - panelHeight;
+  const anchorCenterX = anchorRect.left + anchorRect.width / 2;
+  const anchorCenterY = anchorRect.top + anchorRect.height / 2;
+  const candidates = [
+    {
+      priority: 0,
+      left: anchorRect.left + anchorRect.width + POPOVER_ANCHOR_GAP,
+      top: anchorCenterY - panelHeight / 2,
+    },
+    {
+      priority: 1,
+      left: anchorRect.left - panelWidth - POPOVER_ANCHOR_GAP,
+      top: anchorCenterY - panelHeight / 2,
+    },
+    {
+      priority: 2,
+      left: anchorCenterX - panelWidth / 2,
+      top: anchorRect.top + anchorRect.height + POPOVER_ANCHOR_GAP,
+    },
+    {
+      priority: 3,
+      left: anchorCenterX - panelWidth / 2,
+      top: anchorRect.top - panelHeight - POPOVER_ANCHOR_GAP,
+    },
+  ].map((candidate) => {
+    const left = clampSelectionPopoverPosition(candidate.left, viewportMinLeft, viewportMaxLeft);
+    const top = clampSelectionPopoverPosition(candidate.top, viewportMinTop, viewportMaxTop);
+
+    return {
+      ...candidate,
+      left,
+      top,
+      overlapArea: getRectOverlapArea(left, top, panelWidth, panelHeight, anchorRect),
+      clampDistance: Math.abs(left - candidate.left) + Math.abs(top - candidate.top),
+    };
+  });
+
+  candidates.sort((left, right) => {
+    if (left.overlapArea !== right.overlapArea) {
+      return left.overlapArea - right.overlapArea;
+    }
+
+    if (left.clampDistance !== right.clampDistance) {
+      return left.clampDistance - right.clampDistance;
+    }
+
+    return left.priority - right.priority;
+  });
+
+  return {
+    left: candidates[0]?.left ?? viewportMinLeft,
+    top: candidates[0]?.top ?? viewportMinTop,
+  };
+}
+
+export interface SelectionQuickActionsProps {
+  selectedExcerpt: SelectedExcerpt | null;
+  selectedExcerptTranslation: string;
+  selectedExcerptTranslating: boolean;
+  selectedExcerptError: string;
+  aiConfigured: boolean;
+  autoTranslateSelection: boolean;
+  onAppendSelectedExcerptToQa: () => void;
+  onAddSelectionToNote: () => void;
+  onTranslateSelectedExcerpt: () => void;
+  onClearSelectedExcerpt: () => void;
+}
+
+export function SelectionQuickActions({
+  selectedExcerpt,
+  selectedExcerptTranslation,
+  selectedExcerptTranslating,
+  selectedExcerptError,
+  aiConfigured,
+  autoTranslateSelection,
+  onAppendSelectedExcerptToQa,
+  onAddSelectionToNote,
+  onTranslateSelectedExcerpt,
+  onClearSelectedExcerpt,
+}: SelectionQuickActionsProps) {
+  const l = useLocaleText();
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [popoverSize, setPopoverSize] = useState({
+    width: FALLBACK_POPOVER_WIDTH,
+    height: FALLBACK_POPOVER_HEIGHT,
+  });
+
+  useEffect(() => {
+    if (!selectedExcerpt) {
+      return undefined;
+    }
+
+    const handleDocumentClick = (event: MouseEvent) => {
+      if (Date.now() - selectedExcerpt.createdAt < 500) {
+        return;
+      }
+
+      if ((event as MouseEvent & { paperQuayPdfBlockSelectClick?: boolean }).paperQuayPdfBlockSelectClick) {
+        return;
+      }
+
+      const target = event.target;
+
+      if (!(target instanceof Node)) {
+        return;
+      }
+
+      if (popoverRef.current?.contains(target)) {
+        return;
+      }
+
+      if (
+        selectedExcerpt.origin === 'pdf-block' &&
+        target instanceof Element &&
+        target.closest('.paperquay-pdf-linked')
+      ) {
+        return;
+      }
+
+      if (window.getSelection()?.toString().trim()) {
+        return;
+      }
+
+      onClearSelectedExcerpt();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClearSelectedExcerpt();
+      }
+    };
+
+    document.addEventListener('click', handleDocumentClick);
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('click', handleDocumentClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [onClearSelectedExcerpt, selectedExcerpt]);
+
+  useLayoutEffect(() => {
+    if (!selectedExcerpt || !popoverRef.current) {
+      return undefined;
+    }
+
+    const updatePopoverSize = () => {
+      const rect = popoverRef.current?.getBoundingClientRect();
+
+      if (!rect) {
+        return;
+      }
+
+      const nextWidth = Math.ceil(rect.width);
+      const nextHeight = Math.ceil(rect.height);
+
+      setPopoverSize((current) =>
+        current.width === nextWidth && current.height === nextHeight
+          ? current
+          : {
+              width: nextWidth,
+              height: nextHeight,
+            },
+      );
+    };
+
+    updatePopoverSize();
+
+    const resizeObserver = new ResizeObserver(updatePopoverSize);
+    resizeObserver.observe(popoverRef.current);
+    window.addEventListener('resize', updatePopoverSize);
+
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', updatePopoverSize);
+    };
+  }, [
+    selectedExcerpt,
+    selectedExcerptError,
+    selectedExcerptTranslation,
+    selectedExcerptTranslating,
+  ]);
+
+  if (!selectedExcerpt) {
+    return null;
+  }
+
+  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1440;
+  const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 900;
+  const panelWidth = Math.min(popoverSize.width, viewportWidth - POPOVER_VIEWPORT_MARGIN * 2);
+  const panelHeight = Math.min(popoverSize.height, viewportHeight - POPOVER_VIEWPORT_MARGIN * 2);
+  const anchorClientRect = normalizeAnchorRect(selectedExcerpt.anchorClientRect);
+  const fallbackAnchorClientX =
+    anchorClientRect ? anchorClientRect.left + anchorClientRect.width / 2 : viewportWidth / 2;
+  const fallbackAnchorClientY =
+    anchorClientRect
+      ? selectedExcerpt.placement === 'top'
+        ? anchorClientRect.top
+        : anchorClientRect.top + anchorClientRect.height
+      : viewportHeight / 2;
+  const anchorClientX = isFiniteNumber(selectedExcerpt.anchorClientX)
+    ? selectedExcerpt.anchorClientX
+    : fallbackAnchorClientX;
+  const anchorClientY = isFiniteNumber(selectedExcerpt.anchorClientY)
+    ? selectedExcerpt.anchorClientY
+    : fallbackAnchorClientY;
+  const anchorRectPosition =
+    anchorClientRect
+      ? resolveAnchorRectPopoverPosition({
+          anchorRect: anchorClientRect,
+          panelWidth,
+          panelHeight,
+          viewportWidth,
+          viewportHeight,
+        })
+      : null;
+  const availableBelow = viewportHeight - anchorClientY - POPOVER_VIEWPORT_MARGIN;
+  const availableAbove = anchorClientY - POPOVER_VIEWPORT_MARGIN;
+  const placeAbove =
+    availableBelow < panelHeight + POPOVER_ANCHOR_GAP &&
+    availableAbove > availableBelow;
+  const fallbackLeft = clampSelectionPopoverPosition(
+    anchorClientX - panelWidth / 2,
+    POPOVER_VIEWPORT_MARGIN,
+    viewportWidth - POPOVER_VIEWPORT_MARGIN - panelWidth,
+  );
+  const fallbackTop = clampSelectionPopoverPosition(
+    placeAbove
+      ? anchorClientY - panelHeight - POPOVER_ANCHOR_GAP
+      : anchorClientY + POPOVER_ANCHOR_GAP,
+    POPOVER_VIEWPORT_MARGIN,
+    viewportHeight - POPOVER_VIEWPORT_MARGIN - panelHeight,
+  );
+  const left = anchorRectPosition?.left ?? fallbackLeft;
+  const top = anchorRectPosition?.top ?? fallbackTop;
+  const translationText = selectedExcerptTranslating
+    ? l('翻译中…', 'Translating…')
+    : selectedExcerptError
+      ? selectedExcerptError
+      : selectedExcerptTranslation.trim()
+        ? selectedExcerptTranslation
+        : aiConfigured
+          ? ''
+          : l('请先在设置中配置模型。', 'Configure a model in Settings.');
+
+  const popover = (
+    <div
+      className="pointer-events-none fixed z-[10000]"
+      style={{ left, top }}
+    >
+      <div
+        ref={popoverRef}
+        className="pq-popover-in pointer-events-auto w-[min(460px,calc(100vw-32px))] rounded-[10px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-3 text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
+        style={{
+          maxHeight: `calc(100vh - ${POPOVER_VIEWPORT_MARGIN * 2}px)`,
+          overflowY: 'auto',
+        }}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1 line-clamp-2 text-[12px] leading-[1.5] text-[var(--pq-text-muted)]">
+            {selectedExcerpt.text.replace(/\s+/g, ' ').trim()}
+          </div>
+          <button
+            type="button"
+            onClick={onClearSelectedExcerpt}
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+            aria-label={l('关闭', 'Close')}
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={2} />
+          </button>
+        </div>
+
+        {translationText ? (
+          <div className="mt-2.5 max-h-[min(56vh,420px)] overflow-y-auto border-t border-[var(--pq-border-subtle)] pt-2.5 text-[13.5px] leading-[1.65] text-[var(--pq-text)]">
+            {selectedExcerptTranslating ? (
+              <span className="pq-shimmer-text text-[12.5px] font-medium">{translationText}</span>
+            ) : selectedExcerptError ? (
+              <span className="text-[12px] text-[var(--pq-danger)]">{translationText}</span>
+            ) : (
+              <MarkdownPreview
+                content={translationText}
+                className="text-[13.5px] leading-[1.65] text-[var(--pq-text)] [&_.katex-display]:my-1.5 [&_p]:my-1 [&_p]:leading-[1.65]"
+              />
+            )}
+          </div>
+        ) : null}
+
+        <div className="mt-2 flex items-center gap-1.5 border-t border-[var(--pq-border-subtle)] pt-2">
+          <button
+            type="button"
+            onClick={onAppendSelectedExcerptToQa}
+            className="inline-flex h-7 items-center rounded-[6px] bg-[var(--pq-accent)] px-2.5 text-[12px] font-medium text-[var(--pq-accent-text)] transition-opacity hover:opacity-90"
+          >
+            {l('引用至 Buddy', 'Ask Buddy')}
+          </button>
+          <button
+            type="button"
+            onClick={onAddSelectionToNote}
+            className="pq-button h-7 px-2.5 text-[12px]"
+          >
+            {l('记笔记', 'Note')}
+          </button>
+          <button
+            type="button"
+            onClick={onTranslateSelectedExcerpt}
+            className="pq-button ml-auto h-7 px-2.5 text-[12px]"
+          >
+            {selectedExcerptTranslation.trim()
+              ? l('重译', 'Retry')
+              : l('翻译', 'Translate')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return typeof document === 'undefined' ? null : createPortal(popover, document.body);
+}
