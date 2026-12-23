@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <strong>A clean, local-first academic PDF reader and research workbench with custom columns, CCF/CORE badges, Markdown+LaTeX notes, Knowledge Graph, and built-in Buddy workflows.</strong>
+  <strong>A clean, local-first academic PDF reader and research workbench.</strong>
 </p>
 
 <p align="center">
@@ -21,35 +21,33 @@
 
 ---
 
-## Attribution & License
+## Features
 
-**ReadEx** is an independent, modified fork based on **[PaperQuay](https://github.com/WangQrkkk/PaperQuay) `v0.1.26`**, licensed under **`AGPL-3.0-only`**.
+### Literature Library
+- **Flexible Organization**: Nested folders with drag-and-drop sorting, multi-select (`Shift+Click`, `Ctrl/Cmd+A`, `Esc`), whole-folder PDF import, Zotero import, and automatic cleanup of orphaned empty folders.
+- **Venue, Rank & Citations**: Built-in **CCF A/B/C** matching (with `CORE A*` markers shown as `B*`), automatic venue resolution via Crossref / OpenReview / arXiv (including ACM proceedings splitting such as `PACMSE` → `FSE`/`ISSTA` and `PACMPL` → `POPL`/`PLDI`/`OOPSLA`/`ICFP`), **14-day cached citation counts**, and validated DOI / external links.
+- **Multi-Select Filter Panel**: Filter by CCF tier, venue, year range, read/favorite/overview status, tags, and custom fields.
+- **Custom Columns**: Create `text`, `number`, `select`, `tags`, and `checkbox` columns, drag to reorder them in Settings, edit values inline or in the inspector, and resize adjacent columns independently.
+- **Bilingual Titles**: Toggle between `Original` and `Bilingual` display modes.
 
-- The original `LICENSE` (`AGPL-3.0-only`) and `TRADEMARKS.md` are preserved.
-- ReadEx is not affiliated with or endorsed by the PaperQuay project.
-- Upstream auto-updates have been disconnected so customized builds are never overwritten.
+### Inline `/hey` Library Spotlight
+- Type `/hey` in the library search bar to open a floating, draggable **Buddy** window without leaving the library.
+- Scans your library catalog, automatically pulls candidate PDF text when deeper context is needed, supports multi-turn follow-up, and lets you **Locate** or **Open** papers directly.
 
-## Key Features & Modifications from PaperQuay
+### PDF Reader & Reading Buddy
+- **Focused PDF Reading**: Auto-adapting `Fit Width` / `Fit Page` scaling, interactive zoom percentage popover, slide-over thumbnail drawer, **Dark Mode PDF inversion** toggle, and quick selection translation.
+- **Reading Buddy**: Attach removable quote and paper chips directly from the PDF; switch Reading Lenses (`Reviewer`, `Repro`, `Related Work`, `Plain`, `Symbols`); run **In-Library Diff** (TF-IDF Top 3) and **Ref Scout** (lookup `[N]` references locally and via Crossref/CCF/DOI); click `p.X` anchors to jump straight to pages.
+- **Persistent Margin Annotations**: Distill questions and takeaways from Buddy responses into compact margin pins with draggable **Markdown + KaTeX** popovers anchored beside the passage.
+- **Unified Reading Notes**: Append highlights and Buddy takeaways directly into a single living reading note per paper.
 
-- **Pure PDF-First Workflow (MinerU hidden)**: All reading, summaries, QA, and Buddy workflows default cleanly to native PDF.js text extraction without requiring MinerU or structured JSON setup.
-- **Redesigned Desktop Workbench**:
-  - Unified edge-to-edge split-pane shell with switchable **Top / Left** navigation layout.
-  - **6 Built-in Themes** (Light & Dark with smooth View Transition cross-fade): *Default*, *Mono*, *Warm*, *Green*, *Slate*, and *Amber*.
-  - **VS Code-style Settings** with live search, uniform toggle switches, system font picker, configurable HTTP proxy, and animation toggle.
-- **Enhanced Literature Library**:
-  - Multi-select button **Filter panel** (CCF tier incl. `CORE A*` `B*` markers, venue, year range, read/favorite/overview status, tags, and custom fields).
-  - Offline **CCF A/B/C** matching with prefix-guard accuracy, ACM journal-proceedings splitting (`PACMSE` → `FSE`/`ISSTA`, `PACMPL` → `POPL`/`PLDI`/`OOPSLA`/`ICFP`), and Crossref / OpenReview / arXiv metadata resolution.
-  - **14-day cached citation counts** and validated external DOI/URL links.
-  - **User-defined Custom Columns** (`text`, `number`, `select`, `tags`, `checkbox`) with drag-to-reorder settings, inline row editing, adjacent-pair column resizing, and optional horizontal scrolling.
-  - Full desktop multi-select (`Shift+Click`, `Ctrl/Cmd+A`, `Esc`), folder import, and automatic orphan empty-folder pruning on delete.
-- **Inline `/hey` Library Spotlight Buddy**: Type `/hey` in the library search bar to open a floating, draggable assistant that scans your entire library catalog, autonomously pulls candidate PDF full texts when needed, lets you locate or open papers, and supports multi-turn follow-up without leaving the library.
-- **Refined PDF Reader & Reader Buddy**:
-  - Smooth `Fit Width` / `Fit Page` auto-adaptation when resizing the window or Buddy sidebar, interactive zoom percentage popover, GPU-accelerated overlay thumbnail drawer, and **Dark Mode PDF inversion** toggle.
-  - Compact selection-translation popover, Codex-style removable **quote & paper context chips**, Reading Lenses (`Reviewer`, `Repro`, `Related Work`, `Plain`, `Symbols`), **In-Library Diff** (TF-IDF Top 3), **Ref Scout** (lookup `[N]` in References → local check → Crossref/CCF/DOI), clickable `p.X` page jumps, and **Living Reading Note** append.
-  - **Persistent PDF Margin Annotations**: Distill user doubts and takeaways into compact margin pins supporting **Markdown + KaTeX LaTeX** in draggable popovers anchored beside the passage.
-- **Markdown + LaTeX Notes & Paper Linking**: Switchable `MD | Split | Preview | Rich` editor modes, manual/auto paper linking, and LLM-generated indicators.
-- **Redesigned Knowledge Graph**: Obsidian / Connected Papers–inspired calm neutral network with hover ego-network highlighting, semantic coloring (`Folder` / `CCF` / `Year`), and TF-IDF `topic_similarity` edges.
-- **Slimmed Down**: Removed Reading Heatmap UI, upstream auto-updater (`electron-updater`), Review workspace, WebDAV backup UI, and Local RAG UI.
+### Notes & Knowledge Graph
+- **Markdown + LaTeX Notes**: Switch between `MD`, `Split`, `Preview`, and `Rich` editor modes, link notes and papers bidirectionally, and jump straight to linked notes from the library list.
+- **Knowledge Graph**: Color nodes by `Folder`, `CCF`, or `Year`; keep rest edges calm and reveal colored 1-hop neighborhoods on hover/select; discover connections via TF-IDF `topic_similarity`, co-authors, citations, and notes.
+
+### Buddy Workspace & Desktop Experience
+- **Buddy Workspace**: Filter target papers by folder and tag, organize papers into clean folder structures, tag papers, and generate Markdown + LaTeX reading notes in one place.
+- **Clean Split-Pane Shell**: Switch between **Top** and **Left** navigation layouts, choose from **6 Light/Dark themes** (*Default*, *Mono*, *Warm*, *Green*, *Slate*, *Amber*) with smooth View Transition cross-fades.
+- **Searchable Settings**: Manage AI model presets per role (including a dedicated fast model for `/hey`), system fonts, HTTP proxy, and interface animations.
 
 ## Development
 
@@ -62,14 +60,16 @@ npm run build          # Type-check & build frontend (tsc && vite build)
 npm run electron:build # Package desktop installer into release/
 ```
 
-Windows installers are built with:
+Windows packaging:
 
 ```bash
 node electron/build.cjs --win
 ```
 
-*(macOS `.dmg` builds must be run on a macOS host.)*
+*(macOS `.dmg` builds must run on a macOS host or via GitHub Actions.)*
 
-## License
+## License & Attribution
 
-Licensed under **AGPL-3.0-only**. See [`LICENSE`](./LICENSE) and [`TRADEMARKS.md`](./TRADEMARKS.md).
+Licensed under **`AGPL-3.0-only`**. See [`LICENSE`](./LICENSE) and [`TRADEMARKS.md`](./TRADEMARKS.md).
+
+ReadEx is an independent fork based on [PaperQuay](https://github.com/WangQrkkk/PaperQuay) `v0.1.26` and is not affiliated with or endorsed by the PaperQuay project.
