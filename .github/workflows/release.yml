@@ -39,7 +39,7 @@ jobs:
             const version = tagName.replace(/^app-v/, '');
             const owner = context.repo.owner;
             const repo = context.repo.repo;
-            const releaseName = `PaperQuay v${version}`;
+            const releaseName = `ReadEx v${version}`;
             const targetCommitish = context.sha;
             const releaseBodyTemplate = fs.existsSync('.github/release-notes.md')
               ? fs.readFileSync('.github/release-notes.md', 'utf8')
@@ -181,7 +181,7 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: paperquay-${{ matrix.name }}
+          name: readex-${{ matrix.name }}
           path: |
             release/*.exe
             release/*.msi

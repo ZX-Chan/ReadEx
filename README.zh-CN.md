@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./public/icon.png" width="96" alt="ReadEx">
+</p>
+
 <h1 align="center">ReadEx</h1>
 
 <p align="center">

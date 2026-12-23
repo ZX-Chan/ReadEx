@@ -17,20 +17,21 @@ const {
   };
 };
 
-test('cleanVersion normalizes PaperQuay release tags', () => {
-  assert.equal(cleanVersion('app-v0.1.19'), '0.1.19');
+test('cleanVersion normalizes ReadEx release tags', () => {
+  assert.equal(cleanVersion('app-v0.1.26'), '0.1.26');
   assert.equal(cleanVersion('v1.2.3'), '1.2.3');
 });
 
-test('compareVersions orders semantic versions and prereleases', () => {
+test('compareVersions orders semantic core versions', () => {
   assert.equal(compareVersions('0.1.20', '0.1.19'), 1);
   assert.equal(compareVersions('0.1.19', '0.1.19'), 0);
-  assert.equal(compareVersions('0.1.19-beta.1', '0.1.19'), -1);
+  assert.equal(compareVersions('0.1.18', '0.1.19'), -1);
 });
 
-test('getAutoUpdateSupport disables automatic install in development', () => {
+test('getAutoUpdateSupport disables automatic updates in ReadEx', () => {
   assert.deepEqual(getAutoUpdateSupport({ isPackaged: false }), {
     supported: false,
-    reason: 'development',
+    channel: 'disabled',
+    reason: 'disabled',
   });
 });

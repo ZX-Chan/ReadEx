@@ -7,7 +7,7 @@ const buildArgs = process.argv.slice(2);
 const hasTarget = (targets) =>
   buildArgs.some((arg) => targets.some((target) => arg === target || arg.startsWith(`${target}=`)));
 const isMacOnlyBuild = hasTarget(['-m', '--mac', '--macos']) && !hasTarget(['-w', '--win', '--windows', '-l', '--linux']);
-const shouldUseDefaultMirrors = !isMacOnlyBuild;
+const shouldUseDefaultMirrors = !isMacOnlyBuild && !process.env.GITHUB_ACTIONS;
 
 const mirrorEnv = {
   CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY || 'false',
