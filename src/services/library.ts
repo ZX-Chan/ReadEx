@@ -200,9 +200,12 @@ export async function fetchLibraryCitations(
 
 export async function resolveLibraryVenues(
   request: { paperIds?: string[]; force?: boolean } = {},
-): Promise<{ checked: number; updated: number }> {
+): Promise<{ checked: number; updated: number; authorsUpdated?: number; venuesUpdated?: number }> {
   try {
-    return await invoke<{ checked: number; updated: number }>('library_resolve_venues', { request });
+    return await invoke<{ checked: number; updated: number; authorsUpdated?: number; venuesUpdated?: number }>(
+      'library_resolve_venues',
+      { request },
+    );
   } catch (error) {
     throw new Error(toErrorMessage(error, '检索会议期刊收录失败'));
   }
@@ -262,6 +265,70 @@ export async function fetchAllLibraryReferences(force = false): Promise<FetchAll
     return await invoke<FetchAllReferencesResult>('library_fetch_all_references', { force });
   } catch (error) {
     throw new Error(toErrorMessage(error, '批量同步参考文献失败'));
+  }
+}
+
+export async function quickAddLibraryIdentifier(request: {
+  input: string;
+  categoryId?: string | null;
+}): Promise<{ duplicated: boolean; paper: LiteraturePaper; downloadedPdf: boolean }> {
+  try {
+    return await invoke<{ duplicated: boolean; paper: LiteraturePaper; downloadedPdf: boolean }>(
+      'library_quick_add_identifier',
+      { request },
+    );
+  } catch (error) {
+    throw new Error(toErrorMessage(error, '通过链接添加文献失败'));
+  }
+}
+
+export async function indexLibraryPaperText(
+  paperId: string,
+  text: string,
+): Promise<{ ok: boolean }> {
+  try {
+    return await invoke<{ ok: boolean }>('library_index_paper_text', { paperId, text });
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function getIndexedLibraryPaperIds(): Promise<string[]> {
+  try {
+    return (await invoke<string[]>('library_get_indexed_paper_ids')) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function searchLibraryFulltext(
+  query: string,
+  limit = 80,
+): Promise<Array<{ paperId: string; snippet: string }>> {
+  try {
+    return (await invoke<Array<{ paperId: string; snippet: string }>>('library_search_fulltext', {
+      query,
+      limit,
+    })) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getLibraryUiMeta<T = unknown>(key: string): Promise<T | null> {
+  try {
+    return (await invoke<T | null>('library_get_ui_meta', { key })) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setLibraryUiMeta(key: string, value: unknown): Promise<boolean> {
+  try {
+    const res = await invoke<{ ok: boolean }>('library_set_ui_meta', { key, value });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
   }
 }
 

@@ -88,6 +88,8 @@ import {
 import {
   collectText,
   extractNoteAnchorIds,
+  extractOutline,
+  extractOutlineFromMarkdown,
   extractPaperRefs,
   extractWikiTitles,
   noteContentToTiptap,
@@ -603,6 +605,7 @@ interface NoteEditorProps {
   onTagClick?: (tag: string) => void;
   onPaperClick?: (paperId: string) => void;
   onJumpToNoteAnchor?: (note: Note, anchor: NoteAnchor) => void;
+  onLiveOutlineChange?: (items: Array<{ id: string; level: number; text: string }>) => void;
 }
 
 function iconNode(node: ReactNode) {
@@ -690,6 +693,7 @@ export function NoteEditor({
   onTagClick,
   onPaperClick,
   onJumpToNoteAnchor,
+  onLiveOutlineChange,
 }: NoteEditorProps) {
   const [title, setTitle] = useState('');
   const [tagText, setTagText] = useState('');
@@ -1281,6 +1285,23 @@ export function NoteEditor({
   useEffect(() => {
     dirtyRef.current = dirty;
   }, [dirty]);
+
+  useEffect(() => {
+    if (!onLiveOutlineChange) return undefined;
+    const timer = window.setTimeout(() => {
+      if (!note) {
+        onLiveOutlineChange([]);
+        return;
+      }
+      if (viewMode === 'rich' && editor && !editor.isDestroyed) {
+        const items = extractOutline(editor.getJSON());
+        onLiveOutlineChange(items);
+      } else {
+        onLiveOutlineChange(extractOutlineFromMarkdown(markdownDraft));
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [editor, markdownDraft, note?.id, onLiveOutlineChange, revision, viewMode]);
 
   useEffect(() => {
     externalUpdateAvailableRef.current = externalUpdateAvailable;

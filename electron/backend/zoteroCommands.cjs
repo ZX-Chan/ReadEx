@@ -9,6 +9,7 @@ const {
   listLocalLibraryItems,
   listLocalCollectionItems,
   listRelatedNotes,
+  readLocalLibrarySnapshot,
 } = require('./zoteroLocal.cjs');
 
 function createZoteroCommands(context) {
@@ -45,6 +46,10 @@ function createZoteroCommands(context) {
 
     zotero_list_local_collection_items({ options } = {}) {
       return listLocalCollectionItems(options ?? {});
+    },
+
+    zotero_read_local_library_snapshot({ options } = {}) {
+      return readLocalLibrarySnapshot(options ?? {});
     },
 
     zotero_list_related_notes({ options } = {}) {

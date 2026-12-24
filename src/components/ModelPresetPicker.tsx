@@ -142,7 +142,7 @@ export function ModelPresetPicker({
                 )}
               >
                 <span className="min-w-0 flex-1 truncate font-medium">
-                  {preset.label || preset.model}
+                  {preset.label || preset.model || (preset.apiMode === 'local_cli' ? `CLI · ${preset.cliKind ?? 'agy'}` : l('未命名', 'Unnamed'))}
                 </span>
                 {selected ? <Check className="h-3 w-3 shrink-0" strokeWidth={2.2} /> : null}
               </button>
@@ -191,7 +191,7 @@ export function ModelPresetPicker({
               pill ? 'text-[var(--pq-text-muted)]' : ghost ? 'text-current' : 'text-[var(--pq-text)]',
             )}
           >
-            {selectedPreset?.label || selectedPreset?.model || l('选择模型', 'Select model')}
+            {selectedPreset?.label || selectedPreset?.model || (selectedPreset?.apiMode === 'local_cli' ? `CLI · ${selectedPreset.cliKind ?? 'agy'}` : l('选择模型', 'Select model'))}
           </span>
         )}
         {compact ? null : (

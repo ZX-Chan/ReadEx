@@ -16,6 +16,7 @@ import { loadCustomFieldValues } from '../../../utils/customColumns';
 import {
   DEFAULT_QA_PRESET_ID,
   DEFAULT_SETTINGS,
+  isModelPresetConfigured,
   normalizeQaModelPresets,
   normalizeReaderSettings,
   resolveModelPreset,
@@ -89,7 +90,7 @@ async function resolveHeyModelPreset(): Promise<{
     resolveModelPreset(presets, settings.qaActivePresetId) ??
     resolveModelPreset(presets, settings.summaryModelPresetId) ??
     resolveModelPreset(presets, DEFAULT_QA_PRESET_ID) ??
-    presets.find((p) => p.apiKey.trim() && p.baseUrl.trim() && p.model.trim()) ??
+    presets.find((p) => isModelPresetConfigured(p)) ??
     null;
 
   return { preset, settings };
@@ -354,12 +355,12 @@ export function HeyBuddyModal({
       try {
         const { preset, settings } = await resolveHeyModelPreset();
         if (sessionNonceRef.current !== nonce) return;
-        if (!preset || !preset.apiKey.trim() || !preset.baseUrl.trim() || !preset.model.trim()) {
+        if (!preset || !isModelPresetConfigured(preset)) {
           setMissingConfig(true);
           setBusyPhase('idle');
           return;
         }
-        setActiveModelLabel(preset.label || preset.model);
+        setActiveModelLabel(preset.label || preset.model || preset.cliKind || 'CLI');
 
         if (!catalogRef.current) {
           const allPapers = await listLibraryPapers({ limit: 5000, sortBy: 'updatedAt', sortDirection: 'desc' });
@@ -407,6 +408,8 @@ export function HeyBuddyModal({
                 apiKey: preset.apiKey.trim(),
                 model: preset.model,
                 apiMode: preset.apiMode,
+                cliKind: preset.cliKind,
+                cliPath: preset.cliPath,
                 answerRenderMode: 'markdown',
                 temperature: 0.1,
                 reasoningEffort: 'low',

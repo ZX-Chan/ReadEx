@@ -387,6 +387,13 @@ export const MODEL_API_MODE_OPTIONS: Array<{
     descriptionZh: '使用 /v1/responses，适合支持 OpenAI Responses API 的服务。',
     descriptionEn: 'Use /v1/responses for services that support the OpenAI Responses API.',
   },
+  {
+    value: 'local_cli',
+    labelZh: '本地 CLI',
+    labelEn: 'Local CLI',
+    descriptionZh: '直接调用本机已登录的 CLI 工具（无需 API Key / Base URL）。',
+    descriptionEn: 'Invoke a locally installed, signed-in CLI tool without an API key.',
+  },
 ];
 
 export function normalizeModelTemperature(value: unknown): number | undefined {
@@ -410,7 +417,19 @@ export function normalizeModelReasoningEffort(value: unknown): ModelReasoningEff
 }
 
 export function normalizeModelApiMode(value: unknown): OpenAICompatibleApiMode {
-  return value === 'responses' ? 'responses' : 'chat_completions';
+  if (value === 'responses') return 'responses';
+  if (value === 'local_cli') return 'local_cli';
+  return 'chat_completions';
+}
+
+export function isModelPresetConfigured(
+  preset: Pick<QaModelPreset, 'apiMode' | 'apiKey' | 'baseUrl' | 'model' | 'cliKind'> | null | undefined,
+): boolean {
+  if (!preset) return false;
+  if (preset.apiMode === 'local_cli') {
+    return true;
+  }
+  return Boolean(preset.baseUrl.trim() && preset.apiKey.trim() && preset.model.trim());
 }
 
 export function normalizeModelRuntimeConfig(value: unknown): ModelRuntimeConfig {
@@ -467,23 +486,45 @@ export function createQaPreset(partial?: Partial<QaModelPreset>): QaModelPreset 
           ? ''
           : nextModel;
 
+  const apiMode = normalizeModelApiMode(partial?.apiMode);
+  const cliKind =
+    partial?.cliKind === 'claude' ||
+    partial?.cliKind === 'codex' ||
+    partial?.cliKind === 'pi' ||
+    partial?.cliKind === 'opencode' ||
+    partial?.cliKind === 'hermes' ||
+    partial?.cliKind === 'agy'
+      ? partial.cliKind
+      : apiMode === 'local_cli'
+        ? 'agy'
+        : undefined;
+
   return {
     id: partial?.id?.trim() || `preset-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
     label: nextLabel,
     baseUrl: partial?.baseUrl ?? DEFAULT_QA_PRESET.baseUrl,
     apiKey: partial?.apiKey ?? '',
     model: nextModel,
-    apiMode: normalizeModelApiMode(partial?.apiMode),
+    apiMode,
+    cliKind,
+    cliPath: typeof partial?.cliPath === 'string' ? partial.cliPath : '',
     labelCustomized,
   };
 }
 
 function getQaModelPresetKey(preset: QaModelPreset) {
+  if (preset.apiMode === 'local_cli') {
+    return `local_cli::${preset.cliKind ?? 'agy'}::${preset.cliPath?.trim() ?? ''}::${preset.model.trim()}::${preset.label.trim()}`;
+  }
   return `${preset.apiMode}::${preset.baseUrl.trim()}::${preset.model.trim()}::${preset.apiKey.trim()}`;
 }
 
 function getQaModelPresetScore(preset: QaModelPreset) {
   let score = 0;
+
+  if (preset.apiMode === 'local_cli') {
+    score += 3;
+  }
 
   if (preset.baseUrl.trim()) {
     score += 1;
@@ -509,6 +550,7 @@ function getQaModelPresetScore(preset: QaModelPreset) {
 }
 
 function isDefaultQaPresetPlaceholder(preset: QaModelPreset) {
+  if (preset.apiMode === 'local_cli') return false;
   const normalizedLabel = preset.label.trim();
 
   return (
@@ -519,6 +561,15 @@ function isDefaultQaPresetPlaceholder(preset: QaModelPreset) {
       normalizedLabel === '' ||
       normalizedLabel === DEFAULT_QA_PRESET.label ||
       normalizedLabel === DEFAULT_QA_PRESET.model)
+  );
+}
+
+export function modelHasBuiltInEffort(model: string | null | undefined): boolean {
+  const value = (model ?? '').trim().toLowerCase();
+  if (!value) return false;
+  return (
+    /(?:^|[-_(\s])(minimal|low|medium|high|xhigh|max)(?:$|[)\s])/.test(value) ||
+    /(?:低|中|高|极高)(?:$|[)\s])/.test(value)
   );
 }
 
@@ -673,6 +724,7 @@ export interface BatchProgressState {
   skipped: number;
   failed: number;
   currentLabel: string;
+  lastError?: string;
 }
 
 export interface MineruCacheManifest {

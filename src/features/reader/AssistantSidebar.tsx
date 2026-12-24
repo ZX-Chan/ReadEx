@@ -98,6 +98,8 @@ export interface AssistantSidebarCoreProps {
   onJumpToNoteAnchor: (note: Note, anchor: NoteAnchor) => void;
   onNotePaperClick?: (paperId: string) => void;
   onAddSelectionToNote: () => void;
+  annotationCount?: number;
+  onExportAnnotationsToNote?: () => void;
   onSaveAssistantMessageAsNote: (message: DocumentChatMessage) => void;
   onPinAssistantMessageToPdf?: (message: DocumentChatMessage) => void;
   pinningMessageId?: string | null;
@@ -210,6 +212,8 @@ function AssistantSidebar({
   onJumpToNoteAnchor,
   onNotePaperClick,
   onAddSelectionToNote,
+  annotationCount = 0,
+  onExportAnnotationsToNote,
   onSaveAssistantMessageAsNote,
   onPinAssistantMessageToPdf,
   pinningMessageId = null,
@@ -423,6 +427,8 @@ function AssistantSidebar({
                 externalUpdateNote={externalUpdateNote}
                 onExternalUpdateApply={onExternalUpdateApply}
                 onAddSelectionToNote={onAddSelectionToNote}
+                annotationCount={annotationCount}
+                onExportAnnotationsToNote={onExportAnnotationsToNote}
                 onCreateStandaloneNote={onCreateStandaloneNote}
                 onSelectNote={onSelectNote}
                 onUpdateNote={onUpdateNote}

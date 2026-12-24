@@ -135,6 +135,8 @@ interface OpenAICompatibleLibraryAgentOptions {
   apiKey: string;
   model: string;
   apiMode?: OpenAICompatibleApiMode;
+  cliKind?: QaModelPreset['cliKind'];
+  cliPath?: string;
   temperature?: number;
   reasoningEffort?: ModelReasoningEffort;
   responseLanguage?: string;
@@ -446,13 +448,33 @@ function normalizeAgentRuntimeConfig(settings: Partial<ReaderSettings>): ModelRu
 }
 
 function normalizeAgentApiMode(value: unknown): OpenAICompatibleApiMode {
-  return value === 'responses' ? 'responses' : 'chat_completions';
+  if (value === 'responses') return 'responses';
+  if (value === 'local_cli') return 'local_cli';
+  return 'chat_completions';
+}
+
+function isAgentPresetConfigured(preset: QaModelPreset | null | undefined): boolean {
+  if (!preset) return false;
+  if (preset.apiMode === 'local_cli') return true;
+  return Boolean(preset.baseUrl.trim() && preset.apiKey.trim() && preset.model.trim());
 }
 
 function normalizeLibraryAgentModelPreset(preset: QaModelPreset): QaModelPreset {
+  const apiMode = normalizeAgentApiMode((preset as Partial<QaModelPreset>).apiMode);
   return {
     ...preset,
-    apiMode: normalizeAgentApiMode((preset as Partial<QaModelPreset>).apiMode),
+    apiMode,
+    cliKind:
+      preset.cliKind === 'claude' ||
+      preset.cliKind === 'codex' ||
+      preset.cliKind === 'pi' ||
+      preset.cliKind === 'opencode' ||
+      preset.cliKind === 'hermes' ||
+      preset.cliKind === 'agy'
+        ? preset.cliKind
+        : apiMode === 'local_cli'
+          ? 'agy'
+          : undefined,
   };
 }
 
@@ -1967,6 +1989,8 @@ async function retryWithoutUserChoice({
       apiKey: preset.apiKey.trim(),
       model: preset.model,
       apiMode: preset.apiMode,
+      cliKind: preset.cliKind,
+      cliPath: preset.cliPath,
       temperature: preset.temperature,
       reasoningEffort: preset.reasoningEffort,
       responseLanguage,
@@ -2049,6 +2073,8 @@ async function requestDynamicUserChoices({
       apiKey: preset.apiKey.trim(),
       model: preset.model,
       apiMode: preset.apiMode,
+      cliKind: preset.cliKind,
+      cliPath: preset.cliPath,
       temperature: preset.temperature,
       reasoningEffort: preset.reasoningEffort,
       responseLanguage,
@@ -2127,8 +2153,8 @@ export async function buildToolUseLibraryAgentPlan({
   instruction?: string;
   preset: LibraryAgentModelPreset;
 }): Promise<LibraryAgentPlan> {
-  if (!preset.baseUrl.trim() || !preset.apiKey.trim() || !preset.model.trim()) {
-    throw new Error('请先在设置里配置支持 tool/function calling 的 OpenAI-compatible 模型。');
+  if (!isAgentPresetConfigured(preset)) {
+    throw new Error('请先在设置里配置可用的 AI 模型或本地 CLI。');
   }
 
   const categoryPayload = buildAgentCategoryPayload(categories);
@@ -2137,6 +2163,8 @@ export async function buildToolUseLibraryAgentPlan({
     apiKey: preset.apiKey.trim(),
     model: preset.model,
     apiMode: preset.apiMode,
+    cliKind: preset.cliKind,
+    cliPath: preset.cliPath,
     temperature: preset.temperature,
     reasoningEffort: preset.reasoningEffort,
     tool,
@@ -2176,8 +2204,8 @@ export async function runConversationalLibraryAgent({
   responseLanguage?: string;
   ragEnabled?: boolean;
 }): Promise<LibraryAgentRunResult> {
-  if (!preset.baseUrl.trim() || !preset.apiKey.trim() || !preset.model.trim()) {
-    throw new Error('请先在设置里配置支持 tool/function calling 的 OpenAI-compatible 模型。');
+  if (!isAgentPresetConfigured(preset)) {
+    throw new Error('请先在设置里配置可用的 AI 模型或本地 CLI。');
   }
 
   const normalizedInstruction = instruction.trim();
@@ -2199,6 +2227,8 @@ export async function runConversationalLibraryAgent({
       apiKey: preset.apiKey.trim(),
       model: preset.model,
       apiMode: preset.apiMode,
+      cliKind: preset.cliKind,
+      cliPath: preset.cliPath,
       temperature: preset.temperature,
       reasoningEffort: preset.reasoningEffort,
       responseLanguage,
@@ -2243,6 +2273,8 @@ export async function runConversationalLibraryAgent({
       apiKey: preset.apiKey.trim(),
       model: preset.model,
       apiMode: preset.apiMode,
+      cliKind: preset.cliKind,
+      cliPath: preset.cliPath,
       temperature: preset.temperature,
       reasoningEffort: preset.reasoningEffort,
       responseLanguage,

@@ -3,6 +3,7 @@ import {
   Copy,
   FilePlus2,
   FileText,
+  Highlighter,
   ListTree,
   MapPin,
   PanelRightClose,
@@ -48,6 +49,8 @@ interface NotesSidebarProps {
   noteEditorSourceId?: string;
   onExternalUpdateApply?: (note: Note) => void;
   onAddSelectionToNote: () => void;
+  annotationCount?: number;
+  onExportAnnotationsToNote?: () => void;
   onCreateStandaloneNote: () => void;
   onSelectNote: (note: Note) => void;
   onUpdateNote: (noteId: string, patch: UpdateNoteRequest, options?: { sourceId?: string }) => Note | void | Promise<Note | void>;
@@ -118,6 +121,8 @@ export function NotesSidebar({
   noteEditorSourceId,
   onExternalUpdateApply,
   onAddSelectionToNote,
+  annotationCount = 0,
+  onExportAnnotationsToNote,
   onCreateStandaloneNote,
   onSelectNote,
   onUpdateNote,
@@ -281,13 +286,26 @@ export function NotesSidebar({
         icon: <FilePlus2 className="h-4 w-4" strokeWidth={1.8} />,
         onSelect: onAddSelectionToNote,
       },
+      ...(onExportAnnotationsToNote
+        ? [
+            {
+              id: 'export-annotations',
+              label: `汇入高亮与批注 (${annotationCount})`,
+              disabled: annotationCount === 0,
+              icon: <Highlighter className="h-4 w-4" strokeWidth={1.8} />,
+              onSelect: onExportAnnotationsToNote,
+            } satisfies NotesContextMenuEntry,
+          ]
+        : []),
     ];
   }, [
+    annotationCount,
     canAddSelection,
     contextMenu,
     onAddSelectionToNote,
     onCreateStandaloneNote,
     onDeleteNote,
+    onExportAnnotationsToNote,
     onJumpToNoteAnchor,
     onSelectNote,
     onUpdateNote,
@@ -321,35 +339,46 @@ export function NotesSidebar({
           {error ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--pq-error)]" title={error} /> : null}
         </button>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
+          {onExportAnnotationsToNote && annotationCount > 0 ? (
+            <button
+              type="button"
+              onClick={onExportAnnotationsToNote}
+              className="pq-icon-button h-7 w-7 rounded-[6px]"
+              title={`汇入高亮与批注 (${annotationCount})`}
+              aria-label={`汇入高亮与批注 (${annotationCount})`}
+            >
+              <Highlighter className="h-3.5 w-3.5" strokeWidth={1.8} />
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onAddSelectionToNote}
             disabled={!canAddSelection}
-            className="pq-icon-button h-8 w-8 disabled:opacity-40"
+            className="pq-icon-button h-7 w-7 rounded-[6px] disabled:opacity-40"
             title="加入当前笔记"
             aria-label="加入当前笔记"
           >
-            <FilePlus2 className="h-4 w-4" strokeWidth={1.8} />
+            <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.8} />
           </button>
           <button
             type="button"
             onClick={onCreateStandaloneNote}
-            className="pq-icon-button h-8 w-8 bg-[var(--pq-accent-bg)] text-[var(--pq-accent)]"
+            className="pq-icon-button h-7 w-7 rounded-[6px] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]"
             title="新建笔记"
             aria-label="新建笔记"
           >
-            <Plus className="h-4 w-4" strokeWidth={1.8} />
+            <Plus className="h-3.5 w-3.5" strokeWidth={1.8} />
           </button>
           {onCollapse ? (
             <button
               type="button"
               onClick={onCollapse}
-              className="pq-icon-button h-8 w-8"
+              className="pq-icon-button h-7 w-7 rounded-[6px]"
               title="收起侧边栏"
               aria-label="收起侧边栏"
             >
-              <PanelRightClose className="h-4 w-4" strokeWidth={1.8} />
+              <PanelRightClose className="h-3.5 w-3.5" strokeWidth={1.8} />
             </button>
           ) : null}
         </div>

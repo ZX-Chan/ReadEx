@@ -40,6 +40,8 @@ export function PdfPageOverlay({
   onAnnotationSelect,
   l,
 }: PdfPageOverlayProps) {
+  let buddyNoteSequence = 0;
+
   return (
     <div className="paperquay-page-overlay relative h-full w-full pointer-events-none">
       {pageBlocks.map((block) => (
@@ -66,6 +68,9 @@ export function PdfPageOverlay({
       {pageAnnotations.map((annotation, index) => {
         const isNoteAnchor = annotation.id.startsWith('note-anchor:');
         const isBuddyNote = annotation.blockType === 'buddy-note';
+        const isUserHighlight = annotation.blockType === 'user-highlight';
+        const isUserUnderline = annotation.blockType === 'user-underline';
+        const buddyNumber = isBuddyNote ? (buddyNoteSequence += 1) : 0;
         const annotationStyle = bboxToCssStyle(
           annotation.bbox,
           resolveBBoxBaseSize(annotation, originalPage),
@@ -74,7 +79,76 @@ export function PdfPageOverlay({
         const annotationTitle =
           annotation.note ||
           annotation.quote ||
-          l(`批注 ${index + 1}`, `Annotation ${index + 1}`);
+          (isBuddyNote
+            ? l(`批注 ${buddyNumber}`, `Annotation ${buddyNumber}`)
+            : isUserUnderline
+              ? l('下划线标记', 'Underline')
+              : isUserHighlight
+                ? l('高亮标记', 'Highlight')
+                : l(`批注 ${index + 1}`, `Annotation ${index + 1}`));
+
+        if (isUserHighlight || isUserUnderline) {
+          const isSelected = selectedAnnotationId === annotation.id;
+          const colorMatch = annotation.blockId.match(/^user-(?:hl|ul):(#[0-9a-f]{6}):/i);
+          const hexColor = colorMatch ? colorMatch[1] : '#eab308';
+          return (
+            <div
+              key={annotation.id}
+              className="pointer-events-none absolute"
+              style={annotationStyle}
+            >
+              <div
+                className={cn(
+                  'pointer-events-none h-full w-full',
+                  isUserHighlight ? 'rounded-[2px]' : 'bg-transparent',
+                )}
+                style={{
+                  backgroundColor: isUserHighlight
+                    ? `color-mix(in srgb, ${hexColor} ${isSelected ? 36 : 24}%, transparent)`
+                    : 'transparent',
+                  borderBottom: isUserUnderline
+                    ? `${isSelected ? 2.5 : 2}px solid ${hexColor}`
+                    : undefined,
+                }}
+              />
+              {isUserUnderline ? (
+                <button
+                  type="button"
+                  data-annotation-ui="true"
+                  onPointerDown={(event) => {
+                    event.stopPropagation();
+                  }}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onAnnotationSelect?.(annotation.id, event.currentTarget.getBoundingClientRect());
+                  }}
+                  title={annotationTitle}
+                  aria-label={l('下划线标记', 'Underline annotation')}
+                  className="pointer-events-auto absolute inset-x-0 -bottom-[4px] h-[8px] cursor-pointer bg-transparent"
+                />
+              ) : (
+                <button
+                  type="button"
+                  data-annotation-ui="true"
+                  onPointerDown={(event) => {
+                    event.stopPropagation();
+                  }}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onAnnotationSelect?.(annotation.id, event.currentTarget.getBoundingClientRect());
+                  }}
+                  title={annotationTitle}
+                  aria-label={l('高亮标记', 'Highlight annotation')}
+                  className={cn(
+                    'pointer-events-auto absolute -left-[7px] top-[1px] h-[12px] w-[7px] cursor-pointer rounded-[2px] transition-opacity',
+                    isSelected ? 'ring-1 ring-[var(--pq-accent)] opacity-100' : 'opacity-75 hover:opacity-100',
+                  )}
+                  style={{ backgroundColor: hexColor }}
+                />
+              )}
+            </div>
+          );
+        }
 
         if (isBuddyNote) {
           const isSelected = selectedAnnotationId === annotation.id;
@@ -102,7 +176,7 @@ export function PdfPageOverlay({
                 style={annotationStyle}
                 title={annotationTitle}
               >
-                <span className="truncate">{l(`批注 ${index + 1}`, `Pin ${index + 1}`)}</span>
+                <span className="truncate">{l(`批注 ${buddyNumber}`, `Pin ${buddyNumber}`)}</span>
               </button>
             );
           }
@@ -135,9 +209,9 @@ export function PdfPageOverlay({
                     : 'border-amber-500/60 bg-[var(--pq-surface-1)] text-amber-600 hover:bg-amber-500 hover:text-white dark:text-amber-400',
                 )}
                 title={annotationTitle}
-                aria-label={l(`批注 ${index + 1}`, `Annotation ${index + 1}`)}
+                aria-label={l(`批注 ${buddyNumber}`, `Annotation ${buddyNumber}`)}
               >
-                {index + 1}
+                {buddyNumber}
               </button>
             </div>
           );

@@ -24,6 +24,7 @@ import {
   FolderInput,
   GripVertical,
   Languages,
+  Link2,
   NotebookText,
   RefreshCw,
   Search,
@@ -104,6 +105,7 @@ interface LiteraturePaperListProps {
   selectedPaper: LiteraturePaper | null;
   selectedPaperIds?: string[];
   searchQuery: string;
+  fulltextSnippets?: Record<string, string>;
   searchInputRef?: RefObject<HTMLInputElement>;
   sortBy: LiteraturePaperListSortBy;
   sortDirection: LiteraturePaperListSortDirection;
@@ -124,6 +126,7 @@ interface LiteraturePaperListProps {
   resolvingVenues?: boolean;
   onImportPdfs: () => void;
   onImportPdfFolder?: () => void;
+  onQuickAddIdentifier?: () => void;
   onRefresh: () => void;
   onSelectPaper: (paperId: string) => void;
   onToggleMultiSelectPaper?: (paperId: string) => void;
@@ -182,6 +185,7 @@ export default function LiteraturePaperList({
   selectedPaper,
   selectedPaperIds = [],
   searchQuery,
+  fulltextSnippets = {},
   searchInputRef,
   sortBy,
   sortDirection,
@@ -202,6 +206,7 @@ export default function LiteraturePaperList({
   resolvingVenues = false,
   onImportPdfs,
   onImportPdfFolder,
+  onQuickAddIdentifier,
   onRefresh,
   onSelectPaper,
   onToggleMultiSelectPaper,
@@ -1658,6 +1663,22 @@ export default function LiteraturePaperList({
                     <FolderInput className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                     <span>{l('导入整个文件夹', 'Import Folder')}</span>
                   </button>
+                  {onQuickAddIdentifier ? (
+                    <>
+                      <div className="my-1 border-t border-[var(--pq-border-subtle)]" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImportMenuOpen(false);
+                          onQuickAddIdentifier();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                      >
+                        <Link2 className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+                        <span>{l('通过 arXiv / DOI 添加', 'Add by arXiv / DOI')}</span>
+                      </button>
+                    </>
+                  ) : null}
                 </FloatingMenuSurface>
               ) : null}
             </div>
@@ -2162,6 +2183,15 @@ export default function LiteraturePaperList({
                         {secondaryTitle ? (
                           <div className="mt-1 line-clamp-2 border-l-2 border-[var(--pq-border)] pl-2 text-[12px] font-normal leading-[1.4] text-[var(--pq-text-muted)]">
                             {secondaryTitle}
+                          </div>
+                        ) : null}
+                        {searchQuery.trim().length >= 2 && fulltextSnippets[paper.id] ? (
+                          <div
+                            className="mt-1 line-clamp-1 text-[11px] leading-[1.35] text-[var(--pq-text-faint)]"
+                            title={fulltextSnippets[paper.id]}
+                          >
+                            <span className="mr-1 font-medium text-[var(--pq-accent)]">{l('正文', 'Body')}</span>
+                            {fulltextSnippets[paper.id]}
                           </div>
                         ) : null}
                       </div>

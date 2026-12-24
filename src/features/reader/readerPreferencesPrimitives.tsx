@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { Loader2 } from 'lucide-react';
 import { useAppLocale } from '../../i18n/uiLanguage';
 import {
   pickLocaleText,
@@ -85,34 +86,67 @@ export function BatchProgressCard({
 }) {
   const locale = useAppLocale();
 
-  if (!progress.running && progress.total === 0) {
+  if (!progress.running && progress.total === 0 && !progress.currentLabel) {
     return null;
   }
 
+  if (!progress.running && progress.total === 0 && progress.currentLabel) {
+    return (
+      <div className="mt-2 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3 py-2 text-[12px] text-[var(--pq-text-muted)]">
+        {progress.currentLabel}
+      </div>
+    );
+  }
+
+  const pct = progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0;
+
   return (
-    <div className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-4 py-3">
-      <div className="flex items-center justify-between gap-3 text-sm">
-        <div className="font-medium text-[var(--pq-text)]">{title}</div>
-        <div className="tabular-nums text-[var(--pq-text-muted)]">
-          {progress.completed}/{progress.total}
+    <div className="mt-2 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-3 text-[12.5px]">
+        <div className="flex min-w-0 items-center gap-2 font-medium text-[var(--pq-text)]">
+          {progress.running && !progress.paused ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--pq-accent)]" />
+          ) : null}
+          <span className={progress.running && !progress.paused ? 'pq-shimmer-text truncate' : 'truncate'}>
+            {title}
+          </span>
+        </div>
+        <div className="shrink-0 tabular-nums text-[var(--pq-text-muted)]">
+          {progress.total > 0 ? `${progress.completed}/${progress.total} (${pct}%)` : '…'}
         </div>
       </div>
-      <div className="mt-3">
-        <ProgressBar value={progress.completed} total={progress.total} tone={tone} />
-      </div>
-      <div className="mt-2 flex flex-wrap gap-3 text-xs text-[var(--pq-text-muted)]">
-        <span>{pickLocaleText(locale, `成功 ${progress.succeeded}`, `Succeeded ${progress.succeeded}`)}</span>
-        <span>{pickLocaleText(locale, `跳过 ${progress.skipped}`, `Skipped ${progress.skipped}`)}</span>
-        <span>{pickLocaleText(locale, `失败 ${progress.failed}`, `Failed ${progress.failed}`)}</span>
-        {progress.paused ? (
-          <span>{pickLocaleText(locale, '已暂停', 'Paused')}</span>
-        ) : null}
-        {progress.cancelRequested ? (
-          <span>{pickLocaleText(locale, '取消中', 'Cancelling')}</span>
-        ) : null}
-      </div>
+      {progress.total > 0 ? (
+        <div className="mt-2">
+          <ProgressBar value={progress.completed} total={progress.total} tone={tone} />
+        </div>
+      ) : null}
+      {progress.total > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-3 text-[11.5px] text-[var(--pq-text-muted)]">
+          <span>{pickLocaleText(locale, `成功 ${progress.succeeded}`, `Succeeded ${progress.succeeded}`)}</span>
+          <span>{pickLocaleText(locale, `跳过 ${progress.skipped}`, `Skipped ${progress.skipped}`)}</span>
+          <span className={progress.failed > 0 ? 'font-medium text-[var(--pq-danger)]' : undefined}>
+            {pickLocaleText(locale, `失败 ${progress.failed}`, `Failed ${progress.failed}`)}
+          </span>
+          {progress.paused ? (
+            <span>{pickLocaleText(locale, '已暂停', 'Paused')}</span>
+          ) : null}
+          {progress.cancelRequested ? (
+            <span>{pickLocaleText(locale, '取消中', 'Cancelling')}</span>
+          ) : null}
+        </div>
+      ) : null}
       {progress.currentLabel ? (
-        <div className="mt-2 truncate text-xs text-[var(--pq-text-muted)]">{progress.currentLabel}</div>
+        <div className="mt-1.5 truncate text-[11.5px] text-[var(--pq-text-faint)]" title={progress.currentLabel}>
+          {progress.currentLabel}
+        </div>
+      ) : null}
+      {progress.lastError ? (
+        <div
+          className="mt-1.5 line-clamp-3 break-words rounded-[4px] bg-[var(--pq-error-bg)] px-2 py-1 text-[11.5px] text-[var(--pq-danger)]"
+          title={progress.lastError}
+        >
+          {progress.lastError}
+        </div>
       ) : null}
     </div>
   );

@@ -168,11 +168,176 @@ function createSchema(db) {
   `, 'id, paper_id, name, color, sort_order');
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS paper_fulltext (
+      paper_id TEXT PRIMARY KEY,
+      full_text TEXT NOT NULL,
+      char_count INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_authors_paper_id ON authors(paper_id, sort_order);
     CREATE INDEX IF NOT EXISTS idx_tags_paper_id ON tags(paper_id, sort_order);
     CREATE INDEX IF NOT EXISTS idx_paper_references_paper_id ON paper_references(paper_id);
     CREATE INDEX IF NOT EXISTS idx_paper_references_doi ON paper_references(doi);
   `);
+
+  try {
+    db.exec(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS paper_fulltext_fts USING fts5(
+        paper_id UNINDEXED,
+        full_text,
+        tokenize = 'unicode61'
+      );
+    `);
+  } catch (error) {
+    console.warn('ReadEx library fulltext FTS5 is unavailable; falling back to LIKE search.', error);
+  }
+}
+
+const MAX_FULLTEXT_CHARS = 250_000;
+
+function hasFulltextFts(db) {
+  const row = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'paper_fulltext_fts'")
+    .get();
+  return Boolean(row?.name);
+}
+
+function normalizeFulltextContent(rawText) {
+  return String(rawText ?? '')
+    .replace(/\u0000/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_FULLTEXT_CHARS);
+}
+
+function buildFulltextSnippet(text, query) {
+  const content = String(text ?? '');
+  const trimmedQuery = String(query ?? '').trim();
+  if (!content || !trimmedQuery) return '';
+  const lower = content.toLowerCase();
+  const terms = [
+    trimmedQuery.toLowerCase(),
+    ...trimmedQuery
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((t) => t.length >= 2),
+  ];
+  let idx = -1;
+  let matchLen = trimmedQuery.length;
+  for (const term of terms) {
+    const pos = lower.indexOf(term);
+    if (pos >= 0) {
+      idx = pos;
+      matchLen = term.length;
+      break;
+    }
+  }
+  if (idx < 0) return content.slice(0, 96);
+  const start = Math.max(0, idx - 32);
+  const end = Math.min(content.length, idx + matchLen + 60);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < content.length ? '…' : '';
+  return `${prefix}${content.slice(start, end).trim()}${suffix}`;
+}
+
+function buildSafeFtsMatchQuery(query) {
+  const tokens = String(query ?? '')
+    .trim()
+    .split(/[\s"'*():^+\-.,;/\\]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && /[a-z0-9]/i.test(t));
+  if (tokens.length === 0) return '';
+  return tokens.map((token) => `"${token.replace(/"/g, '')}"*`).join(' AND ');
+}
+
+function upsertFulltextRow(db, paperId, rawText) {
+  const normalizedPaperId = cleanString(paperId);
+  const normalizedText = normalizeFulltextContent(rawText);
+  if (!normalizedPaperId || !normalizedText) return false;
+  const updatedAt = Date.now();
+  db.prepare(`
+    INSERT INTO paper_fulltext (paper_id, full_text, char_count, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT (paper_id) DO UPDATE SET
+      full_text = excluded.full_text,
+      char_count = excluded.char_count,
+      updated_at = excluded.updated_at
+  `).run(normalizedPaperId, normalizedText, normalizedText.length, updatedAt);
+  if (hasFulltextFts(db)) {
+    db.prepare('DELETE FROM paper_fulltext_fts WHERE paper_id = ?').run(normalizedPaperId);
+    db.prepare('INSERT INTO paper_fulltext_fts (paper_id, full_text) VALUES (?, ?)').run(
+      normalizedPaperId,
+      normalizedText,
+    );
+  }
+  return true;
+}
+
+function pruneFulltextRows(db, validPaperIds) {
+  const existing = db.prepare('SELECT paper_id FROM paper_fulltext').all();
+  const deleteMain = db.prepare('DELETE FROM paper_fulltext WHERE paper_id = ?');
+  const ftsEnabled = hasFulltextFts(db);
+  const deleteFts = ftsEnabled
+    ? db.prepare('DELETE FROM paper_fulltext_fts WHERE paper_id = ?')
+    : null;
+  for (const row of existing) {
+    if (!validPaperIds.has(row.paper_id)) {
+      deleteMain.run(row.paper_id);
+      if (deleteFts) deleteFts.run(row.paper_id);
+    }
+  }
+}
+
+function searchFulltextRows(db, rawQuery, limit = 50) {
+  const query = cleanString(rawQuery);
+  if (query.length < 2) return [];
+  const cap = Math.max(1, Math.min(200, Number(limit) || 50));
+  const results = new Map();
+  const containsCjk = /[\u4e00-\u9fff]/.test(query);
+
+  if (!containsCjk && hasFulltextFts(db)) {
+    const ftsQuery = buildSafeFtsMatchQuery(query);
+    if (ftsQuery) {
+      try {
+        const rows = db
+          .prepare(`
+            SELECT pf.paper_id AS paperId, pf.full_text AS fullText
+            FROM paper_fulltext_fts fts
+            JOIN paper_fulltext pf ON pf.paper_id = fts.paper_id
+            WHERE paper_fulltext_fts MATCH ?
+            LIMIT ?
+          `)
+          .all(ftsQuery, cap);
+        for (const row of rows) {
+          if (!results.has(row.paperId)) {
+            results.set(row.paperId, buildFulltextSnippet(row.fullText, query));
+          }
+        }
+      } catch {
+        // Fall through to LIKE query below.
+      }
+    }
+  }
+
+  if (results.size < cap) {
+    const pattern = `%${query.replace(/[%_\\]/g, '\\$&')}%`;
+    const rows = db
+      .prepare(`
+        SELECT paper_id AS paperId, full_text AS fullText
+        FROM paper_fulltext
+        WHERE full_text LIKE ? ESCAPE '\\' COLLATE NOCASE
+        LIMIT ?
+      `)
+      .all(pattern, cap);
+    for (const row of rows) {
+      if (!results.has(row.paperId)) {
+        results.set(row.paperId, buildFulltextSnippet(row.fullText, query));
+      }
+    }
+  }
+
+  return [...results.entries()].slice(0, cap).map(([paperId, snippet]) => ({ paperId, snippet }));
 }
 
 function tableHasPrimaryKey(db, tableName) {
@@ -662,11 +827,9 @@ function saveLibraryToDb(db, appPaths, normalizeLibrary, library) {
       });
     }
 
-    restoreReferenceRows(
-      db,
-      referenceCache,
-      new Set(normalized.papers.map((paper) => paper.id)),
-    );
+    const survivingPaperIds = new Set(normalized.papers.map((paper) => paper.id));
+    restoreReferenceRows(db, referenceCache, survivingPaperIds);
+    pruneFulltextRows(db, survivingPaperIds);
   });
 
   return normalized;
@@ -726,6 +889,38 @@ function createLibraryDatabaseStore(appPaths, helpers) {
 
     loadAllReferences() {
       return loadReferenceRows(db);
+    },
+
+    savePaperFulltext(paperId, text) {
+      return withTransaction(db, () => upsertFulltextRow(db, paperId, text));
+    },
+
+    listIndexedPaperIds() {
+      return db.prepare('SELECT paper_id FROM paper_fulltext').all().map((row) => row.paper_id);
+    },
+
+    searchPaperFulltext(query, limit = 50) {
+      return searchFulltextRows(db, query, limit);
+    },
+
+    getUiMeta(key) {
+      const safeKey = cleanString(key);
+      if (!safeKey || safeKey === 'initialized' || safeKey === 'version') return null;
+      const row = db.prepare('SELECT value FROM library_meta WHERE key = ?').get(safeKey);
+      return row?.value ? parseJsonValue(row.value, null) : null;
+    },
+
+    setUiMeta(key, value) {
+      const safeKey = cleanString(key);
+      if (!safeKey || safeKey === 'initialized' || safeKey === 'version') {
+        throw new Error('Invalid UI meta key.');
+      }
+      db.prepare(`
+        INSERT INTO library_meta (key, value)
+        VALUES (?, ?)
+        ON CONFLICT (key) DO UPDATE SET value = excluded.value
+      `).run(safeKey, JSON.stringify(value ?? null));
+      return true;
     },
 
     loadFromSnapshot(snapshotPath) {

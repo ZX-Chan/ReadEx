@@ -53,6 +53,7 @@ import {
   EMPTY_LIBRARY_PREVIEW_STATE,
   formatPaperSummaryForLibrary,
   getModelRuntimeConfig,
+  isModelPresetConfigured,
   textSignature,
   type LibraryPreviewLoadResult,
   type LibraryPreviewOutcome,
@@ -536,6 +537,7 @@ export function useReaderLibraryPreview({
       force = false,
       options?: {
         allowGenerate?: boolean;
+        onError?: (message: string) => void;
       },
     ): Promise<LibraryPreviewOutcome> => {
       const allowGenerate = options?.allowGenerate ?? true;
@@ -694,7 +696,7 @@ export function useReaderLibraryPreview({
           return 'loaded';
         }
 
-        if (!summaryModelPreset || !summaryModelPreset.apiKey.trim() || !summaryModelPreset.baseUrl.trim()) {
+        if (!summaryModelPreset || !isModelPresetConfigured(summaryModelPreset)) {
           setLibraryPreviewStates((current) => ({
             ...current,
             [item.workspaceId]: {
@@ -793,6 +795,8 @@ export function useReaderLibraryPreview({
           apiKey: summaryModelPreset.apiKey.trim(),
           model: summaryModelPreset.model,
           apiMode: summaryModelPreset.apiMode,
+          cliKind: summaryModelPreset.cliKind,
+          cliPath: summaryModelPreset.cliPath,
           temperature: getModelRuntimeConfig(settings, 'summary').temperature,
           reasoningEffort: getModelRuntimeConfig(settings, 'summary').reasoningEffort,
           title: item.title,
@@ -837,21 +841,25 @@ export function useReaderLibraryPreview({
           return 'skipped';
         }
 
+        const errorText =
+          nextError instanceof Error && nextError.message
+            ? nextError.message
+            : typeof nextError === 'string' && nextError.trim()
+              ? nextError.trim()
+              : l('生成预览概览失败', 'Failed to generate the preview overview');
+        options?.onError?.(errorText);
+        console.warn('[ReadEx overview failed]', item.title, errorText);
+
         setLibraryPreviewStates((current) => ({
           ...current,
           [item.workspaceId]: {
             summary: null,
             loading: false,
-            error:
-              nextError instanceof Error
-                ? nextError.message
-                : l('生成预览概览失败', 'Failed to generate the preview overview'),
+            error: errorText,
             operation: createPaperTaskState(
               'overview',
               'error',
-              nextError instanceof Error
-                ? nextError.message
-                : l('生成预览概览失败', 'Failed to generate the preview overview'),
+              errorText,
               100,
               100,
             ),

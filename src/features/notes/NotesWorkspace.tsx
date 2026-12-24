@@ -577,14 +577,19 @@ function resolveNoteAnchorTargetPaperId(note: Note, anchor: NoteAnchor) {
 
 function NotesRightPanel({
   note,
+  liveOutline,
   onOpenNote,
   onClose,
 }: {
   note: Note | null;
+  liveOutline?: Array<{ id: string; level: number; text: string }> | null;
   onOpenNote: (noteId: string) => void;
   onClose: () => void;
 }) {
-  const outline = useMemo(() => extractNoteOutline(note), [note]);
+  const outline = useMemo(
+    () => (liveOutline !== undefined && liveOutline !== null ? liveOutline : extractNoteOutline(note)),
+    [liveOutline, note],
+  );
 
   const jumpToHeading = (index: number, text: string) => {
     const headings = Array.from(
@@ -711,6 +716,7 @@ export function NotesWorkspace() {
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
   const [folderEditDraft, setFolderEditDraft] = useState<FolderEditDraft | null>(null);
   const [pendingDeleteFolder, setPendingDeleteFolder] = useState<{ folder: NoteFolder; hasNotes: boolean } | null>(null);
+  const [liveOutline, setLiveOutline] = useState<Array<{ id: string; level: number; text: string }> | null>(null);
   const tabs = useTabsStore((state) => state.tabs);
   const activeTabId = useTabsStore((state) => state.activeTabId);
   const openNoteTab = useTabsStore((state) => state.openNoteTab);
@@ -1563,11 +1569,12 @@ export function NotesWorkspace() {
           onTagClick={setTag}
           onPaperClick={handleOpenPaper}
           onJumpToNoteAnchor={handleJumpToNoteAnchor}
+          onLiveOutlineChange={setLiveOutline}
         />
       </main>
 
       {isWideNotes && rightPanelOpen ? (
-        <NotesRightPanel note={activeNote} onOpenNote={openNote} onClose={() => setRightPanelOpen(false)} />
+        <NotesRightPanel note={activeNote} liveOutline={liveOutline} onOpenNote={openNote} onClose={() => setRightPanelOpen(false)} />
       ) : null}
 
       {isCompactNotes && !isStandaloneNoteTab && leftDrawerOpen ? (
@@ -1595,6 +1602,7 @@ export function NotesWorkspace() {
           >
             <NotesRightPanel
               note={activeNote}
+              liveOutline={liveOutline}
               onOpenNote={(noteId) => {
                 openNote(noteId);
                 setRightDrawerOpen(false);

@@ -723,6 +723,7 @@ export function useReaderLibraryActions({
     generateLibraryPreview,
     itemParseStatusMap,
     l,
+    librarySettings,
     mineruApiToken,
     saveLibraryMineruParseCache,
     setError,
@@ -1011,6 +1012,8 @@ export function useReaderLibraryActions({
           apiKey: targetPreset.apiKey.trim(),
           model: targetPreset.model,
           apiMode: targetPreset.apiMode,
+          cliKind: targetPreset.cliKind,
+          cliPath: targetPreset.cliPath,
         });
 
         if (result.ok) {
@@ -1049,7 +1052,7 @@ export function useReaderLibraryActions({
       setStatusMessage(l('正在读取模型列表...', 'Loading model list...'));
 
       try {
-        if (!preset.baseUrl.trim()) {
+        if (preset.apiMode !== 'local_cli' && !preset.baseUrl.trim()) {
           throw new Error(
             l(
               '请先填写模型服务 Base URL，再读取模型列表。',
@@ -1061,6 +1064,9 @@ export function useReaderLibraryActions({
         const result = await listOpenAICompatibleModels({
           baseUrl: preset.baseUrl,
           apiKey: preset.apiKey.trim(),
+          apiMode: preset.apiMode,
+          cliKind: preset.cliKind,
+          cliPath: preset.cliPath,
         });
 
         setError('');

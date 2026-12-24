@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { ModelPresetPicker } from '../../components/ModelPresetPicker';
+import { modelHasBuiltInEffort } from '../reader/readerShared';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { isImeComposing, useImeSafeTextareaValue } from '../../hooks/useImeSafeTextareaValue';
 import type { LibraryAgentPlan, LibraryAgentRagCitation } from '../../services/libraryAgent';
@@ -1139,11 +1140,15 @@ export default function AgentWorkspaceView({
                         title={l('选择 Agent 模型', 'Choose Agent model')}
                         ghost
                       />
-                      <AgentReasoningPicker
-                        l={l}
-                        value={selectedAgentReasoningEffort}
-                        onChange={onAgentReasoningEffortChange}
-                      />
+                      {!modelHasBuiltInEffort(
+                        (agentModelPresets.find((preset) => preset.id === selectedAgentPresetId) ?? agentModelPresets[0])?.model,
+                      ) ? (
+                        <AgentReasoningPicker
+                          l={l}
+                          value={selectedAgentReasoningEffort}
+                          onChange={onAgentReasoningEffortChange}
+                        />
+                      ) : null}
                     </div>
 
                     <button

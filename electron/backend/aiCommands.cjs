@@ -1,6 +1,7 @@
 const {
   AGENT_STREAM_EVENT,
   QA_STREAM_EVENT,
+  cleanString,
   completionEndpoint,
   embedTexts,
   listOpenAiModels,
@@ -18,6 +19,21 @@ const {
   translateBlocksMicrosoftFree,
   translateTextMicrosoftFree,
 } = require('./microsoftTranslate.cjs');
+const {
+  detectLocalCliTools,
+  isLocalCliOptions,
+  listLocalCliModels,
+  prewarmLocalCli,
+  runLocalCliChat,
+} = require('./localCliRunner.cjs');
+
+function wrapCliResultAsChatCompletion(result) {
+  return {
+    id: result.id,
+    model: result.kind,
+    choices: [{ message: { role: 'assistant', content: result.text } }],
+  };
+}
 
 const TEST_MODEL_TIMEOUT_MS = 20_000;
 
@@ -898,6 +914,21 @@ function createAiCommands(context) {
     return options.documentText || (options.blocks ?? []).map((block) => block.text).join('\n\n');
   }
 
+  function buildQaSessionMeta(options) {
+    const ctx = documentContext(options);
+    const fingerprint = `${cleanString(options.title)}::${ctx.length}::${ctx.slice(0, 160)}::${ctx.slice(-160)}::${cleanString(options.answerRenderMode)}::${cleanString(options.responseLanguage)}`;
+    const sessionKey = require('node:crypto').createHash('sha1').update(fingerprint).digest('hex').slice(0, 16);
+    const list = Array.isArray(options.messages) ? options.messages : [];
+    const lastMessage = list.length > 0 ? list[list.length - 1] : null;
+    return {
+      sessionKey,
+      messageCount: list.length,
+      incrementalMessages: lastMessage
+        ? [{ role: lastMessage.role, content: lastMessage.content, attachments: lastMessage.attachments }]
+        : [],
+    };
+  }
+
   function qaMessages(options) {
     const htmlMode = options.answerRenderMode === 'html';
     const systemPrompt = htmlMode
@@ -915,9 +946,88 @@ function createAiCommands(context) {
     ];
   }
 
+  const stripReferencesAndAppendix = (rawText) => {
+    const text = String(rawText || '');
+    if (!text.trim()) return text;
+
+    const minCutPos = Math.floor(text.length * 0.3);
+    const searchSlice = text.slice(minCutPos);
+    const candidates = [];
+
+    // 1. Standalone heading line (markdown or newline-separated PDF text)
+    const lineHeadingPattern = /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\d+\.?\s*)?(References|REFERENCES|Bibliography|BIBLIOGRAPHY|参考文献|Appendix(?:\s+[A-Z0-9])?|APPENDIX(?:\s+[A-Z0-9])?|附录)\s*(?:\n|$)/g;
+    let match;
+    while ((match = lineHeadingPattern.exec(searchSlice)) !== null) {
+      candidates.push(minCutPos + match.index + match[0].indexOf(match[1]));
+    }
+
+    // 2. Flattened single-line PDF.js page heading followed by citation markers (e.g. "... References [1] ...")
+    const inlineRefPattern = /(?:^|[.!?:;"\u201d)]\s+|\s)(References|REFERENCES|Bibliography|BIBLIOGRAPHY|参考文献)\s+(?=\[1\]|\(1\)|1\.\s+[A-Z]|[A-Z][a-zA-Z-]{1,20},\s+[A-Z])/g;
+    while ((match = inlineRefPattern.exec(searchSlice)) !== null) {
+      candidates.push(minCutPos + match.index + match[0].indexOf(match[1]));
+    }
+
+    // 3. Flattened uppercase APPENDIX heading if no earlier reference marker was matched
+    const inlineAppendixPattern = /(?:^|[.!?:;"\u201d)]\s+)(APPENDIX(?:\s+[A-Z])?|Appendix\s+[A-Z][.:])\s+[A-Z]/g;
+    while ((match = inlineAppendixPattern.exec(searchSlice)) !== null) {
+      candidates.push(minCutPos + match.index + match[0].indexOf(match[1]));
+    }
+
+    if (candidates.length === 0) return text;
+    // Prefer the earliest clear boundary after 30% of the document, ensuring at least 200 chars remain.
+    const cutAt = Math.min(...candidates);
+    return cutAt >= 200 ? text.slice(0, cutAt).trimEnd() : text;
+  };
+
+  const trimDocumentForSummary = (rawText, maxChars = 0) => {
+    const body = stripReferencesAndAppendix(rawText);
+    if (!maxChars || body.length <= maxChars) return body;
+    const headSize = Math.floor(maxChars * 0.76);
+    const tailSize = Math.max(0, maxChars - headSize);
+    return `${body.slice(0, headSize)}\n\n[...middle section truncated for model context limit...]\n\n${body.slice(body.length - tailSize)}`;
+  };
+  const isUnsupportedResponseFormatError = (error) => {
+    const msg = String(error?.message || error || '').toLowerCase();
+    return msg.includes('response_format') || msg.includes('json_object');
+  };
+  const isRateLimitError = (error) => {
+    const msg = String(error?.message || error || '').toLowerCase();
+    return msg.includes('429') || msg.includes('rate limit') || msg.includes('too many requests');
+  };
+  const isSummaryContextError = (error) => {
+    const msg = String(error?.message || error || '').toLowerCase();
+    return (
+      msg.includes('exceeds max length') ||
+      msg.includes('max length') ||
+      msg.includes('1261') ||
+      msg.includes('prompt too long') ||
+      msg.includes('context_length_exceeded') ||
+      msg.includes('maximum context')
+    );
+  };
+
   const commands = {
+    async detect_local_cli_tools() {
+      return detectLocalCliTools();
+    },
+
     async test_openai_compatible_chat({ options }) {
       const startedAt = Date.now();
+      if (isLocalCliOptions(options)) {
+        const result = await runLocalCliChat(
+          options,
+          [{ role: 'user', content: 'Reply strictly with OK.' }],
+          { timeoutMs: 45_000, testMode: true },
+        );
+        return {
+          ok: true,
+          endpoint: result.executable,
+          model: options.model || result.kind,
+          responseModel: result.kind,
+          latencyMs: Date.now() - startedAt,
+          message: result.text || 'OK',
+        };
+      }
       const qwenMt = isQwenMtModel(options.model);
       let data;
 
@@ -948,6 +1058,11 @@ function createAiCommands(context) {
     },
 
     async list_openai_compatible_models({ options }) {
+      if (isLocalCliOptions(options)) {
+        const result = await listLocalCliModels(options);
+        prewarmLocalCli(options);
+        return result;
+      }
       return listOpenAiModels(options);
     },
 
@@ -993,10 +1108,52 @@ function createAiCommands(context) {
     },
 
     async summarize_document_openai_compatible({ options }) {
-      const data = await openAiChat(options, [
-        { role: 'system', content: buildPaperSummaryPrompt(options) },
-        { role: 'user', content: JSON.stringify({ title: options.title, authors: options.authors, year: options.year, outputLanguage: options.outputLanguage, text: documentContext(options) }) },
-      ], { responseFormat: { type: 'json_object' } });
+      const fullText = documentContext(options);
+      const runSummaryCall = async (maxChars, useJsonFormat) => {
+        const messages = [
+          { role: 'system', content: buildPaperSummaryPrompt(options) },
+          {
+            role: 'user',
+            content: JSON.stringify({
+              title: options.title,
+              authors: options.authors,
+              year: options.year,
+              outputLanguage: options.outputLanguage,
+              text: trimDocumentForSummary(fullText, maxChars),
+            }),
+          },
+        ];
+        if (isLocalCliOptions(options)) {
+          return wrapCliResultAsChatCompletion(await runLocalCliChat(options, messages));
+        }
+        const extras = useJsonFormat ? { responseFormat: { type: 'json_object' } } : {};
+        return openAiChat(options, messages, extras);
+      };
+
+      let maxChars = 0; // Send full main body up to References without arbitrary truncation.
+      let useJsonFormat = true;
+      let data;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          data = await runSummaryCall(maxChars, useJsonFormat);
+          break;
+        } catch (error) {
+          if (attempt < 2 && useJsonFormat && isUnsupportedResponseFormatError(error)) {
+            useJsonFormat = false;
+            continue;
+          }
+          if (attempt < 2 && (maxChars === 0 || maxChars > 24000) && isSummaryContextError(error)) {
+            maxChars = maxChars === 0 ? 48000 : 24000;
+            continue;
+          }
+          if (attempt < 2 && isRateLimitError(error)) {
+            const delayMs = 1500 + Math.floor(Math.random() * 1200);
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+            continue;
+          }
+          throw error;
+        }
+      }
       const rawParsed = parseJsonObject(pickChatText(data));
       const parsed = unwrapSummaryObject(rawParsed);
 
@@ -1036,11 +1193,36 @@ function createAiCommands(context) {
     },
 
     async ask_document_openai_compatible({ options }) {
+      if (isLocalCliOptions(options)) {
+        const result = await runLocalCliChat(options, qaMessages(options), buildQaSessionMeta(options));
+        return result.text;
+      }
       return pickChatText(await openAiChat(options, qaMessages(options)));
     },
 
     async ask_document_openai_compatible_stream({ requestId, options }, event) {
       const sender = event.sender;
+      if (isLocalCliOptions(options)) {
+        try {
+          let emittedAnyDelta = false;
+          const cliResult = await runLocalCliChat(options, qaMessages(options), {
+            ...buildQaSessionMeta(options),
+            onDelta(delta) {
+              if (!delta) return;
+              emittedAnyDelta = true;
+              sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'delta', text: delta });
+            },
+          });
+          if (!emittedAnyDelta && cliResult?.text) {
+            sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'delta', text: cliResult.text });
+          }
+          sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'done' });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error ?? 'Local CLI error');
+          sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'error', error: msg });
+        }
+        return;
+      }
       const response = await openAiChat(options, qaMessages(options), { stream: true });
 
       if (!response.ok || !response.body) {
@@ -1105,6 +1287,9 @@ function createAiCommands(context) {
     },
 
     async decide_library_agent_paper_context_openai_compatible({ options }) {
+      if (isLocalCliOptions(options)) {
+        return { shouldLoadPaperContext: false, reason: 'local_cli', paperIds: [], mode: 'overview' };
+      }
       const { messages, requestExtras } = buildPaperSkillDecisionRequest(options);
       const data = await openAiChatWithAgentFallback(options, messages, requestExtras, true);
 
@@ -1113,6 +1298,10 @@ function createAiCommands(context) {
 
     async generate_library_agent_plan_openai_compatible({ options }) {
       const { allowPaperContextTool, messages, requestExtras } = buildLibraryAgentModelRequest(options);
+      if (isLocalCliOptions(options)) {
+        const result = await runLocalCliChat(options, messages);
+        return parseLibraryAgentModelOutput(wrapCliResultAsChatCompletion(result), options);
+      }
       const data = await openAiChatWithAgentFallback(options, messages, requestExtras, allowPaperContextTool);
 
       return parseLibraryAgentModelOutput(data, options);
@@ -1121,6 +1310,42 @@ function createAiCommands(context) {
     async generate_library_agent_plan_openai_compatible_stream({ requestId, options }, event) {
       const sender = event.sender;
       const { allowPaperContextTool, messages, requestExtras } = buildLibraryAgentModelRequest(options);
+
+      if (isLocalCliOptions(options)) {
+        try {
+          let emittedAnyDelta = false;
+          const cliResult = await runLocalCliChat(options, messages, {
+            onDelta(delta) {
+              if (!delta) return;
+              emittedAnyDelta = true;
+              sender.send('paperquay:event', AGENT_STREAM_EVENT, {
+                requestId,
+                kind: 'delta',
+                text: delta,
+              });
+            },
+          });
+          if (!emittedAnyDelta && cliResult?.text) {
+            sender.send('paperquay:event', AGENT_STREAM_EVENT, {
+              requestId,
+              kind: 'delta',
+              text: cliResult.text,
+            });
+          }
+          const result = parseLibraryAgentModelOutput(
+            wrapCliResultAsChatCompletion(cliResult),
+            options,
+          );
+          sender.send('paperquay:event', AGENT_STREAM_EVENT, { requestId, kind: 'done' });
+          return result;
+        } catch (error) {
+          const message = error instanceof Error && error.message
+            ? error.message
+            : String(error ?? 'Local CLI agent failed');
+          sender.send('paperquay:event', AGENT_STREAM_EVENT, { requestId, kind: 'error', error: message });
+          throw error;
+        }
+      }
 
       try {
         const response = await openAiChatAgentStreamWithFallback(

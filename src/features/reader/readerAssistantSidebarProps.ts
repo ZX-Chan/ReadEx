@@ -62,6 +62,8 @@ export interface BuildReaderAssistantSidebarInput {
   onJumpToNoteAnchor: AssistantSidebarCoreProps['onJumpToNoteAnchor'];
   onNotePaperClick?: AssistantSidebarCoreProps['onNotePaperClick'];
   onAddSelectionToNote: AssistantSidebarCoreProps['onAddSelectionToNote'];
+  annotationCount?: AssistantSidebarCoreProps['annotationCount'];
+  onExportAnnotationsToNote?: AssistantSidebarCoreProps['onExportAnnotationsToNote'];
   onSaveAssistantMessageAsNote: AssistantSidebarCoreProps['onSaveAssistantMessageAsNote'];
   onPinAssistantMessageToPdf?: AssistantSidebarCoreProps['onPinAssistantMessageToPdf'];
   pinningMessageId?: AssistantSidebarCoreProps['pinningMessageId'];
@@ -144,6 +146,8 @@ export function buildReaderAssistantSidebarProps(
     onJumpToNoteAnchor: input.onJumpToNoteAnchor,
     onNotePaperClick: input.onNotePaperClick,
     onAddSelectionToNote: input.onAddSelectionToNote,
+    annotationCount: input.annotationCount,
+    onExportAnnotationsToNote: input.onExportAnnotationsToNote,
     onSaveAssistantMessageAsNote: input.onSaveAssistantMessageAsNote,
     onPinAssistantMessageToPdf: input.onPinAssistantMessageToPdf,
     pinningMessageId: input.pinningMessageId,

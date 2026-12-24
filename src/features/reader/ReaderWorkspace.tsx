@@ -112,6 +112,7 @@ interface ReaderWorkspaceProps {
   onOpenPreferences: () => void;
   notes: Note[];
   onAddSelectionToNote: () => void;
+  onMarkSelection?: (kind: 'highlight' | 'underline', color: string) => void;
   annotations: PaperAnnotation[];
   selectedAnnotationId: string | null;
   onSelectAnnotation: (annotationId: string) => void;
@@ -254,6 +255,7 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
     onRemoveAttachment,
     onCitationClick,
     onAddSelectionToNote,
+    onMarkSelection,
     onSaveAssistantMessageAsNote,
     onAppendSelectedExcerptToQa,
     onTranslateSelectedExcerpt,
@@ -442,6 +444,7 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
         autoTranslateSelection={props.autoTranslateSelection}
         onAppendSelectedExcerptToQa={onAppendSelectedExcerptToQa}
         onAddSelectionToNote={onAddSelectionToNote}
+        onMarkSelection={onMarkSelection}
         onTranslateSelectedExcerpt={onTranslateSelectedExcerpt}
         onClearSelectedExcerpt={onClearSelectedExcerpt}
       />

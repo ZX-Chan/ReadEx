@@ -183,46 +183,108 @@ function readBaseAttachmentPath(dataDir) {
     ?? '';
 }
 
+const { DatabaseSync } = require('./nodeSqlite.cjs');
+
+function createNodeSqliteAdapter(db) {
+  return {
+    rows(sql, params = []) {
+      const statement = db.prepare(sql);
+      return statement.all(...params).map((row) => ({ ...row }));
+    },
+    close() {
+      db.close();
+    },
+  };
+}
+
+function createSqlJsAdapter(db) {
+  return {
+    rows(sql, params = []) {
+      const statement = db.prepare(sql);
+      const output = [];
+
+      try {
+        statement.bind(params);
+        while (statement.step()) {
+          output.push(statement.getAsObject());
+        }
+      } finally {
+        statement.free();
+      }
+
+      return output;
+    },
+    close() {
+      db.close();
+    },
+  };
+}
+
+async function copyIfReadable(sourcePath, targetPath) {
+  if (!isReadableFile(sourcePath)) return false;
+  try {
+    await fsp.copyFile(sourcePath, targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function withLocalZoteroDatabase(dataDirInput, callback) {
   const dataDir = resolveLocalZoteroDataDir(dataDirInput);
   const source = path.join(dataDir, 'zotero.sqlite');
-  const tempDir = path.join(os.tmpdir(), 'paperquay-zotero');
-  const sqliteCopy = path.join(tempDir, `zotero-${Date.now()}-${process.pid}.sqlite`);
+  const snapshotDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'paperquay-zotero-'));
+  const sqliteCopy = path.join(snapshotDir, 'zotero.sqlite');
 
-  await fsp.mkdir(tempDir, { recursive: true });
+  // Strictly read-only copy from Zotero's directory into an isolated temp folder.
+  // Also copy -wal and -shm when present so uncommitted changes from a running
+  // Zotero instance are replayed inside the temp copy without ever touching Zotero.
   await fsp.copyFile(source, sqliteCopy);
+  await copyIfReadable(`${source}-wal`, `${sqliteCopy}-wal`);
+  await copyIfReadable(`${source}-shm`, `${sqliteCopy}-shm`);
 
-  const SQL = await getSqlModule();
-  const bytes = await fsp.readFile(sqliteCopy);
-  const db = new SQL.Database(bytes);
   const baseAttachmentPath = readBaseAttachmentPath(dataDir);
+  let adapter = null;
 
   try {
-    return await callback(db, dataDir, baseAttachmentPath);
+    try {
+      const nativeDb = new DatabaseSync(sqliteCopy, { timeout: 5000 });
+      adapter = createNodeSqliteAdapter(nativeDb);
+    } catch {
+      const SQL = await getSqlModule();
+      const bytes = await fsp.readFile(sqliteCopy);
+      const wasmDb = new SQL.Database(bytes);
+      adapter = createSqlJsAdapter(wasmDb);
+    }
+
+    return await callback(adapter, dataDir, baseAttachmentPath);
   } finally {
-    db.close();
-    await fsp.rm(sqliteCopy, { force: true }).catch(() => {});
+    try {
+      adapter?.close();
+    } catch {}
+    await fsp.rm(snapshotDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
 function rows(db, sql, params = []) {
-  const statement = db.prepare(sql);
-  const output = [];
-
-  try {
-    statement.bind(params);
-    while (statement.step()) {
-      output.push(statement.getAsObject());
-    }
-  } finally {
-    statement.free();
-  }
-
-  return output;
+  return db.rows(sql, params);
 }
 
 function one(db, sql, params = []) {
   return rows(db, sql, params)[0] ?? null;
+}
+
+function hasTable(db, tableName) {
+  return Boolean(
+    one(db, "select name from sqlite_master where type = 'table' and name = ? limit 1", [tableName]),
+  );
+}
+
+function hasColumn(db, tableName, columnName) {
+  if (!hasTable(db, tableName)) return false;
+  return rows(db, `pragma table_info(${tableName})`).some(
+    (col) => String(col.name ?? '').toLowerCase() === columnName.toLowerCase(),
+  );
 }
 
 function normalizeLimit(value) {
@@ -274,7 +336,18 @@ function resolveLocalAttachmentPath(dataDir, attachmentKey, rawPath, baseAttachm
   let candidate;
 
   if (raw.startsWith('storage:')) {
-    candidate = path.join(dataDir, 'storage', attachmentKey, raw.slice('storage:'.length));
+    const fileName = raw.slice('storage:'.length);
+    const storageDir = path.join(dataDir, 'storage', attachmentKey);
+    candidate = path.join(storageDir, fileName);
+    if (!isReadableFile(candidate)) {
+      // Read-only fallback for Unicode NFC/NFD or slightly renamed PDFs inside the attachment's storage folder.
+      try {
+        const pdfs = fs.readdirSync(storageDir).filter((entry) => entry.toLowerCase().endsWith('.pdf'));
+        const exactFold = pdfs.find((entry) => entry.normalize('NFC').toLowerCase() === fileName.normalize('NFC').toLowerCase());
+        const matched = exactFold || (pdfs.length === 1 ? pdfs[0] : '');
+        if (matched) candidate = path.join(storageDir, matched);
+      } catch {}
+    }
   } else if (raw.startsWith('attachments:')) {
     const relativePath = raw.slice('attachments:'.length).replace(/^[/\\]+/, '');
     candidate = baseAttachmentPath ? path.join(baseAttachmentPath, relativePath) : '';
@@ -424,70 +497,145 @@ async function detectLocalZoteroDataDir() {
   ) ?? null;
 }
 
-async function listLocalCollections(options = {}) {
-  return withLocalZoteroDatabase(options.dataDir, (db) =>
-    rows(db, `
-      select
-        c.key as collectionKey,
-        c.collectionName as name,
-        parent.key as parentCollectionKey,
-        count(distinct pdfItems.itemID) as itemCount
-      from collections c
-      left join collections parent on parent.collectionID = c.parentCollectionID
-      left join collectionItems ci on ci.collectionID = c.collectionID
-      left join (
-        select distinct
-          ia.itemID as attachmentItemID,
-          coalesce(ia.parentItemID, ia.itemID) as itemID
-        from itemAttachments ia
-        join items attachment on attachment.itemID = ia.itemID
-        left join items parent on parent.itemID = ia.parentItemID
-        left join deletedItems deletedAttachment on deletedAttachment.itemID = attachment.itemID
-        left join deletedItems deletedParent on deletedParent.itemID = parent.itemID
-        where ${PDF_ATTACHMENT_FILTER}
-          and deletedAttachment.itemID is null
-          and deletedParent.itemID is null
-      ) pdfItems on pdfItems.itemID = ci.itemID or pdfItems.attachmentItemID = ci.itemID
-      group by c.collectionID, c.key, c.collectionName, parent.key, c.parentCollectionID
-      order by
-        case when c.parentCollectionID is null then 0 else 1 end asc,
-        lower(c.collectionName) asc
-    `).map((row) => ({
-      collectionKey: String(row.collectionKey),
-      name: String(row.name),
-      parentCollectionKey: row.parentCollectionKey == null ? null : String(row.parentCollectionKey),
-      itemCount: Math.max(0, Number(row.itemCount) || 0),
-    })),
-  );
-}
+function queryLocalCollections(db) {
+  const hasDeletedCollections = hasTable(db, 'deletedCollections');
+  const hasLibraryId = hasColumn(db, 'collections', 'libraryID');
+  const hasGroups = hasLibraryId && hasTable(db, 'groups') && hasColumn(db, 'groups', 'libraryID') && hasColumn(db, 'groups', 'name');
 
-async function listLocalLibraryItems(options = {}) {
-  return withLocalZoteroDatabase(options.dataDir, (db, dataDir, baseAttachmentPath) => {
-    const limit = normalizeLimit(options.limit);
-    const query = withOptionalLimit(`
+  const deletedJoin = hasDeletedCollections
+    ? 'left join deletedCollections dc on dc.collectionID = c.collectionID'
+    : '';
+  const deletedWhere = hasDeletedCollections ? 'where dc.collectionID is null' : '';
+  const groupJoin = hasGroups ? 'left join groups g on g.libraryID = c.libraryID' : '';
+  const librarySelect = hasLibraryId ? 'c.libraryID as libraryId,' : 'null as libraryId,';
+  const groupSelect = hasGroups ? 'g.name as groupName,' : 'null as groupName,';
+  const extraGroupBy = [hasLibraryId ? 'c.libraryID' : '', hasGroups ? 'g.name' : '']
+    .filter(Boolean)
+    .join(', ');
+
+  return rows(db, `
+    select
+      c.collectionID as collectionId,
+      c.key as collectionKey,
+      c.collectionName as name,
+      parent.key as parentCollectionKey,
+      ${librarySelect}
+      ${groupSelect}
+      count(distinct pdfItems.itemID) as itemCount
+    from collections c
+    ${deletedJoin}
+    ${groupJoin}
+    left join collections parent on parent.collectionID = c.parentCollectionID
+    left join collectionItems ci on ci.collectionID = c.collectionID
+    left join (
       select distinct
-        attachment.itemID as attachmentItemId,
-        attachment.key as attachmentKey,
-        ia.parentItemID as parentItemId,
-        ia.path as rawPath,
-        coalesce(parent.key, attachment.key) as itemKey,
-        coalesce(parentType.typeName, attachmentType.typeName, 'attachment') as itemType
+        ia.itemID as attachmentItemID,
+        coalesce(ia.parentItemID, ia.itemID) as itemID
       from itemAttachments ia
       join items attachment on attachment.itemID = ia.itemID
       left join items parent on parent.itemID = ia.parentItemID
-      left join itemTypes parentType on parentType.itemTypeID = parent.itemTypeID
-      left join itemTypes attachmentType on attachmentType.itemTypeID = attachment.itemTypeID
       left join deletedItems deletedAttachment on deletedAttachment.itemID = attachment.itemID
       left join deletedItems deletedParent on deletedParent.itemID = parent.itemID
       where ${PDF_ATTACHMENT_FILTER}
         and deletedAttachment.itemID is null
         and deletedParent.itemID is null
-      order by attachment.dateModified desc
-    `, limit);
+    ) pdfItems on pdfItems.itemID = ci.itemID or pdfItems.attachmentItemID = ci.itemID
+    ${deletedWhere}
+    group by c.collectionID, c.key, c.collectionName, parent.key, c.parentCollectionID${extraGroupBy ? `, ${extraGroupBy}` : ''}
+    order by
+      case when c.parentCollectionID is null then 0 else 1 end asc,
+      lower(c.collectionName) asc
+  `).map((row) => ({
+    collectionKey: String(row.collectionKey),
+    name: String(row.name),
+    parentCollectionKey: row.parentCollectionKey == null ? null : String(row.parentCollectionKey),
+    itemCount: Math.max(0, Number(row.itemCount) || 0),
+    libraryId: row.libraryId == null ? null : Number(row.libraryId),
+    groupName: row.groupName == null ? null : cleanString(row.groupName) || null,
+  }));
+}
 
-    return rows(db, query.sql, query.params).map((row) =>
-      buildLocalLibraryItem(db, dataDir, baseAttachmentPath, row),
-    );
+async function listLocalCollections(options = {}) {
+  return withLocalZoteroDatabase(options.dataDir, (db) => queryLocalCollections(db));
+}
+
+function queryLocalLibraryItems(db, dataDir, baseAttachmentPath, limit) {
+  const query = withOptionalLimit(`
+    select distinct
+      attachment.itemID as attachmentItemId,
+      attachment.key as attachmentKey,
+      ia.parentItemID as parentItemId,
+      ia.path as rawPath,
+      coalesce(parent.key, attachment.key) as itemKey,
+      coalesce(parentType.typeName, attachmentType.typeName, 'attachment') as itemType
+    from itemAttachments ia
+    join items attachment on attachment.itemID = ia.itemID
+    left join items parent on parent.itemID = ia.parentItemID
+    left join itemTypes parentType on parentType.itemTypeID = parent.itemTypeID
+    left join itemTypes attachmentType on attachmentType.itemTypeID = attachment.itemTypeID
+    left join deletedItems deletedAttachment on deletedAttachment.itemID = attachment.itemID
+    left join deletedItems deletedParent on deletedParent.itemID = parent.itemID
+    where ${PDF_ATTACHMENT_FILTER}
+      and deletedAttachment.itemID is null
+      and deletedParent.itemID is null
+    order by attachment.dateModified desc
+  `, limit);
+
+  return rows(db, query.sql, query.params).map((row) => ({
+    row,
+    item: buildLocalLibraryItem(db, dataDir, baseAttachmentPath, row),
+  }));
+}
+
+async function listLocalLibraryItems(options = {}) {
+  return withLocalZoteroDatabase(options.dataDir, (db, dataDir, baseAttachmentPath) => {
+    const limit = normalizeLimit(options.limit);
+    return queryLocalLibraryItems(db, dataDir, baseAttachmentPath, limit).map((entry) => entry.item);
+  });
+}
+
+async function readLocalLibrarySnapshot(options = {}) {
+  return withLocalZoteroDatabase(options.dataDir, (db, dataDir, baseAttachmentPath) => {
+    const collections = queryLocalCollections(db);
+    const validCollectionKeys = new Set(collections.map((c) => c.collectionKey));
+
+    // Map each Zotero itemID -> set of collection keys in a single pass.
+    const collectionKeysByItemId = new Map();
+    const membershipRows = rows(db, `
+      select ci.itemID as itemId, c.key as collectionKey
+      from collectionItems ci
+      join collections c on c.collectionID = ci.collectionID
+    `);
+    for (const membership of membershipRows) {
+      const key = String(membership.collectionKey ?? '');
+      if (!validCollectionKeys.has(key)) continue;
+      const itemId = Number(membership.itemId);
+      let set = collectionKeysByItemId.get(itemId);
+      if (!set) {
+        set = new Set();
+        collectionKeysByItemId.set(itemId, set);
+      }
+      set.add(key);
+    }
+
+    const limit = normalizeLimit(options.limit);
+    const items = queryLocalLibraryItems(db, dataDir, baseAttachmentPath, limit).map(({ row, item }) => {
+      const keys = new Set();
+      const attachmentItemId = Number(row.attachmentItemId);
+      const parentItemId = row.parentItemId == null ? null : Number(row.parentItemId);
+
+      for (const key of collectionKeysByItemId.get(attachmentItemId) ?? []) keys.add(key);
+      if (parentItemId != null) {
+        for (const key of collectionKeysByItemId.get(parentItemId) ?? []) keys.add(key);
+      }
+
+      return {
+        ...item,
+        collectionKeys: [...keys],
+      };
+    });
+
+    return { collections, items };
   });
 }
 
@@ -548,4 +696,5 @@ module.exports = {
   listLocalLibraryItems,
   listLocalCollectionItems,
   listRelatedNotes,
+  readLocalLibrarySnapshot,
 };

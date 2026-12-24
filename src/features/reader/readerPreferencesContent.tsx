@@ -17,7 +17,13 @@ import {
 import clsx from 'clsx';
 
 import { useThemeStore } from '../../stores/useThemeStore';
-import { listSystemFonts } from '../../services/desktop';
+import { loadPdfBinary, listSystemFonts } from '../../services/desktop';
+import {
+  getIndexedLibraryPaperIds,
+  indexLibraryPaperText,
+  listLibraryPapers,
+} from '../../services/library';
+import { extractPdfTextByPdfJs } from '../../services/summarySource';
 import {
   applyPortableLibraryMetaBackup,
   buildPortableLibraryMetaBackup,
@@ -309,6 +315,125 @@ function SystemFontPicker({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function FulltextIndexPrefsGroup({ l }: { l: (zh: string, en: string) => string }) {
+  const [total, setTotal] = useState(0);
+  const [indexed, setIndexed] = useState(0);
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [statusText, setStatusText] = useState('');
+  const cancelRef = useRef(false);
+
+  const refreshCounts = async () => {
+    const [papers, ids] = await Promise.all([
+      listLibraryPapers({ sortBy: 'manual', sortDirection: 'asc', limit: 5000 }),
+      getIndexedLibraryPaperIds(),
+    ]);
+    const pdfPapers = papers.filter((paper) =>
+      paper.attachments.some((att) => att.kind === 'pdf' && att.storedPath && !att.missing),
+    );
+    const idSet = new Set(ids);
+    setTotal(pdfPapers.length);
+    setIndexed(pdfPapers.filter((paper) => idSet.has(paper.id)).length);
+    return { pdfPapers, idSet };
+  };
+
+  useEffect(() => {
+    void refreshCounts();
+  }, []);
+
+  const handleBuildIndex = async () => {
+    if (running) return;
+    cancelRef.current = false;
+    setRunning(true);
+    setStatusText('');
+    try {
+      const { pdfPapers, idSet } = await refreshCounts();
+      const pending = pdfPapers.filter((paper) => !idSet.has(paper.id));
+      if (pending.length === 0) {
+        setStatusText(l('全部 PDF 已建立正文索引。', 'All PDFs are already indexed.'));
+        return;
+      }
+      setProgress({ done: 0, total: pending.length });
+      let okCount = 0;
+      for (let i = 0; i < pending.length; i += 1) {
+        if (cancelRef.current) break;
+        const paper = pending[i];
+        const att = paper.attachments.find((item) => item.kind === 'pdf' && item.storedPath && !item.missing);
+        if (att?.storedPath) {
+          try {
+            const bytes = await loadPdfBinary({ kind: 'local-path', path: att.storedPath });
+            if (bytes) {
+              const text = await extractPdfTextByPdfJs(bytes);
+              if (text.trim()) {
+                const res = await indexLibraryPaperText(paper.id, text);
+                if (res.ok) okCount += 1;
+              }
+            }
+          } catch {
+            // Skip unreadable PDF without stopping the batch.
+          }
+        }
+        setProgress({ done: i + 1, total: pending.length });
+      }
+      await refreshCounts();
+      setStatusText(
+        cancelRef.current
+          ? l(`已停止，本次新增 ${okCount} 篇索引。`, `Stopped after indexing ${okCount} PDF(s).`)
+          : l(`已完成，本次新增 ${okCount} 篇索引。`, `Done. Indexed ${okCount} PDF(s).`),
+      );
+    } finally {
+      setRunning(false);
+      setProgress(null);
+    }
+  };
+
+  return (
+    <CollapsiblePrefsGroup title={l('PDF 正文离线索引（免 API）', 'Offline PDF Full-Text Index')}>
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[12px] text-[var(--pq-text-muted)]">
+            {l(`已索引 ${indexed} / ${total} 篇 PDF`, `${indexed} / ${total} PDFs indexed`)}
+          </span>
+          <div className="flex items-center gap-2">
+            {running ? (
+              <button
+                type="button"
+                onClick={() => {
+                  cancelRef.current = true;
+                }}
+                className="pq-button h-7 px-2.5 text-[12px]"
+              >
+                {l('停止', 'Stop')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleBuildIndex()}
+                className="pq-button h-7 px-2.5 text-[12px]"
+              >
+                {l('建立缺失索引', 'Index Unindexed PDFs')}
+              </button>
+            )}
+          </div>
+        </div>
+        {progress ? (
+          <div className="text-[11.5px] text-[var(--pq-text-faint)]">
+            {l(`索引中 ${progress.done} / ${progress.total}…`, `Indexing ${progress.done} / ${progress.total}…`)}
+          </div>
+        ) : statusText ? (
+          <div className="text-[11.5px] text-[var(--pq-success)]">{statusText}</div>
+        ) : null}
+        <div className="text-[11px] text-[var(--pq-text-faint)]">
+          {l(
+            '打开 PDF 时也会自动后台写入本地 SQLite FTS5，搜索栏 / 可直接检索正文片段。',
+            'Opened PDFs are also indexed automatically into local SQLite FTS5 for instant / body search.',
+          )}
+        </div>
+      </div>
+    </CollapsiblePrefsGroup>
   );
 }
 
@@ -1170,13 +1295,24 @@ export function ReaderPreferencesContent({
               <label htmlFor="pref-http-proxy" className="shrink-0 text-[13px] font-medium text-[var(--pq-text)]">
                 {l('网络代理', 'HTTP Proxy')}
               </label>
-              <input
-                id="pref-http-proxy"
-                value={settings.httpProxyUrl}
-                onChange={(event) => onSettingChange('httpProxyUrl', event.target.value)}
-                placeholder={l('留空跟随系统，如 http://127.0.0.1:7897', 'Empty = system proxy')}
-                className="pq-input h-8 w-64 px-2.5 font-mono text-[12px]"
-              />
+              <div className="flex items-center gap-2">
+                {/^:?\d{1,5}$/.test(settings.httpProxyUrl.trim()) ? (
+                  <span className="font-mono text-[11px] text-[var(--pq-text-faint)]">
+                    http://127.0.0.1:{settings.httpProxyUrl.trim().replace(/^:/, '')}
+                  </span>
+                ) : null}
+                <input
+                  id="pref-http-proxy"
+                  value={settings.httpProxyUrl}
+                  onChange={(event) => onSettingChange('httpProxyUrl', event.target.value)}
+                  placeholder={l('留空跟随系统，填端口如 7897', 'Empty = system, or port e.g. 7897')}
+                  title={l(
+                    '支持只填端口（如 7897）、host:port 或完整 URL（http:// / socks5://）',
+                    'Accepts a port (7897), host:port, or full URL (http:// / socks5://)',
+                  )}
+                  className="pq-input h-8 w-56 px-2.5 font-mono text-[12px]"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1406,6 +1542,8 @@ export function ReaderPreferencesContent({
             </div>
           </CollapsiblePrefsGroup>
 
+          <FulltextIndexPrefsGroup l={l} />
+
           <CollapsiblePrefsGroup title={l('数据备份（扩展字段 / 视图 / 引用）', 'Portable Metadata Backup')}>
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -1629,13 +1767,43 @@ export function ReaderPreferencesContent({
                 {l('批量生成概览', 'Batch Overviews')}
               </span>
               <div className="flex items-center gap-2">
+                <select
+                  value={settings.libraryBatchConcurrency}
+                  onChange={(event) =>
+                    onSettingChange('libraryBatchConcurrency', Number(event.target.value))
+                  }
+                  disabled={batchSummaryRunning}
+                  aria-label={l('并发数', 'Concurrency')}
+                  title={l('并发数（1–8）', 'Concurrency (1–8)')}
+                  className="pq-input h-8 w-[84px] px-2 text-[12px] disabled:opacity-50"
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((level) => (
+                    <option key={level} value={level}>
+                      {l(`并发 ${level}`, `${level}x`)}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   onClick={onBatchGenerateSummaries}
                   disabled={batchSummaryRunning}
-                  className="pq-button h-8 px-3 text-[12px] disabled:opacity-50"
+                  className="pq-button inline-flex h-8 items-center gap-1.5 px-3 text-[12px] disabled:opacity-70"
                 >
-                  {batchSummaryRunning ? l('处理中...', 'Running...') : l('全部生成', 'Generate All')}
+                  {batchSummaryRunning ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--pq-accent)]" />
+                      <span>
+                        {batchSummaryProgress.total > 0
+                          ? l(
+                              `生成中 ${batchSummaryProgress.completed}/${batchSummaryProgress.total}`,
+                              `${batchSummaryProgress.completed}/${batchSummaryProgress.total}`,
+                            )
+                          : l('扫描中…', 'Scanning…')}
+                      </span>
+                    </>
+                  ) : (
+                    l('全部生成', 'Generate All')
+                  )}
                 </button>
                 {batchSummaryRunning ? (
                   <>
@@ -1651,7 +1819,10 @@ export function ReaderPreferencesContent({
             </div>
           </div>
 
-          {batchSummaryRunning || batchSummaryProgress.completed > 0 ? (
+          {batchSummaryRunning ||
+          batchSummaryProgress.completed > 0 ||
+          batchSummaryProgress.total > 0 ||
+          Boolean(batchSummaryProgress.currentLabel) ? (
             <BatchProgressCard
               title={l('批量概览进度', 'Batch Progress')}
               progress={batchSummaryProgress}

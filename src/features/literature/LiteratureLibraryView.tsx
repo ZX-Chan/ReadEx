@@ -9,7 +9,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, Copy, FileDown, FileText, FolderTree, Sparkles, Star, Tag, Trash2 } from 'lucide-react';
+import { Bot, Copy, FileDown, FileText, FolderTree, GitCompare, Sparkles, Star, Tag, Trash2 } from 'lucide-react';
+import { CITATIONS_CACHE_UPDATED_EVENT } from '../../utils/sqliteUiMetaSync';
+import { QuickAddIdentifierDialog } from './components/QuickAddIdentifierDialog';
 import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import {
   buildBibtexFileContent,
@@ -52,7 +54,9 @@ import {
   listLibraryTags,
   listLibraryPapers,
   moveLibraryCategory,
+  quickAddLibraryIdentifier,
   reorderLibraryCategories,
+  searchLibraryFulltext,
   reorderLibraryPapers,
   resolveLibraryVenues,
   selectLibraryPdfFiles,
@@ -63,9 +67,7 @@ import {
 } from '../../services/library';
 import {
   detectLocalZoteroDataDir,
-  listLocalZoteroCollectionItems,
-  listLocalZoteroCollections,
-  listLocalZoteroLibraryItems,
+  readLocalZoteroLibrarySnapshot,
 } from '../../services/zotero';
 import type {
   LibrarySettings,
@@ -379,15 +381,53 @@ function readCitationsCache(): Record<string, CitationCacheEntry> {
 function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
   try {
     localStorage.setItem(CITATIONS_CACHE_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent(CITATIONS_CACHE_UPDATED_EVENT));
   } catch {
     // ignore
   }
 }
 
+  const [fulltextSnippets, setFulltextSnippets] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const syncCitations = () => {
+      setCitationsCache(readCitationsCache());
+    };
+    window.addEventListener(CITATIONS_CACHE_UPDATED_EVENT, syncCitations);
+    return () => window.removeEventListener(CITATIONS_CACHE_UPDATED_EVENT, syncCitations);
+  }, []);
+
+  useEffect(() => {
+    if (demoLibrary || isHeyQuery || searchQuery.trim().length < 2) {
+      setFulltextSnippets({});
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void searchLibraryFulltext(searchQuery.trim(), 80).then((hits) => {
+        if (cancelled) return;
+        const map: Record<string, string> = {};
+        for (const hit of hits) {
+          if (hit.paperId && hit.snippet) {
+            map[hit.paperId] = hit.snippet;
+          }
+        }
+        setFulltextSnippets(map);
+      });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [demoLibrary, isHeyQuery, searchQuery]);
+
   const [resolvingVenues, setResolvingVenues] = useState(false);
   const [savedViews, setSavedViews] = useState<SavedLibraryView[]>(() => loadSavedLibraryViews());
   const [applyViewSignal, setApplyViewSignal] = useState<{ nonce: number; filters: LibraryFilterSnapshot } | null>(null);
   const [dedupConfirmOpen, setDedupConfirmOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddBusy, setQuickAddBusy] = useState(false);
+  const [quickAddError, setQuickAddError] = useState('');
 
   useEffect(() => {
     const syncViews = () => setSavedViews(loadSavedLibraryViews());
@@ -1223,10 +1263,10 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       setSettings(nextSettings);
       emitLibrarySettingsUpdated(nextSettings, 'literature-zotero-import');
 
-      setStatusMessage(l('正在读取 Zotero 分类树...', 'Reading Zotero collection tree...'));
-      const zoteroCollections = await listLocalZoteroCollections({ dataDir });
-      setStatusMessage(l('正在读取 Zotero PDF 条目...', 'Reading Zotero PDF items...'));
-      const allZoteroItems = uniqueZoteroItems(await listLocalZoteroLibraryItems({ dataDir }));
+      setStatusMessage(l('正在读取 Zotero 分类树与 PDF 条目...', 'Reading Zotero collections and PDF items...'));
+      const snapshot = await readLocalZoteroLibrarySnapshot({ dataDir });
+      const zoteroCollections = snapshot.collections;
+      const allZoteroItems = uniqueZoteroItems(snapshot.items);
 
       if (zoteroCollections.length === 0 && allZoteroItems.length === 0) {
         setStatusMessage(l('没有可导入的 Zotero PDF。', 'No Zotero PDFs are available to import.'));
@@ -1239,6 +1279,43 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
         zoteroCollections.map((collection) => [collection.collectionKey, collection]),
       );
 
+      const findMatchingCategory = (name: string, parentId: string | null) =>
+        currentCategories.find(
+          (category) =>
+            !category.isSystem &&
+            (category.parentId ?? null) === parentId &&
+            categorySignature(category.name, category.parentId ?? null) === categorySignature(name, parentId),
+        );
+
+      const getOrCreateCategory = async (name: string, parentId: string | null): Promise<string> => {
+        const normalizedName = name.trim() || l('未命名 Zotero 分类', 'Untitled Zotero Collection');
+        const existingCategory = findMatchingCategory(normalizedName, parentId);
+        if (existingCategory) {
+          return existingCategory.id;
+        }
+
+        try {
+          const category = await createLibraryCategory({
+            name: normalizedName,
+            parentId,
+          });
+          currentCategories = [...currentCategories, category];
+          return category.id;
+        } catch (createError) {
+          // If the category already exists under a slightly different normalization, reload and reuse it
+          // instead of aborting the rest of the Zotero import.
+          currentCategories = await listLibraryCategories();
+          const reloadedMatch = findMatchingCategory(normalizedName, parentId);
+          if (reloadedMatch) {
+            return reloadedMatch.id;
+          }
+          throw createError;
+        }
+      };
+
+      const ensureTopLevelCategory = async (name: string): Promise<string> =>
+        getOrCreateCategory(name, null);
+
       const ensureCategoryForCollection = async (
         collection: ZoteroCollection,
         visiting = new Set<string>(),
@@ -1250,12 +1327,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
         }
 
         if (visiting.has(collection.collectionKey)) {
-          throw new Error(
-            l(
-              'Zotero 分类树存在循环引用，无法导入。',
-              'The Zotero collection tree has a cycle and cannot be imported.',
-            ),
-          );
+          return getOrCreateCategory(collection.name, null);
         }
 
         visiting.add(collection.collectionKey);
@@ -1263,51 +1335,24 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
         const parentCollection = collection.parentCollectionKey
           ? collectionByKey.get(collection.parentCollectionKey)
           : null;
-        const parentId = parentCollection
-          ? await ensureCategoryForCollection(parentCollection, visiting)
-          : null;
-        const normalizedName = collection.name.trim() || l('未命名 Zotero 分类', 'Untitled Zotero Collection');
-        const existingCategory = currentCategories.find(
-          (category) =>
-            !category.isSystem &&
-            category.parentId === parentId &&
-            categorySignature(category.name, category.parentId) === categorySignature(normalizedName, parentId),
-        );
-        const category = existingCategory ?? await createLibraryCategory({
-          name: normalizedName,
-          parentId,
-        });
-
-        if (!existingCategory) {
-          currentCategories = [...currentCategories, category];
+        let parentId: string | null = null;
+        if (parentCollection) {
+          parentId = await ensureCategoryForCollection(parentCollection, visiting);
+        } else if (collection.groupName) {
+          parentId = await ensureTopLevelCategory(`Zotero · ${collection.groupName}`);
         }
 
-        categoryIdByZoteroKey.set(collection.collectionKey, category.id);
-        return category.id;
-      };
-
-      const ensureTopLevelCategory = async (name: string): Promise<string> => {
-        const normalizedName = name.trim();
-        const existingCategory = currentCategories.find(
-          (category) =>
-            !category.isSystem &&
-            category.parentId === null &&
-            categorySignature(category.name, category.parentId) === categorySignature(normalizedName, null),
-        );
-        const category = existingCategory ?? await createLibraryCategory({
-          name: normalizedName,
-          parentId: null,
-        });
-
-        if (!existingCategory) {
-          currentCategories = [...currentCategories, category];
-        }
-
-        return category.id;
+        const categoryId = await getOrCreateCategory(collection.name, parentId);
+        categoryIdByZoteroKey.set(collection.collectionKey, categoryId);
+        return categoryId;
       };
 
       for (const collection of zoteroCollections) {
-        await ensureCategoryForCollection(collection);
+        try {
+          await ensureCategoryForCollection(collection);
+        } catch (categoryError) {
+          console.warn('[ReadEx] Skipped Zotero collection during import:', collection.name, categoryError);
+        }
       }
 
       let importedCount = 0;
@@ -1315,7 +1360,19 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       let failedCount = 0;
       let missingPdfCount = 0;
       let unfiledCount = 0;
+      const itemsByCollectionKey = new Map<string, ZoteroLibraryItem[]>();
       const collectionItems: ZoteroLibraryItem[] = [];
+
+      for (const item of allZoteroItems) {
+        const keys = item.collectionKeys ?? [];
+        if (keys.length === 0) continue;
+        collectionItems.push(item);
+        for (const key of keys) {
+          const list = itemsByCollectionKey.get(key);
+          if (list) list.push(item);
+          else itemsByCollectionKey.set(key, [item]);
+        }
+      }
 
       for (const collection of zoteroCollections) {
         const categoryId = categoryIdByZoteroKey.get(collection.collectionKey);
@@ -1324,12 +1381,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
           continue;
         }
 
-        const items = await listLocalZoteroCollectionItems({
-          dataDir,
-          collectionKey: collection.collectionKey,
-        });
-        collectionItems.push(...items);
-
+        const items = itemsByCollectionKey.get(collection.collectionKey) ?? [];
         const importableItems = items.filter((item) => item.localPdfPath);
         missingPdfCount += items.length - importableItems.length;
 
@@ -1357,10 +1409,14 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
             duplicateCount += 1;
 
             if (result.existingPaperId) {
-              await assignPaperToLibraryCategory({
-                paperId: result.existingPaperId,
-                categoryId,
-              });
+              try {
+                await assignPaperToLibraryCategory({
+                  paperId: result.existingPaperId,
+                  categoryId,
+                });
+              } catch (assignError) {
+                console.warn('[ReadEx] Failed to assign duplicate Zotero paper to category:', assignError);
+              }
             }
           } else {
             failedCount += 1;
@@ -1397,10 +1453,14 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
               duplicateCount += 1;
 
               if (result.existingPaperId) {
-                await assignPaperToLibraryCategory({
-                  paperId: result.existingPaperId,
-                  categoryId: unfiledCategoryId,
-                });
+                try {
+                  await assignPaperToLibraryCategory({
+                    paperId: result.existingPaperId,
+                    categoryId: unfiledCategoryId,
+                  });
+                } catch (assignError) {
+                  console.warn('[ReadEx] Failed to assign unfiled duplicate Zotero paper:', assignError);
+                }
               }
             } else {
               failedCount += 1;
@@ -2667,6 +2727,39 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
     [demoLibrary, l, paperSort.sortBy, paperSort.sortDirection],
   );
 
+  const handleQuickAddSubmit = useCallback(
+    async ({ input, categoryId }: { input: string; categoryId: string | null }) => {
+      if (demoMode) {
+        showDemoLockedMessage();
+        return;
+      }
+      setQuickAddBusy(true);
+      setQuickAddError('');
+      try {
+        const res = await quickAddLibraryIdentifier({ input, categoryId });
+        setQuickAddOpen(false);
+        await refreshAll();
+        if (res.paper?.id) {
+          setSelectedPaperId(res.paper.id);
+        }
+        setStatusMessage(
+          res.duplicated
+            ? l(`已存在重复文献：《${res.paper.title}》`, `Already in library: ${res.paper.title}`)
+            : res.downloadedPdf
+              ? l(`已添加并下载 PDF：《${res.paper.title}》`, `Added with PDF: ${res.paper.title}`)
+              : l(`已添加元数据（无开放 PDF）：《${res.paper.title}》`, `Added metadata (no OA PDF): ${res.paper.title}`),
+        );
+      } catch (err) {
+        setQuickAddError(
+          err instanceof Error ? err.message : l('添加失败，请检查链接或网络。', 'Failed to add paper.'),
+        );
+      } finally {
+        setQuickAddBusy(false);
+      }
+    },
+    [demoMode, l, refreshAll, showDemoLockedMessage],
+  );
+
   const handleBatchFavorite = async (paperIds: string[]) => {
     if (demoMode) {
       showDemoLockedMessage();
@@ -2776,6 +2869,16 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
       }
       if (result.updated > 0 || staleCitationIds.length > 0) {
         await refreshAll();
+      }
+      if (result.updated > 0) {
+        const parts: string[] = [];
+        if ((result.authorsUpdated ?? 0) > 0) parts.push(l(`${result.authorsUpdated} 篇作者`, `${result.authorsUpdated} author list(s)`));
+        if ((result.venuesUpdated ?? 0) > 0) parts.push(l(`${result.venuesUpdated} 篇会议`, `${result.venuesUpdated} venue(s)`));
+        setStatusMessage(
+          parts.length > 0
+            ? l(`已补齐 ${parts.join(' · ')}`, `Updated ${parts.join(' · ')}`)
+            : l(`已更新 ${result.updated} 篇文献信息`, `Updated ${result.updated} paper(s)`),
+        );
       }
     } catch {
       // silent background refresh
@@ -2923,6 +3026,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             selectedPaper={selectedPaper}
             selectedPaperIds={selectedPaperIds}
             searchQuery={searchQuery}
+            fulltextSnippets={fulltextSnippets}
             searchInputRef={searchInputRef}
             titleDisplayMode={titleDisplayMode}
             sortBy={paperSort.sortBy}
@@ -2948,6 +3052,14 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             resolvingVenues={resolvingVenues}
             onImportPdfs={() => void handleImportPdfs()}
             onImportPdfFolder={demoMode ? undefined : () => void handleImportPdfFolder()}
+            onQuickAddIdentifier={
+              demoMode
+                ? undefined
+                : () => {
+                    setQuickAddError('');
+                    setQuickAddOpen(true);
+                  }
+            }
             onRefresh={() => {
               void refreshAll().then(() => {
                 if (!demoMode) {
@@ -3244,6 +3356,23 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
                     <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                     <span>{l('撰写精读笔记', 'Write Study Note')}</span>
                   </button>
+                  {targetIds.length >= 2 ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        dispatchToAgent(
+                          l(
+                            `请对这 ${targetIds.length} 篇文献做横向对比，输出结构化 Markdown 对比表（问题定义 / 核心方法 / 数据集 / 关键指标与结果 / 局限性 / 可继续探索的研究空缺），并给出简短总结。`,
+                            `Compare these ${targetIds.length} papers in a structured Markdown table (Problem / Approach / Datasets / Key Metrics & Results / Limitations / Open Gaps) with a concise synthesis.`,
+                          ),
+                        )
+                      }
+                      className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                    >
+                      <GitCompare className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+                      <span>{l('对比方法与实验', 'Compare Papers')}</span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => dispatchToAgent('')}
@@ -3427,6 +3556,21 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         </div>,
         document.body,
       ) : null}
+
+      <QuickAddIdentifierDialog
+        open={quickAddOpen}
+        categories={categories}
+        defaultCategoryId={selectedCategoryId}
+        busy={quickAddBusy}
+        error={quickAddError}
+        onSubmit={(payload) => void handleQuickAddSubmit(payload)}
+        onClose={() => {
+          if (!quickAddBusy) {
+            setQuickAddOpen(false);
+            setQuickAddError('');
+          }
+        }}
+      />
 
       <ImportConfirmationDialog
         open={importDialogOpen}

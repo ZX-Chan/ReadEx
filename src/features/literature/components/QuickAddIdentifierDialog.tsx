@@ -1,0 +1,160 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Loader2, X } from 'lucide-react';
+import { useAppLocale, useLocaleText } from '../../../i18n/uiLanguage';
+import type { LiteratureCategory } from '../../../types/library';
+import { parseQuickAddIdentifier } from '../../../utils/quickAddIdentifier';
+import { categoryDisplayName } from '../literatureUi';
+
+interface QuickAddIdentifierDialogProps {
+  open: boolean;
+  categories: LiteratureCategory[];
+  defaultCategoryId?: string | null;
+  busy: boolean;
+  error: string;
+  onSubmit: (payload: { input: string; categoryId: string | null }) => void;
+  onClose: () => void;
+}
+
+export function QuickAddIdentifierDialog({
+  open,
+  categories,
+  defaultCategoryId = null,
+  busy,
+  error,
+  onSubmit,
+  onClose,
+}: QuickAddIdentifierDialogProps) {
+  const l = useLocaleText();
+  const locale = useAppLocale();
+  const [input, setInput] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const editableCategories = categories.filter((category) => !category.isSystem);
+  const parsed = parseQuickAddIdentifier(input);
+
+  useEffect(() => {
+    if (!open) {
+      setInput('');
+      return undefined;
+    }
+    setCategoryId(
+      defaultCategoryId && editableCategories.some((c) => c.id === defaultCategoryId)
+        ? defaultCategoryId
+        : '',
+    );
+    const frame = window.requestAnimationFrame(() => inputRef.current?.focus());
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [busy, defaultCategoryId, open]);
+
+  if (!open) return null;
+
+  const dialog = (
+    <div
+      className="pq-fade-in fixed inset-0 z-[10000] flex items-center justify-center bg-black/45 px-4 dark:bg-black/65"
+      onMouseDown={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <form
+        onMouseDown={(event) => event.stopPropagation()}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (busy || !parsed) return;
+          onSubmit({ input: input.trim(), categoryId: categoryId || null });
+        }}
+        className="pq-dialog-in w-[min(440px,calc(100vw-32px))] rounded-[10px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-4 text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[13.5px] font-semibold text-[var(--pq-text)]">
+            {l('通过 arXiv / DOI 添加', 'Add by arXiv / DOI')}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            aria-label={l('关闭', 'Close')}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--pq-text-faint)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:opacity-50"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={2} />
+          </button>
+        </div>
+
+        <div className="mt-3 space-y-2.5">
+          <div>
+            <input
+              ref={inputRef}
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              disabled={busy}
+              placeholder="https://arxiv.org/abs/2501.12345  或  10.1145/..."
+              className="pq-input h-8 w-full px-2.5 text-[12.5px]"
+            />
+            {input.trim() ? (
+              <div className="mt-1 text-[11px] text-[var(--pq-text-faint)]">
+                {parsed
+                  ? parsed.kind === 'arxiv'
+                    ? l(`识别为 arXiv: ${parsed.id}`, `Detected arXiv: ${parsed.id}`)
+                    : l(`识别为 DOI: ${parsed.id}`, `Detected DOI: ${parsed.id}`)
+                  : l('请输入有效的 arXiv 链接/编号 或 DOI', 'Enter a valid arXiv URL/ID or DOI')}
+              </div>
+            ) : null}
+          </div>
+
+          <label className="flex items-center justify-between gap-3">
+            <span className="text-[12px] text-[var(--pq-text-muted)]">{l('归入分类', 'Folder')}</span>
+            <select
+              value={categoryId}
+              onChange={(event) => setCategoryId(event.target.value)}
+              disabled={busy}
+              className="pq-input h-7 w-44 px-2 text-[12px]"
+            >
+              <option value="">{l('未分类', 'None')}</option>
+              {editableCategories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {categoryDisplayName(cat, locale)}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {error ? (
+            <div className="rounded-[6px] bg-[var(--pq-error-bg)] px-2.5 py-2 text-[11.5px] text-[var(--pq-error)]">
+              {error}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="mt-4 flex items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            className="pq-button h-7 px-3 text-[12px] disabled:opacity-50"
+          >
+            {l('取消', 'Cancel')}
+          </button>
+          <button
+            type="submit"
+            disabled={busy || !parsed}
+            className="pq-button-primary h-7 gap-1.5 px-3 text-[12px] disabled:opacity-50"
+          >
+            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+            {busy ? l('下载并入库中…', 'Fetching…') : l('添加', 'Add')}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+
+  return typeof document === 'undefined' ? null : createPortal(dialog, document.body);
+}

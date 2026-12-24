@@ -135,9 +135,17 @@ export interface SelectionQuickActionsProps {
   autoTranslateSelection: boolean;
   onAppendSelectedExcerptToQa: () => void;
   onAddSelectionToNote: () => void;
+  onMarkSelection?: (kind: 'highlight' | 'underline', color: string) => void;
   onTranslateSelectedExcerpt: () => void;
   onClearSelectedExcerpt: () => void;
 }
+
+const SELECTION_MARK_COLORS: ReadonlyArray<{ labelZh: string; labelEn: string; hex: string }> = [
+  { labelZh: '琥珀黄', labelEn: 'Yellow', hex: '#eab308' },
+  { labelZh: '松叶绿', labelEn: 'Green', hex: '#22c55e' },
+  { labelZh: '钢蓝色', labelEn: 'Blue', hex: '#3b82f6' },
+  { labelZh: '陶红色', labelEn: 'Red', hex: '#ef4444' },
+];
 
 export function SelectionQuickActions({
   selectedExcerpt,
@@ -148,6 +156,7 @@ export function SelectionQuickActions({
   autoTranslateSelection,
   onAppendSelectedExcerptToQa,
   onAddSelectionToNote,
+  onMarkSelection,
   onTranslateSelectedExcerpt,
   onClearSelectedExcerpt,
 }: SelectionQuickActionsProps) {
@@ -355,6 +364,35 @@ export function SelectionQuickActions({
                 className="text-[13.5px] leading-[1.65] text-[var(--pq-text)] [&_.katex-display]:my-1.5 [&_p]:my-1 [&_p]:leading-[1.65]"
               />
             )}
+          </div>
+        ) : null}
+
+        {onMarkSelection && selectedExcerpt.pdfLocation?.bbox ? (
+          <div className="mt-2 flex items-center gap-1.5 border-t border-[var(--pq-border-subtle)] pt-2">
+            <span className="mr-0.5 text-[11px] text-[var(--pq-text-faint)]">
+              {l('标记', 'Mark')}
+            </span>
+            {SELECTION_MARK_COLORS.map((swatch) => (
+              <button
+                key={swatch.hex}
+                type="button"
+                title={l(`高亮：${swatch.labelZh}`, `Highlight: ${swatch.labelEn}`)}
+                aria-label={l(`高亮：${swatch.labelZh}`, `Highlight: ${swatch.labelEn}`)}
+                onClick={() => onMarkSelection('highlight', swatch.hex)}
+                className="h-4 w-4 shrink-0 rounded-full border border-[var(--pq-border)] transition-shadow hover:ring-2 hover:ring-[var(--pq-border-strong)]"
+                style={{ backgroundColor: swatch.hex }}
+              />
+            ))}
+            <span className="mx-0.5 h-3.5 w-px bg-[var(--pq-border)]" />
+            <button
+              type="button"
+              title={l('下划线标记', 'Underline')}
+              aria-label={l('下划线标记', 'Underline')}
+              onClick={() => onMarkSelection('underline', '#3b82f6')}
+              className="inline-flex h-5 items-center rounded-[4px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-1.5 text-[11px] font-medium text-[var(--pq-text-muted)] underline decoration-[#3b82f6] decoration-2 underline-offset-2 transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
+            >
+              U
+            </button>
           </div>
         ) : null}
 

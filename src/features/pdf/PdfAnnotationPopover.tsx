@@ -55,8 +55,10 @@ export function PdfAnnotationPopover({
   onClose,
 }: PdfAnnotationPopoverProps) {
   const l = useLocaleText();
+  const isSimpleMark =
+    annotation.blockType === 'user-highlight' || annotation.blockType === 'user-underline';
   const [draft, setDraft] = useState(annotation.note);
-  const [editing, setEditing] = useState(() => !annotation.note.trim());
+  const [editing, setEditing] = useState(() => !isSimpleMark && !annotation.note.trim());
   const [pos, setPos] = useState<{ x: number; y: number }>(() =>
     computeInitialPopoverPosition(anchorRect),
   );
@@ -66,8 +68,8 @@ export function PdfAnnotationPopover({
 
   useEffect(() => {
     setDraft(annotation.note);
-    setEditing(!annotation.note.trim());
-  }, [annotation.id, annotation.note]);
+    setEditing(!isSimpleMark && !annotation.note.trim());
+  }, [annotation.id, annotation.note, isSimpleMark]);
 
   useEffect(() => {
     setPos(computeInitialPopoverPosition(anchorRect));
@@ -162,6 +164,13 @@ export function PdfAnnotationPopover({
   const pageNumber = annotation.pageIndex + 1;
   const quotePreview = annotation.quote?.replace(/\s+/g, ' ').trim() ?? '';
 
+  const headerLabel =
+    annotation.blockType === 'user-highlight'
+      ? l('高亮标记', 'Highlight')
+      : annotation.blockType === 'user-underline'
+        ? l('下划线标记', 'Underline')
+        : l('PDF 批注', 'PDF Annotation');
+
   const node = (
     <div
       ref={cardRef}
@@ -174,7 +183,7 @@ export function PdfAnnotationPopover({
           <span className="inline-flex h-4 items-center rounded-[4px] bg-[var(--pq-accent-soft)] px-1.5 text-[10.5px] font-semibold text-[var(--pq-accent)]">
             p.{pageNumber}
           </span>
-          <span className="truncate">{l('PDF 批注', 'PDF Annotation')}</span>
+          <span className="truncate">{headerLabel}</span>
         </div>
         <div className="flex items-center gap-1">
           {!editing ? (
@@ -234,9 +243,13 @@ export function PdfAnnotationPopover({
                 setEditing(false);
               }
             }}
-            rows={8}
-            placeholder={l('写下疑惑与要点…', 'Write your doubts & takeaways…')}
-            className="mt-2 min-h-[168px] w-full resize-y select-text rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3 py-2 text-[13px] leading-[1.6] text-[var(--pq-text)] outline-none focus:border-[var(--pq-border-strong)]"
+            rows={isSimpleMark ? 4 : 8}
+            placeholder={isSimpleMark ? l('添加短注…', 'Add a short note…') : l('写下疑惑与要点…', 'Write your doubts & takeaways…')}
+            className={
+              isSimpleMark
+                ? 'mt-2 min-h-[88px] w-full resize-y select-text rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3 py-2 text-[13px] leading-[1.6] text-[var(--pq-text)] outline-none focus:border-[var(--pq-border-strong)]'
+                : 'mt-2 min-h-[168px] w-full resize-y select-text rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3 py-2 text-[13px] leading-[1.6] text-[var(--pq-text)] outline-none focus:border-[var(--pq-border-strong)]'
+            }
           />
 
           <div className="mt-2 flex items-center justify-end">
@@ -252,17 +265,25 @@ export function PdfAnnotationPopover({
             </button>
           </div>
         </>
-      ) : (
+      ) : draft.trim() ? (
         <div
           data-annotation-preview="true"
           onDoubleClick={() => setEditing(true)}
-          className="mt-2 max-h-[320px] min-h-[96px] overflow-y-auto select-text rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-3 py-2.5"
+          className="mt-2 max-h-[320px] min-h-[64px] overflow-y-auto select-text rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-3 py-2.5"
         >
           <MarkdownPreview
             content={draft}
             className="space-y-1.5 text-[13px] leading-[1.6] text-[var(--pq-text)] [&_p]:my-1 [&_p]:leading-[1.6] [&_.katex-display]:my-2"
           />
         </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          className="mt-2 flex w-full items-center justify-start rounded-[6px] border border-dashed border-[var(--pq-border)] bg-transparent px-3 py-2 text-[12px] text-[var(--pq-text-faint)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text-muted)]"
+        >
+          {l('添加短注…', 'Add a short note…')}
+        </button>
       )}
     </div>
   );

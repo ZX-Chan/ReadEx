@@ -1,4 +1,5 @@
 import { Component, useEffect, useMemo, useState, type CSSProperties, type ErrorInfo, type ReactNode } from 'react';
+import { startSqliteUiMetaSync } from '../utils/sqliteUiMetaSync';
 import {
   Bot,
   FilePlus2,
@@ -182,6 +183,8 @@ function App() {
   useEffect(() => {
     window.localStorage.setItem(ACTIVE_WORKSPACE_STORAGE_KEY, activeWorkspace);
   }, [activeWorkspace]);
+
+  useEffect(() => startSqliteUiMetaSync(), []);
 
   useEffect(() => {
     const initialWorkspace = loadInitialWorkspace();

@@ -2985,7 +2985,13 @@ function PdfViewer({
   };
 
   const openBuddyAnnotation = openAnnotation
-    ? annotations.find((item) => item.id === openAnnotation.id && item.blockType === 'buddy-note') ?? null
+    ? annotations.find(
+        (item) =>
+          item.id === openAnnotation.id &&
+          (item.blockType === 'buddy-note' ||
+            item.blockType === 'user-highlight' ||
+            item.blockType === 'user-underline'),
+      ) ?? null
     : null;
 
   return (
@@ -3142,7 +3148,11 @@ function PdfViewer({
                 allowLinkedInteractions={allowLinkedInteractions}
                 onAnnotationSelect={(annotationId, anchorRect) => {
                   const target = annotations.find((item) => item.id === annotationId);
-                  if (target?.blockType === 'buddy-note') {
+                  if (
+                    target?.blockType === 'buddy-note' ||
+                    target?.blockType === 'user-highlight' ||
+                    target?.blockType === 'user-underline'
+                  ) {
                     setOpenAnnotation({
                       id: target.id,
                       anchorRect: anchorRect

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { runMineruCloudParse } from '../../services/desktop';
+import { listLibraryPapers } from '../../services/library';
 import { mineruApiRequiresToken } from '../../services/mineru';
 import { resolveSummaryOutputLanguage } from '../../services/summarySource';
 import { buildMineruCachePaths } from '../../utils/mineruCache';
 import {
   clampBatchConcurrency,
+  createNativeLibraryWorkspaceItem,
   EMPTY_BATCH_PROGRESS,
   getAutoParseAttemptKey,
   getAutoSummaryAttemptKey,
@@ -23,6 +25,7 @@ interface UseReaderLibraryBatchActionsOptions
     | 'generateLibraryPreview'
     | 'itemParseStatusMap'
     | 'l'
+    | 'librarySettings'
     | 'mineruApiToken'
     | 'saveLibraryMineruParseCache'
     | 'setError'
@@ -55,6 +58,7 @@ export function useReaderLibraryBatchActions({
   generateLibraryPreview,
   itemParseStatusMap,
   l,
+  librarySettings,
   mineruApiToken,
   saveLibraryMineruParseCache,
   setError,
@@ -377,30 +381,95 @@ export function useReaderLibraryBatchActions({
 
       if (!summaryConfigured) {
         if (!auto) {
-          setPreferencesOpen(true);
-          setError(l('缺少概览模型配置', 'Overview model configuration is missing'));
-          setStatusMessage(
-            l('缺少概览模型配置', 'Overview model configuration is missing'),
+          const message = l(
+            '未配置概览模型，请先在「AI 模型」中配置并绑定概览模型。',
+            'No overview model configured. Bind one under AI Models first.',
           );
+          setBatchSummaryProgress({
+            ...EMPTY_BATCH_PROGRESS,
+            currentLabel: message,
+          });
+          setError(message);
+          setStatusMessage(message);
         }
         return;
       }
 
-      if (allKnownItems.length === 0) {
+      if (!auto) {
+        batchSummaryRunningRef.current = true;
+        setBatchSummaryRunning(true);
+        setBatchSummaryPaused(false);
+        setBatchSummaryProgress({
+          ...EMPTY_BATCH_PROGRESS,
+          running: true,
+          currentLabel: l(
+            '正在扫描文库中缺少概览的 PDF…',
+            'Scanning library for PDFs without overviews…',
+          ),
+        });
+      }
+
+      let sourceItems = allKnownItems;
+      let alreadyDoneCount = 0;
+
+      if (!auto) {
+        try {
+          const libraryPapers = await listLibraryPapers({
+            sortBy: 'manual',
+            sortDirection: 'asc',
+            limit: 5000,
+          });
+          if (libraryPapers.length > 0) {
+            const byId = new Map(allKnownItems.map((item) => [item.workspaceId, item]));
+            const pendingItems = new Map<string, (typeof allKnownItems)[number]>();
+            for (const paper of libraryPapers) {
+              if (paper.aiSummary?.trim()) {
+                alreadyDoneCount += 1;
+                continue;
+              }
+              const wsItem = createNativeLibraryWorkspaceItem(paper, librarySettings?.storageDir);
+              if (wsItem) {
+                pendingItems.set(wsItem.workspaceId, wsItem);
+              }
+            }
+            for (const [wsId, item] of byId) {
+              if (!wsId.startsWith('native-library:') && !pendingItems.has(wsId)) {
+                pendingItems.set(wsId, item);
+              }
+            }
+            sourceItems = Array.from(pendingItems.values());
+          }
+        } catch {
+          // Fall back to already-loaded workspace items.
+        }
+      }
+
+      if (sourceItems.length === 0) {
         if (!auto) {
-          setStatusMessage(
-            l(
-              '当前没有可生成概览的文献',
-              'No documents are available for overview generation',
-            ),
-          );
+          batchSummaryRunningRef.current = false;
+          setBatchSummaryRunning(false);
+          const message =
+            alreadyDoneCount > 0
+              ? l(
+                  `全部 ${alreadyDoneCount} 篇文献已有概览，无需重复生成。`,
+                  `All ${alreadyDoneCount} paper(s) already have overviews.`,
+                )
+              : l(
+                  '当前文库没有可生成概览的本地 PDF。',
+                  'No local PDFs are available for overview generation.',
+                );
+          setBatchSummaryProgress({
+            ...EMPTY_BATCH_PROGRESS,
+            currentLabel: message,
+          });
+          setStatusMessage(message);
         }
         return;
       }
 
       const concurrency = clampBatchConcurrency(settings.libraryBatchConcurrency);
       const preparedCandidates = await Promise.all(
-        allKnownItems.map(async (item) => {
+        sourceItems.map(async (item) => {
           const parseResult =
             settings.summarySourceMode === 'mineru-markdown'
               ? await findExistingMineruJson(item)
@@ -426,12 +495,17 @@ export function useReaderLibraryBatchActions({
 
       if (candidates.length === 0) {
         if (!auto) {
-          setStatusMessage(
-            l(
-              '当前没有需要生成概览的文献',
-              'No documents require overview generation right now',
-            ),
+          batchSummaryRunningRef.current = false;
+          setBatchSummaryRunning(false);
+          const message = l(
+            '当前没有需要生成概览的文献。',
+            'No documents require overview generation right now.',
           );
+          setBatchSummaryProgress({
+            ...EMPTY_BATCH_PROGRESS,
+            currentLabel: message,
+          });
+          setStatusMessage(message);
         }
         return;
       }
@@ -450,7 +524,10 @@ export function useReaderLibraryBatchActions({
         succeeded: 0,
         skipped: 0,
         failed: 0,
-        currentLabel: candidates[0]?.item.title ?? '',
+        currentLabel: l(
+          `准备开始（并发 ${Math.min(concurrency, candidates.length)}，待生成 ${candidates.length} 篇${alreadyDoneCount > 0 ? `，已跳过 ${alreadyDoneCount} 篇已有概览` : ''}）…`,
+          `Starting (${Math.min(concurrency, candidates.length)}x, ${candidates.length} pending${alreadyDoneCount > 0 ? `, skipped ${alreadyDoneCount} existing` : ''})…`,
+        ),
       });
 
       let succeededCount = 0;
@@ -458,6 +535,22 @@ export function useReaderLibraryBatchActions({
       let failedCount = 0;
       let completedCount = 0;
       let cursor = 0;
+      let lastErrorText = '';
+      const inFlightTitles = new Set<string>();
+
+      const formatActiveLabel = () => {
+        if (inFlightTitles.size === 0) return '';
+        const list = Array.from(inFlightTitles);
+        const preview = list
+          .slice(0, 2)
+          .map((title) => (title.length > 26 ? `${title.slice(0, 26)}…` : title))
+          .join('、');
+        const extra = list.length > 2 ? l(` 等 ${list.length} 篇`, ` +${list.length - 2}`) : '';
+        return l(
+          `正在生成 (${list.length} 并发)：${preview}${extra}`,
+          `Generating (${list.length} active): ${preview}${extra}`,
+        );
+      };
 
       const waitForResumeOrCancel = async () => {
         while (batchSummaryPausedRef.current && !batchSummaryCancelRequestedRef.current) {
@@ -478,6 +571,7 @@ export function useReaderLibraryBatchActions({
           skipped: skippedCount,
           failed: failedCount,
           currentLabel,
+          lastError: lastErrorText || undefined,
         });
       };
 
@@ -497,6 +591,7 @@ export function useReaderLibraryBatchActions({
 
             const candidate = candidates[currentIndex];
             const currentLabel = `${currentIndex + 1}/${candidates.length} ${candidate.item.title}`;
+            inFlightTitles.add(candidate.item.title);
 
             if (!auto) {
               setStatusMessage(
@@ -507,8 +602,9 @@ export function useReaderLibraryBatchActions({
               );
             }
 
-            updateProgress(currentLabel);
+            updateProgress(formatActiveLabel());
 
+            let lastOutcome = 'skipped';
             try {
               if (
                 settings.summarySourceMode === 'pdf-text' &&
@@ -525,7 +621,11 @@ export function useReaderLibraryBatchActions({
 
               const outcome = await generateLibraryPreview(candidate.item, false, {
                 allowGenerate: true,
+                onError: (msg) => {
+                  lastErrorText = msg;
+                },
               });
+              lastOutcome = outcome;
 
               if (outcome === 'failed') {
                 failedCount += 1;
@@ -535,9 +635,15 @@ export function useReaderLibraryBatchActions({
                 succeededCount += 1;
               }
             } finally {
+              inFlightTitles.delete(candidate.item.title);
               completedCount += 1;
               autoSummaryAttemptedRef.current.add(candidate.attemptKey);
-              updateProgress(currentLabel);
+              updateProgress(formatActiveLabel());
+              if (currentIndex + 1 < candidates.length && !batchSummaryCancelRequestedRef.current) {
+                await new Promise((resolve) =>
+                  window.setTimeout(resolve, lastOutcome === 'failed' ? 3000 : 650),
+                );
+              }
             }
           }
         };
@@ -547,6 +653,10 @@ export function useReaderLibraryBatchActions({
         );
       } finally {
         const wasCancelled = batchSummaryCancelRequestedRef.current;
+        const alreadyNote =
+          alreadyDoneCount > 0
+            ? l(`（另有 ${alreadyDoneCount} 篇已有概览）`, ` (${alreadyDoneCount} already done)`)
+            : '';
         batchSummaryRunningRef.current = false;
         batchSummaryPausedRef.current = false;
         setBatchSummaryRunning(false);
@@ -560,18 +670,17 @@ export function useReaderLibraryBatchActions({
           succeeded: succeededCount,
           skipped: skippedCount,
           failed: failedCount,
+          lastError: lastErrorText || undefined,
           currentLabel:
             wasCancelled
               ? l(
-                  `批量概览已取消，已完成 ${completedCount}/${candidates.length}`,
-                  `Batch overview cancelled after ${completedCount}/${candidates.length}`,
+                  `已取消：成功 ${succeededCount}，跳过 ${skippedCount}，失败 ${failedCount}${alreadyNote}`,
+                  `Cancelled: ${succeededCount} ok, ${skippedCount} skipped, ${failedCount} failed${alreadyNote}`,
                 )
-              : candidates.length > 0
-                ? l(
-                    `批量概览进度 ${completedCount}/${candidates.length}`,
-                    `Batch overview progress ${completedCount}/${candidates.length}`,
-                  )
-                : '',
+              : l(
+                  `已完成：成功 ${succeededCount}，跳过 ${skippedCount}，失败 ${failedCount}${alreadyNote}`,
+                  `Done: ${succeededCount} ok, ${skippedCount} skipped, ${failedCount} failed${alreadyNote}`,
+                ),
         });
       }
 
@@ -594,6 +703,7 @@ export function useReaderLibraryBatchActions({
       findExistingMineruJson,
       generateLibraryPreview,
       l,
+      librarySettings?.storageDir,
       setError,
       setPreferencesOpen,
       setStatusMessage,

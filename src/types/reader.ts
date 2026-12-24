@@ -126,7 +126,9 @@ export type SummarySourceMode = "pdf-text" | "mineru-markdown";
 
 export type QaSourceMode = "pdf-text" | "mineru-markdown";
 
-export type OpenAICompatibleApiMode = "chat_completions" | "responses";
+export type LocalCliKind = "agy" | "claude" | "codex" | "pi" | "opencode" | "hermes";
+
+export type OpenAICompatibleApiMode = "chat_completions" | "responses" | "local_cli";
 export type TranslationProvider = "microsoft-free" | "openai";
 
 export interface MicrosoftFreeTranslateOptions {
@@ -146,6 +148,8 @@ export interface OpenAICompatibleTranslateOptions {
   apiKey: string;
   model: string;
   apiMode?: OpenAICompatibleApiMode;
+  cliKind?: LocalCliKind;
+  cliPath?: string;
   temperature?: number;
   reasoningEffort?: ModelReasoningEffort;
   sourceLanguage: string;
@@ -161,6 +165,8 @@ export interface OpenAICompatibleTranslateTextOptions {
   apiKey: string;
   model: string;
   apiMode?: OpenAICompatibleApiMode;
+  cliKind?: LocalCliKind;
+  cliPath?: string;
   temperature?: number;
   reasoningEffort?: ModelReasoningEffort;
   sourceLanguage: string;
@@ -174,6 +180,8 @@ export interface OpenAICompatibleTestOptions {
   apiKey: string;
   model: string;
   apiMode?: OpenAICompatibleApiMode;
+  cliKind?: LocalCliKind;
+  cliPath?: string;
 }
 
 export interface OpenAICompatibleTestResult {
@@ -188,6 +196,9 @@ export interface OpenAICompatibleTestResult {
 export interface OpenAICompatibleModelListOptions {
   baseUrl: string;
   apiKey: string;
+  apiMode?: OpenAICompatibleApiMode;
+  cliKind?: LocalCliKind;
+  cliPath?: string;
 }
 
 export interface OpenAICompatibleModelInfo {
@@ -271,6 +282,8 @@ export interface QaModelPreset {
   apiKey: string;
   model: string;
   apiMode: OpenAICompatibleApiMode;
+  cliKind?: LocalCliKind;
+  cliPath?: string;
   labelCustomized?: boolean;
 }
 
@@ -465,6 +478,8 @@ export interface OpenAICompatibleSummaryOptions {
   apiKey: string;
   model: string;
   apiMode?: OpenAICompatibleApiMode;
+  cliKind?: LocalCliKind;
+  cliPath?: string;
   temperature?: number;
   reasoningEffort?: ModelReasoningEffort;
   responseLanguage?: string;
@@ -481,6 +496,8 @@ export interface OpenAICompatibleQaOptions {
   apiKey: string;
   model: string;
   apiMode?: OpenAICompatibleApiMode;
+  cliKind?: LocalCliKind;
+  cliPath?: string;
   answerRenderMode?: DocumentChatRenderMode;
   temperature?: number;
   reasoningEffort?: ModelReasoningEffort;
@@ -504,6 +521,7 @@ export interface ZoteroLibraryItem {
   attachmentTitle?: string;
   attachmentFilename?: string;
   localPdfPath?: string;
+  collectionKeys?: string[];
 }
 
 export interface ZoteroCollection {
@@ -511,6 +529,13 @@ export interface ZoteroCollection {
   name: string;
   parentCollectionKey?: string | null;
   itemCount: number;
+  libraryId?: number | null;
+  groupName?: string | null;
+}
+
+export interface ZoteroLocalLibrarySnapshot {
+  collections: ZoteroCollection[];
+  items: ZoteroLibraryItem[];
 }
 
 export interface ZoteroKeyInfo {

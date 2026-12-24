@@ -52,6 +52,7 @@ import {
   normalizeReaderSettings,
   pickLocaleText,
   READER_CONFIG_VERSION,
+  isModelPresetConfigured,
   resolveModelPreset,
   SECRETS_STORAGE_KEY,
   SETTINGS_STORAGE_KEY,
@@ -99,11 +100,7 @@ export function useReaderSettings({
     () => resolveModelPreset(qaModelPresets, settings.summaryModelPresetId) ?? translationModelPreset,
     [qaModelPresets, settings.summaryModelPresetId, translationModelPreset],
   );
-  const summaryConfigured = Boolean(
-    summaryModelPreset?.apiKey.trim() &&
-      summaryModelPreset?.baseUrl.trim() &&
-      summaryModelPreset?.model.trim(),
-  );
+  const summaryConfigured = isModelPresetConfigured(summaryModelPreset);
 
   const updateNativeLibrarySettings = useCallback(
     async (

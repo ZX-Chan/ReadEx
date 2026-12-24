@@ -13,6 +13,9 @@ import {
   selectLocalMineruJsonPath,
 } from '../../services/desktop';
 import {
+  indexLibraryPaperText,
+} from '../../services/library';
+import {
   createNote as createStoredNote,
   deleteNote as deleteStoredNote,
   listNotes as listStoredNotes,
@@ -148,6 +151,7 @@ import {
 import {
   chunkItems,
   getModelRuntimeConfig,
+  isModelPresetConfigured,
   pickLocaleText,
   resolveModelPreset,
 } from './readerShared';
@@ -479,31 +483,12 @@ function DocumentReaderTab({
   );
   const selectionTranslationConfigured =
     settings.selectionTranslationProvider === 'microsoft-free' ||
-    Boolean(
-      selectionTranslationModelPreset &&
-        selectionTranslationModelPreset.apiKey.trim() &&
-        selectionTranslationModelPreset.baseUrl.trim() &&
-        selectionTranslationModelPreset.model.trim(),
-    );
+    isModelPresetConfigured(selectionTranslationModelPreset);
   const translationConfigured =
     settings.translationProvider === 'microsoft-free' ||
-    Boolean(
-      translationModelPreset &&
-        translationModelPreset.apiKey.trim() &&
-        translationModelPreset.baseUrl.trim() &&
-        translationModelPreset.model.trim(),
-    );
-  const summaryConfigured = Boolean(
-    summaryModelPreset &&
-      summaryModelPreset.apiKey.trim() &&
-      summaryModelPreset.baseUrl.trim() &&
-      summaryModelPreset.model.trim(),
-  );
-  const qaConfigured = Boolean(
-    activeQaPreset?.apiKey.trim() &&
-      activeQaPreset.baseUrl.trim() &&
-      activeQaPreset.model.trim(),
-  );
+    isModelPresetConfigured(translationModelPreset);
+  const summaryConfigured = isModelPresetConfigured(summaryModelPreset);
+  const qaConfigured = isModelPresetConfigured(activeQaPreset);
   const aiConfigured = translationConfigured || summaryConfigured || qaConfigured;
   const screenshotBusy = capturingScreenshot;
   const {
@@ -1681,6 +1666,8 @@ function DocumentReaderTab({
     settings.mineruCacheDir,
   ]);
 
+  const indexedPdfKeysRef = useRef<Set<string>>(new Set());
+
   const loadCachedPdfDocumentText = useCallback(async () => {
     if (!pdfSource) {
       return '';
@@ -1701,6 +1688,10 @@ function DocumentReaderTab({
             key: cacheKey,
             text,
           };
+          if (text.trim() && currentDocument.workspaceId && !indexedPdfKeysRef.current.has(cacheKey)) {
+            indexedPdfKeysRef.current.add(cacheKey);
+            void indexLibraryPaperText(currentDocument.workspaceId, text);
+          }
           return text;
         })
         .finally(() => {
@@ -1710,6 +1701,19 @@ function DocumentReaderTab({
 
     return pdfTextPendingRef.current;
   }, [currentDocument.workspaceId, currentPdfName, pdfPath, pdfSource]);
+
+  // Quietly index the opened PDF into SQLite FTS5 for offline full-text search.
+  useEffect(() => {
+    if (!pdfSource || !currentDocument.workspaceId) return undefined;
+    const cacheKey = `${currentDocument.workspaceId}::${getPdfSourceSignature(pdfSource, pdfPath || currentPdfName)}`;
+    if (indexedPdfKeysRef.current.has(cacheKey)) return undefined;
+    const timer = window.setTimeout(() => {
+      void loadCachedPdfDocumentText().catch(() => {
+        // Best-effort offline indexing.
+      });
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [currentDocument.workspaceId, currentPdfName, loadCachedPdfDocumentText, pdfPath, pdfSource]);
 
   const resolveSummaryRequest = useCallback(async () => {
     if (!pdfSource) {
@@ -1857,48 +1861,14 @@ function DocumentReaderTab({
         return;
       }
 
-      if (!summaryModelPreset || !summaryModelPreset.baseUrl.trim()) {
+      if (!summaryModelPreset || !isModelPresetConfigured(summaryModelPreset)) {
         setPaperSummary(null);
         const message = lRef.current(
-          '请先在设置中填写概览模型的 OpenAI 兼容 Base URL。',
-          'Configure the overview model OpenAI-compatible Base URL in Settings first.',
+          '请先在设置中配置概览模型或本地 CLI。',
+          'Configure the overview model or a local CLI in Settings first.',
         );
         setPaperSummaryError(message);
-        setStatusMessage(lRef.current('缺少概览接口 Base URL', 'Missing overview Base URL'));
-        updateLibraryOperation('overview', 'error', message, 100, 100);
-
-        if (openPreferencesOnMissingKey) {
-          onOpenPreferences();
-        }
-
-        return;
-      }
-
-      if (!summaryModelPreset || !summaryModelPreset.apiKey.trim()) {
-        setStatusMessage(lRef.current('缺少概览接口 API Key', 'Missing overview API key'));
-        setPaperSummary(null);
-        const message = lRef.current(
-          '请先在设置中填写概览模型的 API Key。',
-          'Configure the overview model API key in Settings first.',
-        );
-        setPaperSummaryError(message);
-        updateLibraryOperation('overview', 'error', message, 100, 100);
-
-        if (openPreferencesOnMissingKey) {
-          onOpenPreferences();
-        }
-
-        return;
-      }
-
-      if (!summaryModelPreset || !summaryModelPreset.model.trim()) {
-        setPaperSummary(null);
-        const message = lRef.current(
-          '请先在设置中填写概览模型名称。',
-          'Configure the overview model name in Settings first.',
-        );
-        setPaperSummaryError(message);
-        setStatusMessage(lRef.current('缺少概览模型名称', 'Missing overview model name'));
+        setStatusMessage(lRef.current('缺少概览模型配置', 'Missing overview model'));
         updateLibraryOperation('overview', 'error', message, 100, 100);
 
         if (openPreferencesOnMissingKey) {
@@ -1939,6 +1909,8 @@ function DocumentReaderTab({
           apiKey: summaryModelPreset.apiKey.trim(),
           model: summaryModelPreset.model,
           apiMode: summaryModelPreset.apiMode,
+          cliKind: summaryModelPreset.cliKind,
+          cliPath: summaryModelPreset.cliPath,
           temperature: getModelRuntimeConfig(settings, 'summary').temperature,
           reasoningEffort: getModelRuntimeConfig(settings, 'summary').reasoningEffort,
           title: currentDocument.title,
@@ -2878,6 +2850,124 @@ function DocumentReaderTab({
     setStatusMessage(lRef.current('批注已保存', 'Annotation saved'));
   }, []);
 
+  const exportableAnnotationCount = useMemo(
+    () =>
+      annotations.filter(
+        (item) =>
+          item.blockType === 'user-highlight' ||
+          item.blockType === 'user-underline' ||
+          item.blockType === 'buddy-note',
+      ).length,
+    [annotations],
+  );
+
+  const handleExportAnnotationsToNote = useCallback(() => {
+    const items = annotations
+      .filter(
+        (item) =>
+          item.blockType === 'user-highlight' ||
+          item.blockType === 'user-underline' ||
+          item.blockType === 'buddy-note',
+      )
+      .slice()
+      .sort((left, right) => {
+        if (left.pageIndex !== right.pageIndex) return left.pageIndex - right.pageIndex;
+        return (left.bbox?.[1] ?? 0) - (right.bbox?.[1] ?? 0);
+      });
+
+    if (items.length === 0) {
+      setStatusMessage(lRef.current('当前论文暂无高亮或批注可汇入', 'No highlights or annotations to export'));
+      return;
+    }
+
+    const lines = items.map((item) => {
+      const pageNum = item.pageIndex + 1;
+      const label =
+        item.blockType === 'user-highlight'
+          ? lRef.current('高亮', 'Highlight')
+          : item.blockType === 'user-underline'
+            ? lRef.current('下划线', 'Underline')
+            : lRef.current('批注', 'Pin');
+      const quote = item.quote?.replace(/\s+/g, ' ').trim();
+      const noteText = item.note?.trim();
+      const parts = [`- **p.${pageNum} · ${label}**`];
+      if (quote) parts.push(`  > ${quote}`);
+      if (noteText) parts.push(`  ${noteText}`);
+      return parts.join('\n');
+    });
+
+    const heading = `### ${lRef.current('高亮与批注汇总', 'Highlights & Annotations')} (${items.length})`;
+    const snippet = `${heading}\n\n${lines.join('\n\n')}`;
+
+    if (livingNote) {
+      const existingBody = (livingNote.content || livingNote.contentText || '').trimEnd();
+      const nextContent = existingBody ? `${existingBody}\n\n---\n\n${snippet}` : snippet;
+      void handleUpdateNote(livingNote.id, {
+        content: nextContent,
+        contentJson: null,
+      });
+      setStatusMessage(
+        lRef.current(
+          `已汇入 ${items.length} 条标记至「${livingNote.title}」`,
+          `Exported ${items.length} mark(s) to "${livingNote.title}"`,
+        ),
+      );
+      return;
+    }
+
+    const shortPaperTitle =
+      currentDocument.title.length > 26
+        ? `${currentDocument.title.slice(0, 26)}…`
+        : currentDocument.title;
+    void handleCreateNote({
+      paperId: currentDocument.workspaceId,
+      type: 'standalone',
+      title: lRef.current(`《${shortPaperTitle}》精读笔记`, `${shortPaperTitle} — Reading Note`),
+      content: snippet,
+      tags: ['高亮汇总'],
+      color: '#fef3c7',
+    });
+    setStatusMessage(
+      lRef.current(
+        `已新建笔记并汇入 ${items.length} 条标记`,
+        `Created reading note with ${items.length} mark(s)`,
+      ),
+    );
+  }, [annotations, currentDocument.title, currentDocument.workspaceId, handleCreateNote, handleUpdateNote, livingNote]);
+
+  const handleMarkSelection = useCallback(
+    (kind: 'highlight' | 'underline', color: string) => {
+      const excerpt = selectedExcerpt;
+      const loc = excerpt?.pdfLocation;
+      if (!excerpt?.text.trim() || !loc?.bbox) {
+        return;
+      }
+      const now = Date.now();
+      const prefix = kind === 'underline' ? 'user-ul' : 'user-hl';
+      const nextAnnotation: PaperAnnotation = {
+        id: `${prefix}-${now}-${Math.random().toString(16).slice(2, 8)}`,
+        blockId: `${prefix}:${color}:${now}`,
+        blockType: kind === 'underline' ? 'user-underline' : 'user-highlight',
+        pageIndex: Math.max(0, Math.round(loc.pageNumber - 1)),
+        bbox: loc.bbox,
+        bboxCoordinateSystem: loc.bboxCoordinateSystem,
+        bboxPageSize: loc.bboxPageSize,
+        note: '',
+        quote: excerpt.text.trim().slice(0, 500),
+        createdAt: now,
+        updatedAt: now,
+      };
+      setAnnotations((current) => [nextAnnotation, ...current]);
+      handleClearSelectedExcerpt();
+      setStatusMessage(
+        kind === 'underline'
+          ? lRef.current('已添加下划线', 'Underline added')
+          : lRef.current('已添加高亮', 'Highlight added'),
+      );
+    },
+    [handleClearSelectedExcerpt, selectedExcerpt],
+  );
+
   const handlePinAssistantMessageToPdf = useCallback(
     async (message: DocumentChatMessage) => {
       if (pinningMessageId) {
@@ -2931,6 +3021,8 @@ function DocumentReaderTab({
               apiKey: activeQaPreset.apiKey.trim(),
               model: activeQaPreset.model,
               apiMode: activeQaPreset.apiMode,
+              cliKind: activeQaPreset.cliKind,
+              cliPath: activeQaPreset.cliPath,
               answerRenderMode: 'markdown',
               temperature: 0.2,
               reasoningEffort: 'low',
@@ -3088,7 +3180,11 @@ function DocumentReaderTab({
       }
 
       setSelectedAnnotationId(targetAnnotation.id);
-      if (targetAnnotation.blockType === 'buddy-note') {
+      if (
+        targetAnnotation.blockType === 'buddy-note' ||
+        targetAnnotation.blockType === 'user-highlight' ||
+        targetAnnotation.blockType === 'user-underline'
+      ) {
         setStatusMessage(
           lRef.current(
             `已打开第 ${targetAnnotation.pageIndex + 1} 页批注`,
@@ -3374,6 +3470,8 @@ function DocumentReaderTab({
           apiKey: activeQaPreset.apiKey.trim(),
           model: activeQaPreset.model,
           apiMode: activeQaPreset.apiMode,
+          cliKind: activeQaPreset.cliKind,
+          cliPath: activeQaPreset.cliPath,
           answerRenderMode: qaAnswerRenderMode,
           temperature: getModelRuntimeConfig(settings, 'qa').temperature,
           reasoningEffort: qaReasoningEffort,
@@ -3812,6 +3910,8 @@ function DocumentReaderTab({
         onAddSelectionToNote: () => {
           void handleAddSelectionToNote();
         },
+        annotationCount: exportableAnnotationCount,
+        onExportAnnotationsToNote: handleExportAnnotationsToNote,
         onSaveAssistantMessageAsNote: handleSaveAssistantMessageAsNote,
         onPinAssistantMessageToPdf: (message) => {
           void handlePinAssistantMessageToPdf(message);
@@ -3845,6 +3945,8 @@ function DocumentReaderTab({
       documentSource,
       flatBlocks.length,
       handleAddSelectionToNote,
+      exportableAnnotationCount,
+      handleExportAnnotationsToNote,
       handleAppendSelectedExcerptToQa,
       handleCaptureSystemScreenshotNative,
       handleClearSelectedExcerpt,
@@ -4167,6 +4269,7 @@ function DocumentReaderTab({
         onOpenPreferences={onOpenPreferences}
         notes={notes}
         onAddSelectionToNote={() => void handleAddSelectionToNote()}
+        onMarkSelection={handleMarkSelection}
         annotations={annotations}
         selectedAnnotationId={selectedAnnotationId}
         onSelectAnnotation={handleSelectAnnotation}

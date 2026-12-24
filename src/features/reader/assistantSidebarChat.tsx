@@ -29,6 +29,7 @@ import { isImeComposing, useImeSafeTextareaValue } from '../../hooks/useImeSafeT
 import { useLocaleText } from '../../i18n/uiLanguage';
 import { ModelPresetPicker } from '../../components/ModelPresetPicker';
 import { ReasoningEffortPicker } from '../../components/ReasoningEffortPicker';
+import { modelHasBuiltInEffort } from './readerShared';
 import type {
   DocumentChatAttachment,
   DocumentChatCitation,
@@ -1229,9 +1230,9 @@ export function ChatWorkspacePanel({
                         ) : null}
 
                         {qaContextHint ? (
-                          <div className="mt-3 rounded-xl border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3 py-2 text-xs leading-5 text-[var(--pq-text-muted)]">
+                          <p className="mt-1.5 text-[11px] leading-4 text-[var(--pq-text-faint)]">
                             {qaContextHint}
-                          </div>
+                          </p>
                         ) : null}
 
                         {/*
@@ -1691,13 +1692,17 @@ export function ChatWorkspacePanel({
                   className="max-w-[140px] min-w-0"
                   ghost
                 />
-                <ReasoningEffortPicker
-                  l={l}
-                  value={qaReasoningEffort}
-                  onChange={onQaReasoningEffortChange}
-                  title={l('思考强度', 'Reasoning effort')}
-                  ghost
-                />
+                {!modelHasBuiltInEffort(
+                  (qaModelPresets.find((preset) => preset.id === selectedQaPresetId) ?? qaModelPresets[0])?.model,
+                ) ? (
+                  <ReasoningEffortPicker
+                    l={l}
+                    value={qaReasoningEffort}
+                    onChange={onQaReasoningEffortChange}
+                    title={l('思考强度', 'Reasoning effort')}
+                    ghost
+                  />
+                ) : null}
                 {selectedSessionRunning ? (
                   <span
                     className="inline-flex h-6 w-6 shrink-0 items-center justify-center text-[var(--pq-text-muted)]"

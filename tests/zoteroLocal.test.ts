@@ -150,3 +150,62 @@ test('local Zotero queries resolve linked attachment base paths and pdf extensio
     rmSync(linkedBaseDir, { recursive: true, force: true });
   }
 });
+
+test('readLocalLibrarySnapshot replays WAL updates in an isolated temp copy without touching Zotero files', async () => {
+  const { DatabaseSync } = require('../electron/backend/nodeSqlite.cjs');
+  const { readLocalLibrarySnapshot } = require('../electron/backend/zoteroLocal.cjs');
+  const { readdirSync } = await import('node:fs');
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'paperquay-zotero-wal-'));
+  const sqlitePath = path.join(dataDir, 'zotero.sqlite');
+  const storageDir = path.join(dataDir, 'storage', 'ATT_WAL');
+  mkdirSync(storageDir, { recursive: true });
+  writeFileSync(path.join(storageDir, 'wal-paper.pdf'), '%PDF-1.7\n');
+
+  const liveDb = new DatabaseSync(sqlitePath);
+  try {
+    liveDb.exec(`
+      PRAGMA journal_mode = WAL;
+      create table itemAttachments (itemID integer, parentItemID integer, contentType text, path text);
+      create table items (itemID integer primary key, key text, itemTypeID integer, dateModified text);
+      create table itemTypes (itemTypeID integer primary key, typeName text);
+      create table fields (fieldID integer primary key, fieldName text);
+      create table itemData (itemID integer, fieldID integer, valueID integer);
+      create table itemDataValues (valueID integer primary key, value text);
+      create table itemCreators (itemID integer, creatorID integer, orderIndex integer);
+      create table creators (creatorID integer primary key, firstName text, lastName text);
+      create table collections (collectionID integer primary key, key text, collectionName text, parentCollectionID integer, libraryID integer);
+      create table deletedCollections (collectionID integer primary key, dateDeleted text);
+      create table collectionItems (collectionID integer, itemID integer);
+      create table deletedItems (itemID integer primary key, dateDeleted text);
+      insert into itemTypes values (1, 'journalArticle'), (2, 'attachment');
+      insert into fields values (1, 'title'), (2, 'date');
+      insert into collections values (1, 'ROOT_C', 'Verification', null, 1);
+      insert into collections values (2, 'SUB_C', 'Formal Methods', 1, 1);
+      insert into collections values (3, 'TRASH_C', 'Deleted Folder', null, 1);
+      insert into deletedCollections values (3, '2026-12-20');
+      insert into items values (10, 'P_WAL', 1, '2026-12-24');
+      insert into items values (11, 'ATT_WAL', 2, '2026-12-24');
+      insert into itemAttachments values (11, 10, 'application/pdf', 'storage:wal-paper.pdf');
+      insert into collectionItems values (1, 10), (2, 10);
+      insert into itemDataValues values (1, 'WAL Live Paper');
+      insert into itemData values (10, 1, 1);
+    `);
+
+    const filesBefore = readdirSync(dataDir).sort();
+    // Read while liveDb is STILL OPEN with uncommitted WAL frames!
+    const snapshot = await readLocalLibrarySnapshot({ dataDir });
+    const filesAfter = readdirSync(dataDir).sort();
+
+    assert.deepEqual(filesAfter, filesBefore);
+    assert.deepEqual(
+      snapshot.collections.map((c: { collectionKey: string }) => c.collectionKey).sort(),
+      ['ROOT_C', 'SUB_C'],
+    );
+    assert.equal(snapshot.items.length, 1);
+    assert.equal(snapshot.items[0].title, 'WAL Live Paper');
+    assert.deepEqual([...snapshot.items[0].collectionKeys].sort(), ['ROOT_C', 'SUB_C']);
+  } finally {
+    liveDb.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

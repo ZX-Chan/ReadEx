@@ -332,6 +332,20 @@ export interface MineruCloudParseResult {
   zipEntries: string[];
 }
 
+export interface DetectedLocalCliTool {
+  kind: 'agy' | 'claude' | 'codex' | 'pi' | 'opencode' | 'hermes';
+  available: boolean;
+  path: string;
+}
+
+export async function detectLocalCliTools(): Promise<DetectedLocalCliTool[]> {
+  try {
+    return (await invoke<DetectedLocalCliTool[]>('detect_local_cli_tools')) ?? [];
+  } catch {
+    return [];
+  }
+}
+
 export async function listSystemFonts(): Promise<string[]> {
   try {
     return await invoke<string[]>('list_system_fonts');

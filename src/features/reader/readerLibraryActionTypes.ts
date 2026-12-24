@@ -55,7 +55,7 @@ export interface UseReaderLibraryActionsOptions {
   generateLibraryPreview: (
     item: WorkspaceItem,
     force?: boolean,
-    options?: { allowGenerate?: boolean },
+    options?: { allowGenerate?: boolean; onError?: (message: string) => void },
   ) => Promise<LibraryPreviewOutcome>;
   itemParseStatusMap: Record<string, boolean | undefined>;
   l: LocaleTextFn;

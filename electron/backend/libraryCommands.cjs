@@ -1190,7 +1190,42 @@ function createLibraryCommands(context) {
     async library_list_papers({ request = {} }) {
       const library = store.load();
       const limit = Math.max(1, Math.min(1000, request.limit ?? 300));
-      return sortPapers(library.papers.filter((paper) => paperMatches(paper, request, library)), request).slice(0, limit);
+      const searchText = cleanString(request.search);
+      const fulltextIds =
+        searchText.length >= 2 && typeof store.searchPaperFulltext === 'function'
+          ? new Set(store.searchPaperFulltext(searchText, limit).map((item) => item.paperId))
+          : null;
+      return sortPapers(
+        library.papers.filter((paper) => {
+          if (paperMatches(paper, request, library)) return true;
+          if (!fulltextIds || !fulltextIds.has(paper.id)) return false;
+          // Preserve category/tag/favorite scoping when matching via PDF body fulltext.
+          return paperMatches(paper, { ...request, search: '' }, library);
+        }),
+        request,
+      ).slice(0, limit);
+    },
+
+    async library_index_paper_text({ paperId, text }) {
+      const ok = store.savePaperFulltext(cleanString(paperId), String(text ?? ''));
+      return { ok };
+    },
+
+    async library_get_indexed_paper_ids() {
+      return store.listIndexedPaperIds();
+    },
+
+    async library_search_fulltext({ query, limit = 80 }) {
+      return store.searchPaperFulltext(cleanString(query), limit);
+    },
+
+    async library_get_ui_meta({ key }) {
+      return store.getUiMeta(cleanString(key));
+    },
+
+    async library_set_ui_meta({ key, value }) {
+      store.setUiMeta(cleanString(key), value);
+      return { ok: true };
     },
 
     async library_record_paper_read({ paperId }) {
@@ -1521,6 +1556,8 @@ function createLibraryCommands(context) {
 
       let updated = 0;
       let checked = 0;
+      let authorsUpdated = 0;
+      let venuesUpdated = 0;
       const concurrency = 2;
       let cursor = 0;
 
@@ -1603,6 +1640,7 @@ function createLibraryCommands(context) {
           const currentMismatch = hasVenueYearMismatch(paper.publication, paper.year);
           if (nextPublication && nextPublication !== cleanString(paper.publication)) {
             paper.publication = nextPublication;
+            venuesUpdated += 1;
             changed = true;
           } else if (!nextPublication && currentMismatch && !existingDoi) {
             // Clear demonstrably stale/wrong cross-decade venue matches (e.g. 2025 paper tagged SCC'05).
@@ -1643,6 +1681,7 @@ function createLibraryCommands(context) {
               .map(normalizeAuthor);
             if (normalizedNext.length > 0) {
               paper.authors = normalizedNext;
+              authorsUpdated += 1;
               changed = true;
             }
           }
@@ -1666,7 +1705,186 @@ function createLibraryCommands(context) {
         await store.save(library);
       }
 
-      return { checked, updated };
+      return { checked, updated, authorsUpdated, venuesUpdated };
+    },
+
+    async library_quick_add_identifier({ request = {} }) {
+      const library = store.load();
+      const rawInput = cleanString(request?.input);
+      const targetCategoryId = cleanString(request?.categoryId) || null;
+      if (!rawInput) throw new Error('Identifier is required.');
+
+      const arxivMatch =
+        rawInput.match(/arxiv\.org\/(?:abs|pdf|html)\/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?/i) ||
+        rawInput.match(/arxiv\.org\/(?:abs|pdf)\/([a-z-]+(?:\.[a-z-]+)?\/\d{7})(?:v\d+)?(?:\.pdf)?/i) ||
+        rawInput.match(/^arxiv:\s*(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z-]+)?\/\d{7})(?:v\d+)?$/i) ||
+        rawInput.match(/^(\d{4}\.\d{4,5})(?:v\d+)?$/i);
+      const doiMatch = rawInput.match(/(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/[^\s"'<>]+)/i);
+      const arxivId = arxivMatch ? arxivMatch[1].trim() : '';
+      const doiId = !arxivId && doiMatch ? doiMatch[1].replace(/[.,;)\]]+$/, '').trim() : '';
+
+      if (!arxivId && !doiId) {
+        throw new Error('Could not recognize an arXiv URL/ID or DOI.');
+      }
+
+      // 1. Fetch metadata from authoritative sources
+      const [arxivMeta, rawCrossref, rawOpenAlex] = await Promise.all([
+        arxivId
+          ? lookupArxivMetadata({ doi: `arXiv:${arxivId}`, url: `https://arxiv.org/abs/${arxivId}`, title: '' }).catch(() => null)
+          : Promise.resolve(null),
+        doiId
+          ? lookupCrossrefMetadata({ doi: doiId, title: '' }).catch(() => null)
+          : Promise.resolve(null),
+        doiId
+          ? lookupOpenAlexMetadata({ doi: doiId, title: '', settings: library.settings }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      const crossrefMeta = rawCrossref && !rawCrossref._doiMismatch ? rawCrossref : null;
+      const openAlexMeta = rawOpenAlex && !rawOpenAlex._doiMismatch ? rawOpenAlex : null;
+      let merged = mergeMetadataResults(crossrefMeta, arxivMeta, openAlexMeta);
+
+      // For arXiv papers, also check OpenReview / Crossref by title to grab the accepted venue!
+      if (arxivId && merged?.title) {
+        const [orMeta, crByTitle] = await Promise.all([
+          lookupOpenReviewMetadata({ title: merged.title, authors: merged.authors, year: merged.year }).catch(() => null),
+          lookupCrossrefMetadata({ doi: '', title: merged.title, authors: merged.authors, year: merged.year }).catch(() => null),
+        ]);
+        const validCr = crByTitle && !crByTitle._doiMismatch ? crByTitle : null;
+        merged = mergeMetadataResults(validCr, orMeta, merged);
+      }
+
+      if (!merged?.title) {
+        throw new Error('No metadata found for this identifier.');
+      }
+
+      // Check duplicate DOI or exact normalized title before downloading PDF
+      const normDoi = normalizeDoi(merged.doi || doiId);
+      const normTitle = normalizeTitleForMatching(merged.title);
+      const existing = library.papers.find((paper) => {
+        if (normDoi && normalizeDoi(paper.doi) === normDoi) return true;
+        if (normTitle.length >= 10 && normalizeTitleForMatching(paper.title) === normTitle) return true;
+        return false;
+      });
+      if (existing) {
+        return { duplicated: true, paper: existing, downloadedPdf: false };
+      }
+
+      // 2. Locate open-access PDF URL
+      const pdfCandidates = [];
+      if (arxivId) {
+        pdfCandidates.push(`https://arxiv.org/pdf/${arxivId}.pdf`);
+      }
+      const metaArxiv = extractArxivId(merged.doi, merged.url);
+      if (metaArxiv && metaArxiv !== arxivId) {
+        pdfCandidates.push(`https://arxiv.org/pdf/${metaArxiv}.pdf`);
+      }
+      if (doiId) {
+        // Ask OpenAlex directly for open-access best_oa_location.pdf_url
+        try {
+          const oaResp = await httpFetch(
+            `https://api.openalex.org/works/${encodeURIComponent(doiUrl(doiId))}?mailto=readex@example.com`,
+            { headers: READIT_FETCH_HEADERS },
+          );
+          if (oaResp.ok) {
+            const oaData = await oaResp.json();
+            const pdfUrl =
+              cleanString(oaData?.best_oa_location?.pdf_url) ||
+              (Array.isArray(oaData?.locations)
+                ? oaData.locations.map((loc) => cleanString(loc?.pdf_url)).find(Boolean)
+                : '');
+            if (pdfUrl && /^https?:\/\//i.test(pdfUrl)) {
+              pdfCandidates.push(pdfUrl);
+            }
+          }
+        } catch {
+          // Ignore OA lookup failures
+        }
+      }
+
+      // 3. Download PDF and verify %PDF- header
+      let pdfBytes = null;
+      for (const pdfUrl of [...new Set(pdfCandidates)]) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 30_000);
+          const resp = await httpFetch(pdfUrl, {
+            signal: controller.signal,
+            headers: READIT_FETCH_HEADERS,
+          });
+          clearTimeout(timer);
+          if (!resp.ok) continue;
+          const buf = Buffer.from(await resp.arrayBuffer());
+          if (buf.length > 1024 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
+            pdfBytes = buf;
+            break;
+          }
+        } catch {
+          // Try next candidate
+        }
+      }
+
+      const paperId = id('paper');
+      const attachments = [];
+      let downloadedPdf = false;
+
+      if (pdfBytes) {
+        const storageDir = library.settings.storageDir || path.join(appPaths.dataDir, 'paperquay-data');
+        await fsp.mkdir(storageDir, { recursive: true });
+        const baseName = safeFileName(`${merged.title.slice(0, 72)}.pdf`);
+        const fileName = baseName.toLowerCase().endsWith('.pdf') ? baseName : `${baseName}.pdf`;
+        const storedPath = path.join(storageDir, `${paperId}-${fileName}`);
+        await fsp.writeFile(storedPath, pdfBytes);
+        const contentHash = hashBytes(pdfBytes);
+        attachments.push({
+          id: id('att'),
+          paperId,
+          kind: 'pdf',
+          originalPath: storedPath,
+          storedPath,
+          relativePath: path.relative(storageDir, storedPath),
+          fileName,
+          mimeType: 'application/pdf',
+          fileSize: pdfBytes.length,
+          contentHash,
+          createdAt: now(),
+          missing: false,
+        });
+        downloadedPdf = true;
+      }
+
+      const venue = merged.publication && !isPreprintVenue(merged.publication) ? merged.publication : (arxivId ? `arXiv:${arxivId}` : null);
+      const paper = {
+        id: paperId,
+        title: cleanString(merged.title),
+        year: merged.year ?? null,
+        publication: venue,
+        doi: normDoi || null,
+        url: merged.url || (arxivId ? `https://arxiv.org/abs/${arxivId}` : doiId ? doiUrl(doiId) : null),
+        abstractText: merged.abstractText ? decodeHtmlEntities(String(merged.abstractText).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()) : null,
+        keywords: [],
+        importedAt: now(),
+        updatedAt: now(),
+        lastReadAt: null,
+        readingProgress: 0,
+        isFavorite: false,
+        userNote: null,
+        aiSummary: null,
+        citation: null,
+        source: arxivId ? 'arxiv' : 'doi',
+        sortOrder: Math.min(0, ...library.papers.map((item) => item.sortOrder ?? 0)) - 1,
+        authors: (merged.authors ?? [])
+          .map((name) => decodeHtmlEntities(cleanString(name)))
+          .filter((name) => name && !isPlaceholderAuthorName(name))
+          .map(normalizeAuthor),
+        tags: [],
+        categoryIds: targetCategoryId ? [targetCategoryId] : [],
+        attachments,
+      };
+
+      library.papers.push(paper);
+      await store.save(library);
+      return { duplicated: false, paper, downloadedPdf };
     },
 
     async library_fetch_citations({ request = {} }) {
