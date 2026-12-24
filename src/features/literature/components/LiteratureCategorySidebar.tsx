@@ -276,15 +276,37 @@ export default function LiteratureCategorySidebar({
         color: effectiveHex,
       });
 
-      const elements = document.elementsFromPoint(moveEvent.clientX, moveEvent.clientY);
-      const rowEl = elements.find((el) =>
-        el instanceof HTMLElement && el.hasAttribute('data-paperquay-category-drop-id'),
-      ) as HTMLElement | undefined;
+      const rowNodes = Array.from(
+        rootRef.current?.querySelectorAll<HTMLElement>('[data-paperquay-category-drop-id]') ?? [],
+      );
+      const sidebarRect = rootRef.current?.getBoundingClientRect();
+      const withinSidebarX =
+        !sidebarRect || (moveEvent.clientX >= sidebarRect.left && moveEvent.clientX <= sidebarRect.right);
 
-      if (rowEl) {
-        const targetId = rowEl.getAttribute('data-paperquay-category-drop-id');
-        if (targetId && targetId !== category.id && !isDescendantOf(targetId, category.id)) {
-          const rect = rowEl.getBoundingClientRect();
+      let matchedRow: HTMLElement | null = null;
+      if (withinSidebarX && rowNodes.length > 0) {
+        for (const el of rowNodes) {
+          const rect = el.getBoundingClientRect();
+          if (moveEvent.clientY >= rect.top - 2 && moveEvent.clientY <= rect.bottom + 2) {
+            matchedRow = el;
+            break;
+          }
+        }
+      }
+
+      if (matchedRow) {
+        const targetId = matchedRow.getAttribute('data-paperquay-category-drop-id');
+        if (targetId === category.id || (targetId && isDescendantOf(targetId, category.id))) {
+          if (activeTargetId !== null || overRoot) {
+            activeTargetId = null;
+            overRoot = false;
+            setDragOverCategoryId(null);
+            setRootDragOver(false);
+          }
+          return;
+        }
+        if (targetId) {
+          const rect = matchedRow.getBoundingClientRect();
           const offsetY = moveEvent.clientY - rect.top;
           const pos: CategoryDropPosition =
             offsetY < rect.height * 0.35
@@ -292,23 +314,32 @@ export default function LiteratureCategorySidebar({
               : offsetY > rect.height * 0.65
                 ? 'after'
                 : 'inside';
-          activeTargetId = targetId;
-          activePos = pos;
-          overRoot = false;
-          setDragOverCategoryId(targetId);
-          setDragDropPosition(pos);
-          setRootDragOver(false);
+          if (activeTargetId !== targetId || activePos !== pos || overRoot) {
+            activeTargetId = targetId;
+            activePos = pos;
+            overRoot = false;
+            setDragOverCategoryId(targetId);
+            setDragDropPosition(pos);
+            setRootDragOver(false);
+          }
           return;
         }
       }
 
-      activeTargetId = null;
-      const insideRootZone = elements.some(
-        (el) => el instanceof HTMLElement && el.hasAttribute('data-category-root-drop'),
+      const lastRowRect = rowNodes.length > 0 ? rowNodes[rowNodes.length - 1].getBoundingClientRect() : null;
+      const clearlyBelowList = Boolean(
+        withinSidebarX &&
+          category.parentId &&
+          lastRowRect &&
+          moveEvent.clientY > lastRowRect.bottom + 6 &&
+          (!sidebarRect || moveEvent.clientY <= sidebarRect.bottom),
       );
-      overRoot = insideRootZone;
-      setDragOverCategoryId(null);
-      setRootDragOver(insideRootZone);
+      if (activeTargetId !== null || overRoot !== clearlyBelowList) {
+        activeTargetId = null;
+        overRoot = clearlyBelowList;
+        setDragOverCategoryId(null);
+        setRootDragOver(clearlyBelowList);
+      }
     };
 
     const onUp = () => {
@@ -607,7 +638,7 @@ export default function LiteratureCategorySidebar({
           data-category-root-drop="true"
           className={clsx(
             'mb-3 rounded-[var(--pq-radius-sm)] transition-colors',
-            rootDragOver && 'bg-[var(--pq-accent-soft)] p-1 ring-1 ring-[var(--pq-accent-ring)]',
+            rootDragOver && 'bg-[var(--pq-accent-soft)] ring-1 ring-[var(--pq-accent-ring)]',
           )}
           onDragOver={(event) => {
             if (event.dataTransfer.types.includes('application/x-paperquay-category-id')) {
@@ -637,18 +668,6 @@ export default function LiteratureCategorySidebar({
               <Plus className="h-3.5 w-3.5" strokeWidth={2} />
             </button>
           </div>
-          {draggingCategoryId ? (
-            <div
-              className={clsx(
-                'mx-1.5 mb-1.5 rounded-[10px] border border-dashed px-2.5 py-1.5 text-center text-[11px] font-medium transition-all duration-[180ms]',
-                rootDragOver
-                  ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
-                  : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)]/60 text-[var(--pq-text-muted)]',
-              )}
-            >
-              {l('松开鼠标移至顶层分类', 'Drop here to move to top level')}
-            </div>
-          ) : null}
           {userCategories.length > 0 ? (
             <div className="space-y-0.5">
               {userCategories.map(renderCategoryRow)}
