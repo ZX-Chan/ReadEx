@@ -72,7 +72,7 @@ function MetadataPanel({
         </div>
         {documentMeta ? <div className="text-sm text-[var(--pq-text-muted)]">{documentMeta}</div> : null}
       </div>
-      <div className="grid gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/60 p-3 text-xs leading-5 text-[var(--pq-text-secondary)]">
+      <div className="grid gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-3 text-xs leading-5 text-[var(--pq-text-secondary)]">
         <div className="break-words">
           {l('PDF：', 'PDF: ')}
           {documentPdfName || l('未加载', 'Not loaded')}
@@ -80,7 +80,7 @@ function MetadataPanel({
       </div>
       <div className="flex flex-wrap gap-2">
         <StatusBadge tone={documentPdfName || hasBlocks ? 'success' : 'neutral'}>
-          {documentPdfName || hasBlocks ? l('PDF 已就绪', 'PDF Ready') : l('未加载 PDF', 'No PDF Loaded')}
+          {documentPdfName || hasBlocks ? l('已加载', 'Loaded') : l('未加载 PDF', 'No PDF')}
         </StatusBadge>
         <StatusBadge tone={aiConfigured ? 'success' : 'neutral'}>
           {aiConfigured ? l('AI 已配置', 'AI Ready') : l('AI 未配置', 'AI Not Configured')}

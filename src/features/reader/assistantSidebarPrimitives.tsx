@@ -251,128 +251,275 @@ function SummaryPanel({
     () =>
       paperSummary
         ? [
-            { key: 'overview' as const, label: l('概览', 'Overview'), content: paperSummary.overview },
-            { key: 'background' as const, label: l('背景', 'Background'), content: paperSummary.background },
-            { key: 'problem' as const, label: l('问题', 'Problem'), content: paperSummary.researchProblem },
-            { key: 'approach' as const, label: l('方法', 'Approach'), content: paperSummary.approach },
-            { key: 'experiment' as const, label: l('实验', 'Experiments'), content: paperSummary.experimentSetup },
-            { key: 'findings' as const, label: l('发现', 'Findings'), content: paperSummary.keyFindings.join('\n') },
-            { key: 'conclusion' as const, label: l('结论', 'Conclusion'), content: paperSummary.conclusions },
+            { key: 'overview' as const, label: l('核心概览', 'Overview'), content: paperSummary.overview },
+            { key: 'problem' as const, label: l('研究问题', 'Problem'), content: paperSummary.researchProblem },
+            { key: 'approach' as const, label: l('核心方法', 'Approach'), content: paperSummary.approach },
+            {
+              key: 'findings' as const,
+              label: l('关键发现', 'Key Findings'),
+              content: (paperSummary.keyFindings ?? []).filter(Boolean).map((item) => `- ${item}`).join('\n'),
+            },
+            { key: 'experiment' as const, label: l('实验设置', 'Experiments'), content: paperSummary.experimentSetup },
+            { key: 'background' as const, label: l('研究背景', 'Background'), content: paperSummary.background },
+            { key: 'conclusion' as const, label: l('结论', 'Conclusions'), content: paperSummary.conclusions },
             { key: 'limitations' as const, label: l('局限性', 'Limitations'), content: paperSummary.limitations },
-          ]
+          ].filter((section) => section.content.trim().length > 0)
         : [],
     [paperSummary, l],
   );
-  const activeSection = sections.find((section) => section.key === activeTab) ?? sections[0];
+  const activeCompactSection =
+    sections.find((section) => section.key === activeTab) ?? sections[0] ?? null;
 
   return (
-    <SectionCard
-      title={compact ? l('论文概览', 'Paper Overview') : l('AI 概览', 'AI Overview')}
-      description={l(
-        '根据当前文档内容生成结构化概览。',
-        'Generate a structured overview from the current document.',
-      )}
-      icon={<Sparkles className="h-4 w-4" strokeWidth={1.8} />}
-      actions={
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--pq-text)]">
+          <Sparkles className="h-4 w-4 text-[var(--pq-accent)]" strokeWidth={1.8} />
+          <span>{compact ? l('论文概览', 'Overview') : l('AI 概览', 'AI Overview')}</span>
+        </div>
         <button
           type="button"
           data-tour="generate-summary"
           onClick={onGenerateSummary}
           disabled={loading}
-          className="pq-button h-8 px-3 text-xs disabled:opacity-60"
+          className="pq-button h-7 px-2.5 text-[12px] disabled:opacity-60"
         >
           {loading
-            ? l('生成中...', 'Generating...')
+            ? l('生成中…', 'Generating…')
             : paperSummary
-              ? l('刷新整篇概览', 'Regenerate')
-              : l('生成概览', 'Generate Overview')}
+              ? l('重新生成', 'Regenerate')
+              : l('生成概览', 'Generate')}
         </button>
-      }
-      contentClassName="space-y-4"
-    >
+      </div>
+
       {!paperSummary && !hasBlocks ? (
-        <HintPanel icon={<Bot className="h-4 w-4" strokeWidth={1.8} />}>
-          {l(
-            '请先加载 PDF，再生成概览。',
-            'Load a PDF before generating an overview.',
-          )}
-        </HintPanel>
+        <div className="rounded-[8px] border border-dashed border-[var(--pq-border)] px-4 py-6 text-center text-[12.5px] text-[var(--pq-text-faint)]">
+          {l('请先加载 PDF', 'Load a PDF first')}
+        </div>
       ) : null}
 
       {!paperSummary && hasBlocks && !aiConfigured ? (
-        <HintPanel icon={<Bot className="h-4 w-4" strokeWidth={1.8} />}>
-          {l(
-            '请先配置可用的 chat/completions 模型，然后再生成概览。',
-            'Configure an available chat/completions model before generating an overview.',
-          )}
-        </HintPanel>
+        <div className="rounded-[8px] border border-dashed border-[var(--pq-border)] px-4 py-6 text-center text-[12.5px] text-[var(--pq-text-muted)]">
+          {l('请先在设置中配置 AI 模型', 'Configure an AI model in Settings first')}
+        </div>
+      ) : null}
+
+      {!paperSummary && hasBlocks && aiConfigured && !loading && !error ? (
+        <div className="rounded-[8px] border border-dashed border-[var(--pq-border)] px-4 py-8 text-center text-[12.5px] text-[var(--pq-text-faint)]">
+          {l('暂无概览', 'No overview yet')}
+        </div>
       ) : null}
 
       {error ? (
-        <div className="rounded-[var(--pq-radius-md)] border border-rose-500/25 bg-[var(--pq-error-bg)] px-4 py-3 text-sm text-[var(--pq-error)]">
+        <div className="rounded-[7px] bg-[var(--pq-error-bg)] px-3.5 py-2.5 text-[12.5px] text-[var(--pq-error)]">
           {error}
         </div>
       ) : null}
 
       {loading ? (
-        <div className="space-y-3">
-          <div className="h-24 animate-pulse rounded-[var(--pq-radius-md)] bg-[var(--pq-surface-2)]" />
-          <div className="h-24 animate-pulse rounded-[var(--pq-radius-md)] bg-[var(--pq-surface-2)]" />
-          <div className="h-24 animate-pulse rounded-[var(--pq-radius-md)] bg-[var(--pq-surface-2)]" />
+        <div className="space-y-2.5">
+          <div className="h-4 w-1/3 animate-pulse rounded bg-[var(--pq-surface-2)]" />
+          <div className="h-16 animate-pulse rounded-[7px] bg-[var(--pq-surface-2)]" />
+          <div className="h-16 animate-pulse rounded-[7px] bg-[var(--pq-surface-2)]" />
         </div>
       ) : null}
 
       {!loading && paperSummary ? (
-        <div className="space-y-4">
-          <div className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/70 px-4 py-4 sm:px-5">
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge tone="accent">{l('概览已生成', 'Overview Ready')}</StatusBadge>
-              <StatusBadge>
-                {l(`${paperSummary.keywords.length} 个关键词`, `${paperSummary.keywords.length} keywords`)}
-              </StatusBadge>
-              <StatusBadge>
-                {l(
-                  `${paperSummary.keyFindings.length} 条关键发现`,
-                  `${paperSummary.keyFindings.length} key findings`,
-                )}
-              </StatusBadge>
-            </div>
-            <h3 className="mt-3.5 text-lg font-semibold text-[var(--pq-text)] sm:text-xl">{paperSummary.title}</h3>
-            <MarkdownPreview content={paperSummary.abstract} className="mt-2.5" />
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {sections.map((section) => (
-              <button
-                key={section.key}
-                type="button"
-                onClick={() => setActiveTab(section.key)}
-                className={cn(
-                  'rounded-full border px-3 py-1.5 text-xs font-medium transition sm:text-sm',
-                  activeTab === section.key
-                    ? 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
-                    : 'border-[var(--pq-border)] bg-[var(--pq-surface-2)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-surface-1)] hover:text-[var(--pq-text)]',
-                )}
-              >
-                {section.label}
-              </button>
-            ))}
-          </div>
-
-          {activeSection ? (
-            <div className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/60 px-4 py-4 sm:px-5">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--pq-text-faint)]">
-                {activeSection.label}
+        compact ? (
+          <div className="space-y-3">
+            {paperSummary.keywords.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {paperSummary.keywords.map((kw) => (
+                  <span
+                    key={kw}
+                    className="rounded-[4px] bg-[var(--pq-surface-2)] px-2 py-0.5 text-[11px] text-[var(--pq-text-muted)]"
+                  >
+                    {kw}
+                  </span>
+                ))}
               </div>
-              <MarkdownPreview
-                content={activeSection.content || l('暂无内容', 'No content yet')}
-                className="mt-2.5"
-              />
+            ) : null}
+            <div className="flex flex-wrap gap-1 border-b border-[var(--pq-border-subtle)] pb-2">
+              {sections.map((section) => (
+                <button
+                  key={section.key}
+                  type="button"
+                  onClick={() => setActiveTab(section.key)}
+                  className={cn(
+                    'rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors',
+                    activeCompactSection?.key === section.key
+                      ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                      : 'bg-transparent text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
+                  )}
+                >
+                  {section.label}
+                </button>
+              ))}
             </div>
-          ) : null}
-        </div>
+            {activeCompactSection ? (
+              <MarkdownPreview
+                content={activeCompactSection.content}
+                className="text-[13px] leading-[1.7] text-[var(--pq-text)]"
+              />
+            ) : null}
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {/* TL;DR + Abstract lead */}
+            {paperSummary.overview || paperSummary.abstract ? (
+              <section className="rounded-[8px] border border-[var(--pq-border-subtle)] border-l-[3px] border-l-[var(--pq-accent)] bg-[var(--pq-surface-2)] px-5 py-4">
+                <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-[var(--pq-accent)]">
+                  {l('一句话 / 核心概览', 'TL;DR')}
+                </div>
+                <MarkdownPreview
+                  content={paperSummary.overview || paperSummary.abstract}
+                  className="text-[14px] leading-[1.78] text-[var(--pq-text)]"
+                />
+                {paperSummary.overview && paperSummary.abstract ? (
+                  <details className="mt-3 border-t border-[var(--pq-border-subtle)] pt-2.5">
+                    <summary className="cursor-pointer select-none text-[11.5px] font-medium text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]">
+                      {l('展开原文摘要', 'Show abstract')}
+                    </summary>
+                    <MarkdownPreview
+                      content={paperSummary.abstract}
+                      className="mt-2 text-[13px] leading-[1.72] text-[var(--pq-text-muted)]"
+                    />
+                  </details>
+                ) : null}
+              </section>
+            ) : null}
+
+            {/* Keywords */}
+            {paperSummary.keywords.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {paperSummary.keywords.map((kw) => (
+                  <span
+                    key={kw}
+                    className="rounded-[5px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-[11.5px] text-[var(--pq-text-muted)]"
+                  >
+                    {kw}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+
+            {/* Key Findings: numbered scannable takeaways */}
+            {(paperSummary.keyFindings ?? []).filter(Boolean).length > 0 ? (
+              <section>
+                <h3 className="mb-3 text-[12.5px] font-semibold text-[var(--pq-text)]">
+                  {l('关键发现', 'Key Findings')}
+                </h3>
+                <ol className="grid gap-2.5">
+                  {(paperSummary.keyFindings ?? []).filter(Boolean).map((item, idx) => {
+                    const colonMatch = item.match(/^([^：:]{2,18}[：:])\s*([\s\S]+)$/);
+                    return (
+                      <li
+                        key={`${idx}-${item.slice(0, 16)}`}
+                        className="flex items-start gap-3 rounded-[7px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-3.5 py-2.5"
+                      >
+                        <span className="mt-[2px] shrink-0 font-mono text-[11px] font-semibold tabular-nums text-[var(--pq-accent)]">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="min-w-0 flex-1 text-[13px] leading-[1.68] text-[var(--pq-text)]">
+                          {colonMatch ? (
+                            <>
+                              <strong className="font-semibold text-[var(--pq-text)]">{colonMatch[1]}</strong>{' '}
+                              {colonMatch[2]}
+                            </>
+                          ) : (
+                            item
+                          )}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </section>
+            ) : null}
+
+            {/* Paired 2-column matrix: Problem vs Approach, Experiments vs Limitations */}
+            {paperSummary.researchProblem?.trim() || paperSummary.approach?.trim() ? (
+              <div className="grid gap-5 border-t border-[var(--pq-border-subtle)] pt-5 md:grid-cols-2">
+                {paperSummary.researchProblem?.trim() ? (
+                  <section className="min-w-0">
+                    <h3 className="mb-2 text-[12.5px] font-semibold text-[var(--pq-accent)]">
+                      {l('研究问题', 'Problem')}
+                    </h3>
+                    <MarkdownPreview
+                      content={paperSummary.researchProblem}
+                      className="text-[13px] leading-[1.72] text-[var(--pq-text)]"
+                    />
+                  </section>
+                ) : null}
+                {paperSummary.approach?.trim() ? (
+                  <section className="min-w-0">
+                    <h3 className="mb-2 text-[12.5px] font-semibold text-[var(--pq-accent)]">
+                      {l('核心方法', 'Approach')}
+                    </h3>
+                    <MarkdownPreview
+                      content={paperSummary.approach}
+                      className="text-[13px] leading-[1.72] text-[var(--pq-text)]"
+                    />
+                  </section>
+                ) : null}
+              </div>
+            ) : null}
+
+            {paperSummary.experimentSetup?.trim() || paperSummary.limitations?.trim() ? (
+              <div className="grid gap-5 border-t border-[var(--pq-border-subtle)] pt-5 md:grid-cols-2">
+                {paperSummary.experimentSetup?.trim() ? (
+                  <section className="min-w-0">
+                    <h3 className="mb-2 text-[12.5px] font-semibold text-[var(--pq-text)]">
+                      {l('实验设置', 'Experiments')}
+                    </h3>
+                    <MarkdownPreview
+                      content={paperSummary.experimentSetup}
+                      className="text-[13px] leading-[1.72] text-[var(--pq-text-muted)]"
+                    />
+                  </section>
+                ) : null}
+                {paperSummary.limitations?.trim() ? (
+                  <section className="min-w-0">
+                    <h3 className="mb-2 text-[12.5px] font-semibold text-[var(--pq-warning)]">
+                      {l('局限性', 'Limitations')}
+                    </h3>
+                    <MarkdownPreview
+                      content={paperSummary.limitations}
+                      className="text-[13px] leading-[1.72] text-[var(--pq-text-muted)]"
+                    />
+                  </section>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Conclusion & Background */}
+            {paperSummary.conclusions?.trim() ? (
+              <section className="border-t border-[var(--pq-border-subtle)] pt-5">
+                <h3 className="mb-2 text-[12.5px] font-semibold text-[var(--pq-text)]">
+                  {l('结论', 'Conclusions')}
+                </h3>
+                <MarkdownPreview
+                  content={paperSummary.conclusions}
+                  className="text-[13px] leading-[1.72] text-[var(--pq-text)]"
+                />
+              </section>
+            ) : null}
+
+            {paperSummary.background?.trim() ? (
+              <details className="border-t border-[var(--pq-border-subtle)] pt-4">
+                <summary className="cursor-pointer select-none text-[12px] font-medium text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]">
+                  {l('展开研究背景', 'Show background')}
+                </summary>
+                <MarkdownPreview
+                  content={paperSummary.background}
+                  className="mt-2.5 text-[13px] leading-[1.72] text-[var(--pq-text-muted)]"
+                />
+              </details>
+            ) : null}
+          </div>
+        )
       ) : null}
-    </SectionCard>
+    </div>
   );
 }
 

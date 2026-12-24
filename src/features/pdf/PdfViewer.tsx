@@ -2089,7 +2089,7 @@ function PdfViewer({
           }
 
           const viewport = page.getViewport({ scale: 1 });
-          const targetWidth = 136;
+          const targetWidth = 320;
           const scale = targetWidth / Math.max(viewport.width, 1);
           const thumbnailViewport = page.getViewport({ scale });
           canvas = document.createElement('canvas');

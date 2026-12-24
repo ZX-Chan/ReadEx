@@ -2555,7 +2555,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
   };
 
   const handleCategoryDrop = async (
-    event: DragEvent<HTMLButtonElement>,
+    event: DragEvent<HTMLElement>,
     category: LiteratureCategory,
   ) => {
     event.preventDefault();

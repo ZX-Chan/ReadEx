@@ -1,3 +1,9 @@
+import {
+  CATEGORY_COLORS_STORAGE_KEY,
+  CATEGORY_COLORS_UPDATED_EVENT,
+  loadCategoryColors,
+  type CategoryColorMap,
+} from './categoryColors';
 import { CUSTOM_FIELD_VALUES_UPDATED_EVENT, loadCustomFieldValues } from './customColumns';
 import { SAVED_VIEWS_UPDATED_EVENT, loadSavedLibraryViews, saveSavedLibraryViews } from './savedViews';
 import type { CustomLibraryColumn, LibraryColumnKey } from '../types/reader';
@@ -11,6 +17,7 @@ export interface PortableLibraryMetaBackup {
   customFieldValues: Record<string, Record<string, string | number | boolean | string[]>>;
   citationsCache: Record<string, unknown>;
   savedViews: ReturnType<typeof loadSavedLibraryViews>;
+  categoryColors?: CategoryColorMap;
   libraryCustomColumns?: CustomLibraryColumn[];
   libraryVisibleColumns?: LibraryColumnKey[];
   libraryAllowHorizontalScroll?: boolean;
@@ -40,6 +47,7 @@ export function buildPortableLibraryMetaBackup(options?: {
     customFieldValues: loadCustomFieldValues(),
     citationsCache,
     savedViews: loadSavedLibraryViews(),
+    categoryColors: loadCategoryColors(),
     libraryCustomColumns: options?.libraryCustomColumns,
     libraryVisibleColumns: options?.libraryVisibleColumns,
     libraryAllowHorizontalScroll: options?.libraryAllowHorizontalScroll,
@@ -104,6 +112,12 @@ export function applyPortableLibraryMetaBackup(
     }
     saveSavedLibraryViews([...byId.values()]);
     window.dispatchEvent(new CustomEvent(SAVED_VIEWS_UPDATED_EVENT));
+  }
+
+  if (parsed.categoryColors && typeof parsed.categoryColors === 'object' && !Array.isArray(parsed.categoryColors)) {
+    const mergedColors = { ...loadCategoryColors(), ...parsed.categoryColors };
+    window.localStorage.setItem(CATEGORY_COLORS_STORAGE_KEY, JSON.stringify(mergedColors));
+    window.dispatchEvent(new CustomEvent(CATEGORY_COLORS_UPDATED_EVENT));
   }
 
   return {

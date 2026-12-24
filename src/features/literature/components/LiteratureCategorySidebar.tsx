@@ -1,5 +1,6 @@
 import clsx from 'clsx';
-import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
@@ -21,6 +22,14 @@ import type {
   LiteratureTag,
 } from '../../../types/library';
 import type { SavedLibraryView } from '../../../utils/savedViews';
+import {
+  CATEGORY_COLORS_UPDATED_EVENT,
+  FOLDER_COLOR_OPTIONS,
+  loadCategoryColors,
+  resolveEffectiveCategoryHex,
+  setCategoryColor,
+  type CategoryColorMap,
+} from '../../../utils/categoryColors';
 import { FloatingMenuSurface } from '../../../components/FloatingMenuSurface';
 import { useWheelScrollDelegate } from '../../../hooks/useWheelScrollDelegate';
 import {
@@ -54,7 +63,7 @@ interface LiteratureCategorySidebarProps {
   onCategoryStepReorder?: (category: LiteratureCategory, direction: 'up' | 'down') => void;
   externalDragOverCategoryId?: string | null;
   onCategoryDrop: (
-    event: DragEvent<HTMLButtonElement>,
+    event: DragEvent<HTMLElement>,
     category: LiteratureCategory,
   ) => void;
   onClose?: () => void;
@@ -95,9 +104,38 @@ export default function LiteratureCategorySidebar({
   const [viewContextMenu, setViewContextMenu] = useState<{ x: number; y: number; view: SavedLibraryView } | null>(null);
   const [collapsedCategoryIds, setCollapsedCategoryIds] = useState<Set<string>>(() => new Set());
   const [draggingCategoryId, setDraggingCategoryId] = useState<string | null>(null);
+  const draggingCategoryIdRef = useRef<string | null>(null);
+  const suppressClickCategoryIdRef = useRef<string | null>(null);
+  const [dragGhost, setDragGhost] = useState<{ name: string; x: number; y: number; color: string | null } | null>(null);
   const [dragOverCategoryId, setDragOverCategoryId] = useState<string | null>(null);
   const [dragDropPosition, setDragDropPosition] = useState<CategoryDropPosition>('inside');
   const [rootDragOver, setRootDragOver] = useState(false);
+  const [categoryColors, setCategoryColors] = useState<CategoryColorMap>(() => loadCategoryColors());
+
+  useEffect(() => {
+    const sync = () => setCategoryColors(loadCategoryColors());
+    window.addEventListener(CATEGORY_COLORS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(CATEGORY_COLORS_UPDATED_EVENT, sync);
+  }, []);
+
+  const parentById = useMemo(() => {
+    const map = new Map<string, string | null>();
+    for (const cat of categories) {
+      map.set(cat.id, cat.parentId ?? null);
+    }
+    return map;
+  }, [categories]);
+
+  const isDescendantOf = (candidateId: string, possibleAncestorId: string): boolean => {
+    let cursor = parentById.get(candidateId) ?? null;
+    const seen = new Set<string>();
+    while (cursor && !seen.has(cursor)) {
+      if (cursor === possibleAncestorId) return true;
+      seen.add(cursor);
+      cursor = parentById.get(cursor) ?? null;
+    }
+    return false;
+  };
 
   const categoryIdsWithChildren = new Set(
     categories
@@ -190,64 +228,129 @@ export default function LiteratureCategorySidebar({
     setContextMenu(null);
   };
 
-  const handleCategoryDragStart = (
-    event: DragEvent<HTMLButtonElement>,
-    category: LiteratureCategory,
+  const handleCategoryPointerDown = (
+    event: ReactPointerEvent<HTMLElement>,
+    category: FlatLiteratureCategory,
+    effectiveHex: string | null,
   ) => {
-    if (category.isSystem) {
-      event.preventDefault();
-      return;
-    }
+    if (category.isSystem || event.button !== 0) return;
+    if ((event.target as HTMLElement | null)?.closest('[data-category-chevron="true"]')) return;
 
-    setDraggingCategoryId(category.id);
-    event.dataTransfer.setData('application/x-paperquay-category-id', category.id);
-    event.dataTransfer.effectAllowed = 'move';
-  };
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let started = false;
+    let activeTargetId: string | null = null;
+    let activePos: CategoryDropPosition = 'inside';
+    let overRoot = false;
 
-  const resolveDropPosition = (
-    event: DragEvent<HTMLButtonElement>,
-  ): CategoryDropPosition => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const offsetY = event.clientY - rect.top;
-    if (offsetY < rect.height * 0.28) {
-      return 'before';
-    }
-    if (offsetY > rect.height * 0.72) {
-      return 'after';
-    }
-    return 'inside';
-  };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      draggingCategoryIdRef.current = null;
+      setDraggingCategoryId(null);
+      setDragGhost(null);
+      setDragOverCategoryId(null);
+      setDragDropPosition('inside');
+      setRootDragOver(false);
+    };
 
-  const handleCategoryDragEnd = () => {
-    setDraggingCategoryId(null);
-    setDragOverCategoryId(null);
-    setDragDropPosition('inside');
-    setRootDragOver(false);
+    const onMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      if (!started) {
+        if (Math.hypot(dx, dy) < 5) return;
+        started = true;
+        draggingCategoryIdRef.current = category.id;
+        setDraggingCategoryId(category.id);
+        document.body.style.cursor = 'grabbing';
+        document.body.style.userSelect = 'none';
+      }
+
+      setDragGhost({
+        name: categoryDisplayName(category, locale),
+        x: moveEvent.clientX + 12,
+        y: moveEvent.clientY + 12,
+        color: effectiveHex,
+      });
+
+      const elements = document.elementsFromPoint(moveEvent.clientX, moveEvent.clientY);
+      const rowEl = elements.find((el) =>
+        el instanceof HTMLElement && el.hasAttribute('data-paperquay-category-drop-id'),
+      ) as HTMLElement | undefined;
+
+      if (rowEl) {
+        const targetId = rowEl.getAttribute('data-paperquay-category-drop-id');
+        if (targetId && targetId !== category.id && !isDescendantOf(targetId, category.id)) {
+          const rect = rowEl.getBoundingClientRect();
+          const offsetY = moveEvent.clientY - rect.top;
+          const pos: CategoryDropPosition =
+            offsetY < rect.height * 0.35
+              ? 'before'
+              : offsetY > rect.height * 0.65
+                ? 'after'
+                : 'inside';
+          activeTargetId = targetId;
+          activePos = pos;
+          overRoot = false;
+          setDragOverCategoryId(targetId);
+          setDragDropPosition(pos);
+          setRootDragOver(false);
+          return;
+        }
+      }
+
+      activeTargetId = null;
+      const insideRootZone = elements.some(
+        (el) => el instanceof HTMLElement && el.hasAttribute('data-category-root-drop'),
+      );
+      overRoot = insideRootZone;
+      setDragOverCategoryId(null);
+      setRootDragOver(insideRootZone);
+    };
+
+    const onUp = () => {
+      const targetId = activeTargetId;
+      const pos = activePos;
+      const dropToRoot = overRoot;
+      const didStart = started;
+      cleanup();
+
+      if (!didStart) return;
+      suppressClickCategoryIdRef.current = category.id;
+      window.setTimeout(() => {
+        if (suppressClickCategoryIdRef.current === category.id) {
+          suppressClickCategoryIdRef.current = null;
+        }
+      }, 80);
+
+      if (targetId) {
+        if (onCategoryReorder) {
+          onCategoryReorder(category.id, targetId, pos);
+        } else {
+          onCategoryMove(category.id, targetId);
+        }
+      } else if (dropToRoot && category.parentId) {
+        onCategoryMove(category.id, null);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const handleCategoryRowDrop = (
-    event: DragEvent<HTMLButtonElement>,
+    event: DragEvent<HTMLElement>,
     category: LiteratureCategory,
   ) => {
     event.preventDefault();
-    const position = resolveDropPosition(event);
+    event.stopPropagation();
     setDragOverCategoryId(null);
     setDragDropPosition('inside');
     setRootDragOver(false);
-
-    const draggedCategoryId = event.dataTransfer.getData('application/x-paperquay-category-id');
-
-    if (draggedCategoryId) {
-      if (!category.isSystem && draggedCategoryId !== category.id) {
-        if (onCategoryReorder) {
-          onCategoryReorder(draggedCategoryId, category.id, position);
-        } else {
-          onCategoryMove(draggedCategoryId, category.id);
-        }
-      }
-      return;
-    }
-
     onCategoryDrop(event, category);
   };
 
@@ -255,12 +358,6 @@ export default function LiteratureCategorySidebar({
     event.preventDefault();
     setDragOverCategoryId(null);
     setRootDragOver(false);
-
-    const draggedCategoryId = event.dataTransfer.getData('application/x-paperquay-category-id');
-
-    if (draggedCategoryId) {
-      onCategoryMove(draggedCategoryId, null);
-    }
   };
 
   const hasDragType = (event: DragEvent, type: string) =>
@@ -280,28 +377,66 @@ export default function LiteratureCategorySidebar({
       externalDragOverCategoryId === category.id;
     const isSelected = selectedCategoryId === category.id && !selectedTagId;
 
+    const effectiveHex = !category.isSystem
+      ? resolveEffectiveCategoryHex(category.id, categoryColors, parentById)
+      : null;
+
     return (
-      <div key={category.id} className="group relative flex items-center">
+      <div
+        key={category.id}
+        data-paperquay-category-drop-id={!category.isSystem ? category.id : undefined}
+        data-paperquay-category-name={!category.isSystem ? category.name : undefined}
+        onPointerDown={(event) => handleCategoryPointerDown(event, category, effectiveHex)}
+        onDragOver={(event) => {
+          if (
+            canDropOnCategory &&
+            (hasDragType(event, 'application/x-paperquay-paper-id') ||
+              hasDragType(event, 'text/plain'))
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.dataTransfer.dropEffect = 'move';
+            setDragOverCategoryId(category.id);
+            setDragDropPosition('inside');
+          }
+        }}
+        onDragLeave={(event) => {
+          const nextTarget = event.relatedTarget;
+          if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+            setDragOverCategoryId((current) => (current === category.id ? null : current));
+            setDragDropPosition('inside');
+          }
+        }}
+        onDrop={(event) => {
+          handleCategoryRowDrop(event, category);
+        }}
+        className="group relative flex items-center"
+      >
         {isReorderLineBefore ? (
           <div
-            className="pointer-events-none absolute right-2 top-0 z-10 h-[2px] bg-[var(--pq-accent)]"
+            className="pointer-events-none absolute right-2 top-[-1px] z-10 flex items-center"
             style={{ left: `${10 + category.depth * 16}px` }}
-          />
+          >
+            <span className="h-[6px] w-[6px] shrink-0 rounded-full bg-[var(--pq-accent)]" />
+            <span className="h-[2px] flex-1 bg-[var(--pq-accent)]" />
+          </div>
         ) : null}
         {isReorderLineAfter ? (
           <div
-            className="pointer-events-none absolute bottom-0 right-2 z-10 h-[2px] bg-[var(--pq-accent)]"
+            className="pointer-events-none absolute bottom-[-1px] right-2 z-10 flex items-center"
             style={{ left: `${10 + category.depth * 16}px` }}
-          />
+          >
+            <span className="h-[6px] w-[6px] shrink-0 rounded-full bg-[var(--pq-accent)]" />
+            <span className="h-[2px] flex-1 bg-[var(--pq-accent)]" />
+          </div>
         ) : null}
         <button
           type="button"
-          data-paperquay-category-drop-id={!category.isSystem ? category.id : undefined}
-          data-paperquay-category-name={!category.isSystem ? category.name : undefined}
-          draggable={!category.isSystem}
-          onDragStart={(event) => handleCategoryDragStart(event, category)}
-          onDragEnd={handleCategoryDragEnd}
           onClick={() => {
+            if (suppressClickCategoryIdRef.current === category.id) {
+              suppressClickCategoryIdRef.current = null;
+              return;
+            }
             onSelectTag?.(null);
             onSelectCategory(category.id);
           }}
@@ -311,35 +446,10 @@ export default function LiteratureCategorySidebar({
               toggleCategoryCollapse(category.id);
             }
           }}
-          onDragOver={(event) => {
-            const isCategoryDrag = hasDragType(event, 'application/x-paperquay-category-id');
-            if (
-              canDropOnCategory &&
-              (isCategoryDrag ||
-                hasDragType(event, 'application/x-paperquay-paper-id') ||
-                hasDragType(event, 'text/plain'))
-            ) {
-              event.preventDefault();
-              event.dataTransfer.dropEffect = 'move';
-              setDragOverCategoryId(category.id);
-              setDragDropPosition(isCategoryDrag ? resolveDropPosition(event) : 'inside');
-            }
-          }}
-          onDragLeave={(event) => {
-            const nextTarget = event.relatedTarget;
-
-            if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
-              setDragOverCategoryId((current) => (current === category.id ? null : current));
-              setDragDropPosition('inside');
-            }
-          }}
-          onDrop={(event) => {
-            setDraggingCategoryId(null);
-            handleCategoryRowDrop(event, category);
-          }}
           className={clsx(
             'flex h-8 min-w-0 flex-1 items-center justify-between rounded-[6px] pr-2.5 text-left text-[13.5px] transition-colors',
-            draggingCategoryId === category.id && 'opacity-45',
+            !category.isSystem && 'cursor-grab active:cursor-grabbing',
+            draggingCategoryId === category.id && 'opacity-40',
             dragOver
               ? 'bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)] ring-1 ring-[var(--pq-accent-border-strong)]'
               : isSelected
@@ -355,6 +465,7 @@ export default function LiteratureCategorySidebar({
                 <span
                   role="button"
                   tabIndex={0}
+                  data-category-chevron="true"
                   onClick={(event) => {
                     event.stopPropagation();
                     toggleCategoryCollapse(category.id);
@@ -384,18 +495,29 @@ export default function LiteratureCategorySidebar({
             <span
               className={clsx(
                 'shrink-0',
-                isSelected
-                  ? 'text-[var(--pq-accent)]'
-                  : category.systemKey === 'favorites'
-                    ? 'text-[var(--pq-warning)]'
-                    : 'text-[var(--pq-text-faint)] group-hover:text-[var(--pq-text-muted)]',
+                effectiveHex
+                  ? ''
+                  : isSelected
+                    ? 'text-[var(--pq-accent)]'
+                    : category.systemKey === 'favorites'
+                      ? 'text-[var(--pq-warning)]'
+                      : 'text-[var(--pq-text-faint)] group-hover:text-[var(--pq-text-muted)]',
               )}
+              style={effectiveHex ? { color: effectiveHex } : undefined}
             >
               {!category.isSystem ? (
                 hasChildren && !collapsed ? (
-                  <FolderOpen className="h-[15px] w-[15px]" strokeWidth={1.75} />
+                  <FolderOpen
+                    className="h-[15px] w-[15px]"
+                    strokeWidth={1.75}
+                    style={effectiveHex ? { fill: `color-mix(in srgb, ${effectiveHex} 20%, transparent)` } : undefined}
+                  />
                 ) : (
-                  <Folder className="h-[15px] w-[15px]" strokeWidth={1.75} />
+                  <Folder
+                    className="h-[15px] w-[15px]"
+                    strokeWidth={1.75}
+                    style={effectiveHex ? { fill: `color-mix(in srgb, ${effectiveHex} 18%, transparent)` } : undefined}
+                  />
                 )
               ) : (
                 categoryIcon(category)
@@ -482,6 +604,7 @@ export default function LiteratureCategorySidebar({
         ) : null}
 
         <div
+          data-category-root-drop="true"
           className={clsx(
             'mb-3 rounded-[var(--pq-radius-sm)] transition-colors',
             rootDragOver && 'bg-[var(--pq-accent-soft)] p-1 ring-1 ring-[var(--pq-accent-ring)]',
@@ -659,6 +782,46 @@ export default function LiteratureCategorySidebar({
                   </button>
                 ) : null}
                 <div className="my-1 border-t border-[var(--pq-border-subtle)]" />
+                <div className="flex items-center justify-between gap-1 px-2.5 py-1.5">
+                  <button
+                    type="button"
+                    title={l('默认', 'Default')}
+                    onClick={() => {
+                      const cat = contextMenu.category;
+                      if (cat) setCategoryColors(setCategoryColor(cat.id, null));
+                      closeContextMenu();
+                    }}
+                    className={clsx(
+                      'flex h-4 w-4 items-center justify-center rounded-full border text-[9px] text-[var(--pq-text-faint)] transition-transform hover:scale-110',
+                      contextMenu.category && !categoryColors[contextMenu.category.id]
+                        ? 'border-[var(--pq-text)] ring-1 ring-[var(--pq-accent)]'
+                        : 'border-[var(--pq-border-strong)]',
+                    )}
+                  >
+                    <X className="h-2.5 w-2.5" strokeWidth={2.4} />
+                  </button>
+                  {FOLDER_COLOR_OPTIONS.map((option) => {
+                    const active = contextMenu.category && categoryColors[contextMenu.category.id] === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        title={l(option.labelZh, option.labelEn)}
+                        aria-label={l(option.labelZh, option.labelEn)}
+                        onClick={() => {
+                          const cat = contextMenu.category;
+                          if (cat) setCategoryColors(setCategoryColor(cat.id, option.id));
+                          closeContextMenu();
+                        }}
+                        className={clsx(
+                          'h-4 w-4 rounded-full border transition-transform hover:scale-110',
+                          active ? 'border-[var(--pq-text)] ring-1 ring-[var(--pq-accent)]' : 'border-transparent',
+                        )}
+                        style={{ backgroundColor: option.color }}
+                      />
+                    );
+                  })}
+                </div>
                 {onExportCategoryBibtex ? (
                   <button
                     type="button"
@@ -726,6 +889,25 @@ export default function LiteratureCategorySidebar({
             <span>{l('删除视图', 'Delete View')}</span>
           </button>
         </FloatingMenuSurface>
+      ) : null}
+
+      {dragGhost && typeof document !== 'undefined' ? createPortal(
+        <div
+          className="pointer-events-none fixed z-[10001] inline-flex max-w-[200px] items-center gap-1.5 rounded-[6px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] px-2.5 py-1 text-[12px] font-medium text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
+          style={{ left: dragGhost.x, top: dragGhost.y }}
+        >
+          <Folder
+            className="h-3.5 w-3.5 shrink-0"
+            strokeWidth={1.8}
+            style={
+              dragGhost.color
+                ? { color: dragGhost.color, fill: `color-mix(in srgb, ${dragGhost.color} 20%, transparent)` }
+                : { color: 'var(--pq-accent)' }
+            }
+          />
+          <span className="truncate">{dragGhost.name}</span>
+        </div>,
+        document.body,
       ) : null}
     </aside>
   );

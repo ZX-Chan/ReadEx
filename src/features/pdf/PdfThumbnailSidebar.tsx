@@ -1,8 +1,39 @@
-import { forwardRef, memo, type WheelEventHandler } from 'react';
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEventHandler,
+} from 'react';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { cn } from '../../utils/cn';
 
 type LocaleText = (zh: string, en: string) => string;
+
+const DEFAULT_THUMB_WIDTH = 168;
+const MIN_THUMB_WIDTH = 116;
+const MAX_THUMB_WIDTH = 380;
+const THUMB_WIDTH_STORAGE_KEY = 'readex-pdf-thumb-w-v1';
+
+function clampThumbWidth(value: number): number {
+  const viewportMax =
+    typeof window === 'undefined'
+      ? MAX_THUMB_WIDTH
+      : Math.max(MIN_THUMB_WIDTH, Math.min(MAX_THUMB_WIDTH, window.innerWidth - 180));
+  return Math.round(Math.min(viewportMax, Math.max(MIN_THUMB_WIDTH, value)));
+}
+
+function loadStoredThumbWidth(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(THUMB_WIDTH_STORAGE_KEY));
+    return Number.isFinite(raw) && raw > 0 ? clampThumbWidth(raw) : DEFAULT_THUMB_WIDTH;
+  } catch {
+    return DEFAULT_THUMB_WIDTH;
+  }
+}
 
 interface PdfThumbnailSidebarProps {
   collapsed: boolean;
@@ -28,6 +59,95 @@ export const PdfThumbnailSidebar = memo(forwardRef<HTMLElement, PdfThumbnailSide
   },
   ref,
 ) {
+  const [sidebarWidth, setSidebarWidth] = useState<number>(loadStoredThumbWidth);
+  const [isResizing, setIsResizing] = useState(false);
+  const asideNodeRef = useRef<HTMLElement | null>(null);
+  const toggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  const assignAsideRef = useCallback(
+    (node: HTMLElement | null) => {
+      asideNodeRef.current = node;
+      if (typeof ref === 'function') {
+        ref(node);
+      } else if (ref) {
+        ref.current = node;
+      }
+    },
+    [ref],
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(THUMB_WIDTH_STORAGE_KEY, String(sidebarWidth));
+    } catch {
+      // Ignore storage quota errors.
+    }
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+      }
+    };
+  }, []);
+
+  const handleResizePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (collapsed || event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+
+      const startX = event.clientX;
+      const startWidth = sidebarWidth;
+      let latestWidth = startWidth;
+
+      setIsResizing(true);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      const applyDomWidth = (nextWidth: number) => {
+        if (asideNodeRef.current) {
+          asideNodeRef.current.style.width = `${nextWidth}px`;
+        }
+        if (toggleBtnRef.current) {
+          toggleBtnRef.current.style.transform = `translateX(${Math.max(0, nextWidth - 46)}px)`;
+        }
+      };
+
+      const onMove = (moveEvent: PointerEvent) => {
+        latestWidth = clampThumbWidth(startWidth + (moveEvent.clientX - startX));
+        if (rafRef.current === null) {
+          rafRef.current = window.requestAnimationFrame(() => {
+            rafRef.current = null;
+            applyDomWidth(latestWidth);
+          });
+        }
+      };
+
+      const onUp = () => {
+        if (rafRef.current !== null) {
+          window.cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+        applyDomWidth(latestWidth);
+        setSidebarWidth(latestWidth);
+        setIsResizing(false);
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [collapsed, sidebarWidth],
+  );
+
   const toggleLabel = collapsed
     ? l('展开缩略图', 'Show thumbnails')
     : l('收起缩略图', 'Hide thumbnails');
@@ -35,11 +155,18 @@ export const PdfThumbnailSidebar = memo(forwardRef<HTMLElement, PdfThumbnailSide
   return (
     <>
       <button
+        ref={toggleBtnRef}
         type="button"
         onClick={onToggleCollapsed}
+        style={{
+          transform: collapsed ? 'translateX(0px)' : `translateX(${Math.max(0, sidebarWidth - 46)}px)`,
+          transition: isResizing
+            ? 'none'
+            : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, border-color 150ms ease, color 150ms ease',
+        }}
         className={cn(
-          'absolute left-2.5 top-2.5 z-40 inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-soft)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
-          !collapsed && 'translate-x-[122px] border-transparent bg-transparent shadow-none',
+          'absolute left-2.5 top-2.5 z-40 inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-soft)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
+          !collapsed && 'border-transparent bg-transparent shadow-none',
         )}
         title={toggleLabel}
         aria-label={toggleLabel}
@@ -52,11 +179,17 @@ export const PdfThumbnailSidebar = memo(forwardRef<HTMLElement, PdfThumbnailSide
       </button>
 
       <aside
-        ref={ref}
+        ref={assignAsideRef}
         onWheelCapture={onWheelCapture}
         aria-hidden={collapsed}
+        style={{
+          width: sidebarWidth,
+          transition: isResizing
+            ? 'none'
+            : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
         className={cn(
-          'absolute inset-y-0 left-0 z-30 flex min-h-0 w-[168px] flex-col border-r border-[var(--pq-border)] bg-[var(--pq-surface-1)] shadow-[var(--pq-shadow-dialog)] transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform',
+          'absolute inset-y-0 left-0 z-30 flex min-h-0 flex-col border-r border-[var(--pq-border)] bg-[var(--pq-surface-1)] shadow-[var(--pq-shadow-dialog)] will-change-transform',
           collapsed
             ? 'pointer-events-none -translate-x-full opacity-0'
             : 'pointer-events-auto translate-x-0 opacity-100',
@@ -113,6 +246,22 @@ export const PdfThumbnailSidebar = memo(forwardRef<HTMLElement, PdfThumbnailSide
               );
             })}
           </div>
+        </div>
+
+        <div
+          onPointerDown={handleResizePointerDown}
+          onDoubleClick={() => setSidebarWidth(DEFAULT_THUMB_WIDTH)}
+          title={l('拖动调整缩略图大小，双击恢复默认', 'Drag to resize thumbnails, double-click to reset')}
+          className="group/thumbresize absolute -right-[5px] bottom-0 top-0 z-40 flex w-[10px] cursor-col-resize touch-none items-center justify-center"
+        >
+          <span
+            className={cn(
+              'w-[2px] rounded-full transition-all duration-150',
+              isResizing
+                ? 'h-full bg-[var(--pq-accent)]'
+                : 'h-10 bg-transparent group-hover/thumbresize:h-full group-hover/thumbresize:bg-[var(--pq-accent)]',
+            )}
+          />
         </div>
       </aside>
     </>
