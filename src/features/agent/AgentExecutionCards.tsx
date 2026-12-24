@@ -65,7 +65,7 @@ export function PlanDiffCard({
         'group rounded-[var(--pq-radius-sm)] border px-2.5 py-2 transition-colors',
         approved
           ? isDelete
-            ? 'border-[var(--pq-danger)]/35 bg-[var(--pq-error-bg)]'
+            ? 'border-[var(--pq-danger)] bg-[var(--pq-error-bg)]'
             : 'border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)]'
           : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] opacity-60',
       ].join(' ')}
@@ -192,7 +192,7 @@ export function ToolCallCard({
   const locale = useAppLocale();
 
   return (
-    <section className="rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/60 px-2.5 py-2 text-[12px]">
+    <section className="rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 py-2 text-[12px]">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className={`shrink-0 ${statusDotClass(toolCall.status)}`}>

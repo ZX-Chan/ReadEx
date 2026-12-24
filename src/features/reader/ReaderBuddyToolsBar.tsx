@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, ExternalLink, Eye, GitCompare, Loader2, Search, X } from 'lucide-react';
+import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import { lookupLiteratureMetadata } from '../../services/metadata';
 import type { LiteraturePaper } from '../../types/library';
@@ -58,35 +59,12 @@ export function ReaderBuddyToolsBar({
   } | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const refInputRef = useRef<HTMLInputElement | null>(null);
+  const [panelAnchor, setPanelAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   useEffect(() => {
-    if (!openPanel) {
-      return undefined;
-    }
-
     if (openPanel === 'ref') {
       window.requestAnimationFrame(() => refInputRef.current?.focus());
     }
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && barRef.current?.contains(event.target)) {
-        return;
-      }
-      setOpenPanel(null);
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpenPanel(null);
-      }
-    };
-
-    window.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
   }, [openPanel]);
 
   const relatedPapers = useMemo(() => {
@@ -172,7 +150,11 @@ export function ReaderBuddyToolsBar({
     <div ref={barRef} className="relative mb-1.5 flex items-center gap-1">
       <button
         type="button"
-        onClick={() => setOpenPanel((current) => (current === 'lens' ? null : 'lens'))}
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setPanelAnchor({ x: rect.left, y: rect.top - 6 });
+          setOpenPanel((current) => (current === 'lens' ? null : 'lens'));
+        }}
         className={cn(
           'inline-flex h-6 items-center gap-1 rounded-[5px] bg-transparent px-1.5 text-[11px] font-medium transition-colors hover:bg-[var(--pq-hover)]',
           readerLens !== 'default'
@@ -187,7 +169,11 @@ export function ReaderBuddyToolsBar({
 
       <button
         type="button"
-        onClick={() => setOpenPanel((current) => (current === 'diff' ? null : 'diff'))}
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setPanelAnchor({ x: rect.left, y: rect.top - 6 });
+          setOpenPanel((current) => (current === 'diff' ? null : 'diff'));
+        }}
         disabled={libraryPapers.length <= 1}
         className="inline-flex h-6 items-center gap-1 rounded-[5px] bg-transparent px-1.5 text-[11px] font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:opacity-40"
         title={l('从本地文库找相关论文对比', 'Compare with related library papers')}
@@ -198,7 +184,11 @@ export function ReaderBuddyToolsBar({
 
       <button
         type="button"
-        onClick={() => setOpenPanel((current) => (current === 'ref' ? null : 'ref'))}
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setPanelAnchor({ x: rect.left, y: rect.top - 6 });
+          setOpenPanel((current) => (current === 'ref' ? null : 'ref'));
+        }}
         disabled={!hasPdf || !onLoadPdfText}
         className="inline-flex h-6 items-center gap-1 rounded-[5px] bg-transparent px-1.5 text-[11px] font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:opacity-40"
         title={l('按编号或关键词检索本文参考文献', 'Scout a reference by number or title')}
@@ -208,7 +198,13 @@ export function ReaderBuddyToolsBar({
       </button>
 
       {openPanel === 'lens' ? (
-        <div className="pq-popover-in absolute bottom-[calc(100%+6px)] left-0 z-40 w-[164px] rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]">
+        <FloatingMenuSurface
+          x={panelAnchor.x}
+          y={panelAnchor.y}
+          placement="up"
+          onClose={() => setOpenPanel(null)}
+          className="pq-popover-in w-[164px] rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
+        >
           {READER_LENSES.map((option) => (
             <button
               key={option.key}
@@ -227,11 +223,17 @@ export function ReaderBuddyToolsBar({
               {locale === 'en-US' ? option.labelEn : option.labelZh}
             </button>
           ))}
-        </div>
+        </FloatingMenuSurface>
       ) : null}
 
       {openPanel === 'diff' ? (
-        <div className="pq-popover-in absolute bottom-[calc(100%+6px)] left-0 z-40 w-[min(320px,calc(100vw-48px))] rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-2 shadow-[var(--pq-shadow-dialog)]">
+        <FloatingMenuSurface
+          x={panelAnchor.x}
+          y={panelAnchor.y}
+          placement="up"
+          onClose={() => setOpenPanel(null)}
+          className="pq-popover-in w-[min(320px,calc(100vw-24px))] rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-2 shadow-[var(--pq-shadow-dialog)]"
+        >
           <div className="mb-1.5 flex items-center justify-between px-1">
             <span className="text-[11.5px] font-medium text-[var(--pq-text)]">
               {l('本地相关文献', 'Related in Library')}
@@ -255,7 +257,7 @@ export function ReaderBuddyToolsBar({
                 return (
                   <div
                     key={paper.id}
-                    className="rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)]/60 p-2"
+                    className="rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] p-2"
                   >
                     <div className="line-clamp-2 text-[12px] font-medium leading-[1.35] text-[var(--pq-text)]">
                       {paper.title}
@@ -311,11 +313,17 @@ export function ReaderBuddyToolsBar({
               })}
             </div>
           )}
-        </div>
+        </FloatingMenuSurface>
       ) : null}
 
       {openPanel === 'ref' ? (
-        <div className="pq-popover-in absolute bottom-[calc(100%+6px)] left-0 z-40 w-[min(320px,calc(100vw-48px))] rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-2 shadow-[var(--pq-shadow-dialog)]">
+        <FloatingMenuSurface
+          x={panelAnchor.x}
+          y={panelAnchor.y}
+          placement="up"
+          onClose={() => setOpenPanel(null)}
+          className="pq-popover-in w-[min(320px,calc(100vw-24px))] rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-2 shadow-[var(--pq-shadow-dialog)]"
+        >
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -344,7 +352,7 @@ export function ReaderBuddyToolsBar({
           ) : null}
 
           {refResult ? (
-            <div className="mt-2 rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)]/60 p-2">
+            <div className="mt-2 rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] p-2">
               <div className="text-[12px] font-medium leading-[1.4] text-[var(--pq-text)]">
                 {refResult.parsed.index ? `[${refResult.parsed.index}] ` : ''}
                 {refResult.localPaper?.title || refResult.parsed.searchTitle}
@@ -417,7 +425,7 @@ export function ReaderBuddyToolsBar({
               </div>
             </div>
           ) : null}
-        </div>
+        </FloatingMenuSurface>
       ) : null}
     </div>
   );

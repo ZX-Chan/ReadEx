@@ -176,7 +176,7 @@ function cleanAuthorsCandidate(value: string): string[] {
     return /[\u4e00-\u9fffA-Za-z]/.test(author);
   });
 
-  return authors.length <= 8 ? authors : [];
+  return authors.length <= 40 ? authors : authors.slice(0, 40);
 }
 
 function extractDoiCandidate(value: string): string | null {

@@ -1,6 +1,8 @@
 export interface MetadataLookupRequest {
   doi?: string | null;
   title?: string | null;
+  authors?: string[] | null;
+  year?: string | null;
   path?: string | null;
 }
 

@@ -15,12 +15,14 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  RotateCcw,
   Search,
   StickyNote,
   Trash2,
   X,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import { emitOpenLibraryPaper, FOCUS_GRAPH_SEARCH_EVENT } from '../../app/appEvents';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { useAppLocale, useLocaleText } from '../../i18n/uiLanguage';
@@ -405,6 +407,8 @@ export default function KnowledgeGraphWorkspace() {
   const workspaceRootRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const cyRef = useRef<Core | null>(null);
+  const layoutDirtyRef = useRef(false);
+  const layoutModeRef = useRef<LayoutMode>('global');
   const quickRelationSourceRef = useRef<KnowledgeGraphNode | null>(null);
   const renderedNodeIdsRef = useRef<Set<string>>(new Set());
   const renderedEdgeIdsRef = useRef<Set<string>>(new Set());
@@ -959,14 +963,50 @@ export default function KnowledgeGraphWorkspace() {
     cy.on('cxttap', 'node', (event) => {
       const data = event.target.data() as KnowledgeGraphNode;
       selectGraphNode(data, event.target);
-      setContextMenu({ x: event.renderedPosition.x, y: event.renderedPosition.y, node: data });
+      const orig = event.originalEvent as MouseEvent | undefined;
+      const rect = containerRef.current?.getBoundingClientRect();
+      const x = orig?.clientX ?? (rect ? rect.left + event.renderedPosition.x : event.renderedPosition.x);
+      const y = orig?.clientY ?? (rect ? rect.top + event.renderedPosition.y : event.renderedPosition.y);
+      setContextMenu({ x, y, node: data });
     });
 
+    // Keep Cytoscape synced when the hidden graph tab becomes visible or window/sidebar resizes.
+    let hadSize = (containerRef.current.clientWidth > 0 && containerRef.current.clientHeight > 0);
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const w = entry?.contentRect.width ?? containerRef.current?.clientWidth ?? 0;
+      const h = entry?.contentRect.height ?? containerRef.current?.clientHeight ?? 0;
+      if (w <= 0 || h <= 0) {
+        hadSize = false;
+        return;
+      }
+      cy.resize();
+      const currentZoom = cy.zoom();
+      const zoomBroken = !Number.isFinite(currentZoom) || currentZoom <= 0.05;
+      if (!hadSize || layoutDirtyRef.current || zoomBroken) {
+        hadSize = true;
+        if (cy.nodes().length > 0) {
+          if (layoutDirtyRef.current || zoomBroken) {
+            layoutDirtyRef.current = false;
+            runGraphLayout(cy, layoutModeRef.current);
+          } else {
+            cy.fit(undefined, 48);
+          }
+        }
+      }
+    });
+    resizeObserver.observe(containerRef.current);
+
     return () => {
+      resizeObserver.disconnect();
       cy.destroy();
       cyRef.current = null;
     };
   }, [selectGraphEdge, selectGraphNode]);
+
+  useEffect(() => {
+    layoutModeRef.current = layoutMode;
+  }, [layoutMode]);
 
   useEffect(() => {
     cyRef.current?.style(buildGraphStyles(isDarkGraph));
@@ -988,7 +1028,15 @@ export default function KnowledgeGraphWorkspace() {
       renderedNodeIdsRef.current = nextNodeIds;
       renderedEdgeIdsRef.current = nextEdgeIds;
       renderedLayoutModeRef.current = layoutMode;
-      runGraphLayout(cy, layoutMode);
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) {
+        // Tab is hidden (display: none). Defer layout until ResizeObserver sees real pixel bounds.
+        layoutDirtyRef.current = true;
+      } else {
+        cy.resize();
+        layoutDirtyRef.current = false;
+        runGraphLayout(cy, layoutMode);
+      }
       return;
     }
 
@@ -1011,8 +1059,40 @@ export default function KnowledgeGraphWorkspace() {
     renderedEdgeIdsRef.current = nextEdgeIds;
   }, [colorMeta, filteredSnapshot, layoutMode, toElements]);
 
-  const fitGraph = () => cyRef.current?.fit(undefined, 48);
-  const rerunLayout = () => cyRef.current && runGraphLayout(cyRef.current, layoutMode);
+  const fitGraph = () => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.resize();
+    if (cy.nodes().length > 0) {
+      cy.fit(undefined, 48);
+    }
+  };
+  const resetGraphView = () => {
+    const cy = cyRef.current;
+    setSelectedNode(null);
+    setSelectedEdge(null);
+    setHoveredNode(null);
+    setQuickRelationSourceNode(null);
+    setContextMenu(null);
+    if (layoutMode !== 'global') {
+      setLayoutMode('global');
+    }
+    if (!cy) return;
+    cy.elements().removeClass('dimmed focused hover-dimmed hover-focused');
+    cy.elements().unselect();
+    cy.resize();
+    if (cy.nodes().length > 0) {
+      layoutDirtyRef.current = false;
+      runGraphLayout(cy, 'global');
+    }
+  };
+  const rerunLayout = () => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.resize();
+    layoutDirtyRef.current = false;
+    runGraphLayout(cy, layoutMode);
+  };
   const focusSelectedAsLocal = () => {
     if (!selectedNode) return;
     setLocalNodeId(selectedNode.id);
@@ -1420,6 +1500,17 @@ export default function KnowledgeGraphWorkspace() {
             ))}
           </div>
 
+          <button
+            type="button"
+            onClick={resetGraphView}
+            title={l('重置视图与布局', 'Reset view & layout')}
+            aria-label={l('重置视图', 'Reset view')}
+            className="pq-button pointer-events-auto h-7 gap-1 px-2 text-[11.5px] shadow-[var(--pq-shadow-soft)]"
+          >
+            <RotateCcw className="h-3 w-3" strokeWidth={1.9} />
+            <span>{l('重置视图', 'Reset')}</span>
+          </button>
+
           {quickRelationSourceNode ? (
             <div className="pointer-events-auto flex max-w-[280px] items-center gap-1.5 rounded-[6px] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)] px-2.5 py-1 text-[11.5px] text-[var(--pq-text)] shadow-[var(--pq-shadow-soft)]">
               <span className="truncate">{l(`选择要连接的节点：${quickRelationSourceNode.label}`, `Pick target for: ${quickRelationSourceNode.label}`)}</span>
@@ -1514,14 +1605,13 @@ export default function KnowledgeGraphWorkspace() {
           </button>
         </div>
 
-        {/* Context menu (deduplicated) */}
+        {/* Context menu (viewport-clamped portal) */}
         {contextMenu ? (
-          <div
-            className="absolute z-20 w-40 overflow-hidden rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] py-1 text-[12px] shadow-[var(--pq-shadow-dialog)]"
-            style={{
-              left: Math.min(contextMenu.x + 8, Math.max(8, (containerRef.current?.clientWidth ?? 220) - 172)),
-              top: Math.min(contextMenu.y + 8, Math.max(8, (containerRef.current?.clientHeight ?? 220) - 120)),
-            }}
+          <FloatingMenuSurface
+            x={contextMenu.x}
+            y={contextMenu.y}
+            onClose={() => setContextMenu(null)}
+            className="pq-popover-in w-40 rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] py-1 text-[12px] shadow-[var(--pq-shadow-dialog)]"
           >
             <button
               type="button"
@@ -1556,7 +1646,7 @@ export default function KnowledgeGraphWorkspace() {
               <Link2 className="h-3.5 w-3.5" strokeWidth={1.8} />
               {l('添加关系', 'Connect')}
             </button>
-          </div>
+          </FloatingMenuSurface>
         ) : null}
 
         {loading ? (

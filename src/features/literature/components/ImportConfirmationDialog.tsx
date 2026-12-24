@@ -4,7 +4,8 @@ import { ChevronRight, RefreshCw, X } from 'lucide-react';
 import clsx from 'clsx';
 import { useAppLocale, useLocaleText } from '../../../i18n/uiLanguage';
 import { useWheelScrollDelegate } from '../../../hooks/useWheelScrollDelegate';
-import type { LiteratureCategory } from '../../../types/library';
+import type { LiteratureCategory, LiteraturePaper } from '../../../types/library';
+import { findDuplicatePaperMatch } from '../../../utils/paperDuplicates';
 import { getFileNameFromPath } from '../../../utils/text';
 import type { ImportDraftItem } from '../importTypes';
 import { categoryDisplayName } from '../literatureUi';
@@ -13,10 +14,12 @@ interface ImportConfirmationDialogProps {
   open: boolean;
   drafts: ImportDraftItem[];
   categories: LiteratureCategory[];
+  existingPapers?: LiteraturePaper[];
   working: boolean;
   metadataWorking: boolean;
   onDraftChange: (path: string, patch: Partial<ImportDraftItem>) => void;
   onRemoveDraft: (path: string) => void;
+  onRemoveDuplicates?: (paths: string[]) => void;
   onAutoFillMetadata: () => void;
   onClose: () => void;
   onConfirm: () => void;
@@ -49,10 +52,12 @@ export default function ImportConfirmationDialog({
   open,
   drafts,
   categories,
+  existingPapers = [],
   working,
   metadataWorking,
   onDraftChange,
   onRemoveDraft,
+  onRemoveDuplicates,
   onAutoFillMetadata,
   onClose,
   onConfirm,
@@ -64,6 +69,22 @@ export default function ImportConfirmationDialog({
   const editableCategories = userCategories(categories);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
   const [batchCategoryId, setBatchCategoryId] = useState('');
+
+  const duplicatePaths = new Set<string>();
+  const seenBatchKeys = new Set<string>();
+  for (const draft of drafts) {
+    const cleanTitle = draft.title.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ').trim();
+    const cleanDoi = draft.doi.trim().toLowerCase().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '').trim();
+    const batchKey = cleanDoi ? `doi:${cleanDoi}` : cleanTitle.length >= 10 ? `t:${cleanTitle}` : '';
+    const matchesExisting =
+      existingPapers.length > 0 && findDuplicatePaperMatch({ title: draft.title, doi: draft.doi }, existingPapers) !== null;
+    const matchesBatch = Boolean(batchKey && seenBatchKeys.has(batchKey));
+    if (matchesExisting || matchesBatch) {
+      duplicatePaths.add(draft.path);
+    } else if (batchKey) {
+      seenBatchKeys.add(batchKey);
+    }
+  }
 
   useEffect(() => {
     if (!open) {
@@ -184,6 +205,17 @@ export default function ImportConfirmationDialog({
                       ) : (
                         <span className="truncate">{fileName}</span>
                       )}
+                      {duplicatePaths.has(draft.path) ? (
+                        <span
+                          className="shrink-0 rounded-[4px] border px-1.5 py-[1px] text-[10px] font-medium text-[var(--pq-warning)]"
+                          style={{
+                            borderColor: 'color-mix(in srgb, var(--pq-warning) 35%, transparent)',
+                            backgroundColor: 'color-mix(in srgb, var(--pq-warning) 10%, transparent)',
+                          }}
+                        >
+                          {l('重复', 'Dup')}
+                        </span>
+                      ) : null}
                       {draft.doi.trim() ? (
                         <span className="shrink-0 font-mono opacity-80">DOI</span>
                       ) : null}
@@ -203,7 +235,7 @@ export default function ImportConfirmationDialog({
                 </div>
 
                 {expanded ? (
-                  <div className="ml-8 mr-1 mt-2 grid grid-cols-2 gap-x-2.5 gap-y-2 rounded-[6px] bg-[var(--pq-surface-2)]/70 p-2.5 sm:grid-cols-6">
+                  <div className="ml-8 mr-1 mt-2 grid grid-cols-2 gap-x-2.5 gap-y-2 rounded-[6px] bg-[var(--pq-surface-2)] p-2.5 sm:grid-cols-6">
                     <label className="col-span-2 sm:col-span-3">
                       <div className="mb-0.5 text-[10.5px] text-[var(--pq-text-faint)]">
                         {l('作者', 'Authors')}
@@ -294,7 +326,7 @@ export default function ImportConfirmationDialog({
           })}
         </div>
 
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)]/40 px-4 py-2.5">
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-4 py-2.5">
           <div className="flex items-center gap-2">
             <span className="text-[11.5px] text-[var(--pq-text-muted)]">
               {l('全部归入', 'Folder')}
@@ -314,6 +346,16 @@ export default function ImportConfirmationDialog({
           </div>
 
           <div className="flex items-center gap-1.5">
+            {duplicatePaths.size > 0 && onRemoveDuplicates ? (
+              <button
+                type="button"
+                onClick={() => onRemoveDuplicates([...duplicatePaths])}
+                disabled={working}
+                className="pq-button h-7 px-2.5 text-[12px] text-[var(--pq-warning)] disabled:opacity-50"
+              >
+                {l(`移除重复 (${duplicatePaths.size})`, `Skip Dups (${duplicatePaths.size})`)}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={onAutoFillMetadata}

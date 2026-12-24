@@ -13,10 +13,11 @@ import {
 import { createPortal } from 'react-dom';
 import {
   ArrowUpDown,
-  BookOpenText,
+  BookmarkPlus,
   Check,
   ChevronDown,
   ExternalLink,
+  FileDown,
   FilePlus2,
   FileText,
   Filter,
@@ -28,7 +29,6 @@ import {
   Search,
   Sparkles,
   Star,
-  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -50,11 +50,12 @@ import {
   loadPaperHistoryMap,
   PAPER_READING_HEATMAP_UPDATED_EVENT,
 } from '../../../utils/paperHistory';
-import { formatReadingDuration } from '../../pdf/pdfReadingHeatmap';
 import { paperAuthors } from '../literatureUi';
+import type { LibraryFilterSnapshot } from '../../../utils/savedViews';
 import { openExternalUrl } from '../../../services/desktop';
 import { ccfBadgeClassName, formatCcfTooltip, formatVenueShortName, lookupCcfRank } from '../../../utils/ccfRank';
 import { buildTagHueMap, tagBadgeStyle } from '../../../utils/tagColors';
+import { FloatingMenuSurface } from '../../../components/FloatingMenuSurface';
 import { emitOpenNote } from '../../../app/appEvents';
 import type { Note } from '../../../types/notes';
 
@@ -110,6 +111,12 @@ interface LiteraturePaperListProps {
   error?: string;
   onSearchQueryChange: (value: string) => void;
   onHeySubmit?: (query: string) => void;
+  applyViewSignal?: { nonce: number; filters: LibraryFilterSnapshot } | null;
+  onSaveView?: (name: string, filters: LibraryFilterSnapshot) => void;
+  duplicateGroupCount?: number;
+  duplicateExtraCount?: number;
+  onSelectDuplicates?: () => void;
+  onCleanDuplicates?: () => void;
   onSortChange: (sortBy: LiteraturePaperListSortBy, sortDirection: LiteraturePaperListSortDirection) => void;
   onTitleDisplayModeChange: (mode: TitleDisplayMode) => void;
   onTagChange: (tagId: string | null) => void;
@@ -124,6 +131,7 @@ interface LiteraturePaperListProps {
   onClearMultiSelect?: () => void;
   onBatchFavorite?: (paperIds: string[]) => void;
   onBatchAssignCategory?: (paperIds: string[], categoryId: string) => void;
+  onBatchExportBibtex?: (paperIds: string[]) => void;
   onBatchTranslate?: (paperIds: string[]) => void;
   onBatchDelete?: (paperIds: string[]) => void;
   onOpenPaper: (paper: LiteraturePaper) => void;
@@ -181,6 +189,12 @@ export default function LiteraturePaperList({
   error = '',
   onSearchQueryChange,
   onHeySubmit,
+  applyViewSignal = null,
+  onSaveView,
+  duplicateGroupCount = 0,
+  duplicateExtraCount = 0,
+  onSelectDuplicates,
+  onCleanDuplicates,
   onSortChange,
   onTitleDisplayModeChange,
   onTagChange,
@@ -195,6 +209,7 @@ export default function LiteraturePaperList({
   onClearMultiSelect,
   onBatchFavorite,
   onBatchAssignCategory,
+  onBatchExportBibtex,
   onBatchTranslate,
   onBatchDelete,
   onOpenPaper,
@@ -232,6 +247,8 @@ export default function LiteraturePaperList({
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [importMenuOpen, setImportMenuOpen] = useState(false);
+  const [toolbarMenuAnchor, setToolbarMenuAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [batchCatAnchor, setBatchCatAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const importMenuRef = useRef<HTMLDivElement | null>(null);
   const DEFAULT_COL_WIDTHS: Record<string, number> = {
     title: 360,
@@ -277,14 +294,7 @@ export default function LiteraturePaperList({
   }, [colWidths]);
 
   useEffect(() => {
-    if (!importMenuOpen) return undefined;
-    const handlePointerDown = (event: globalThis.PointerEvent) => {
-      if (importMenuRef.current && !importMenuRef.current.contains(event.target as Node)) {
-        setImportMenuOpen(false);
-      }
-    };
-    window.addEventListener('pointerdown', handlePointerDown);
-    return () => window.removeEventListener('pointerdown', handlePointerDown);
+    return undefined;
   }, [importMenuOpen]);
 
   const startColResize = (
@@ -313,22 +323,33 @@ export default function LiteraturePaperList({
     const startRight = neighborCol
       ? rightEl?.getBoundingClientRect().width || colWidths[neighborCol] || DEFAULT_COL_WIDTHS[neighborCol] || 120
       : 0;
-    const minRight = neighborCol === 'title' ? 160 : 48;
+    const baselineWidths: Record<string, number> = {};
+    if (!allowHorizontalScroll && headerRow) {
+      for (const key of fullCols) {
+        const el = headerRow.querySelector(`[data-col-key="${key}"]`) as HTMLElement | null;
+        const measured = el?.getBoundingClientRect().width;
+        if (measured && measured > 0) {
+          baselineWidths[key] = Math.round(measured);
+        }
+      }
+    }
+    const minLeft = Math.min(min, Math.max(40, Math.round(startLeft + startRight - 40)));
+    const minRight = Math.min(neighborCol === 'title' ? 140 : 44, Math.max(40, Math.round(startLeft + startRight - 40)));
 
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
     const onMove = (moveEvent: globalThis.PointerEvent) => {
       const rawDelta = moveEvent.clientX - startX;
       if (neighborCol) {
-        // Adjacent-pair resize: ONLY this column and its immediate right neighbor trade width.
-        // Every other column stays frozen in place.
-        const minDelta = Math.max(min - startLeft, -startLeft + min);
+        // Adjacent-pair resize: snapshot all rendered widths so fr-based tracks keep every other column frozen.
+        const minDelta = minLeft - startLeft;
         const maxDelta = startRight - minRight;
-        const delta = Math.max(minDelta, Math.min(maxDelta, rawDelta));
+        const delta = minDelta <= maxDelta ? Math.max(minDelta, Math.min(maxDelta, rawDelta)) : 0;
         const nextLeft = Math.round(startLeft + delta);
         const nextRight = Math.round(startLeft + startRight - nextLeft);
         setColWidths((prev) => ({
           ...prev,
+          ...baselineWidths,
           [col]: nextLeft,
           [neighborCol]: nextRight,
         }));
@@ -367,7 +388,6 @@ export default function LiteraturePaperList({
       ),
     [INLINE_ONLY_COLS, customColumnByKey, orderedVisibleColumns],
   );
-  const showAuthors = visibleColSet.has('authors');
   const showVenue = visibleColSet.has('venue');
   const showCcf = visibleColSet.has('ccf');
   const showCitations = visibleColSet.has('citations');
@@ -392,11 +412,9 @@ export default function LiteraturePaperList({
           orderedTableColumns.length === 0
             ? 'minmax(180px, 1fr)'
             : [
-                `${colWidths.title ?? 360}px`,
-                ...orderedTableColumns.map((col, idx) =>
-                  idx === orderedTableColumns.length - 1
-                    ? 'minmax(48px, 1fr)'
-                    : `${colWidths[col] ?? DEFAULT_COL_WIDTHS[col] ?? 120}px`,
+                `minmax(0, ${Math.max(80, colWidths.title ?? 360)}fr)`,
+                ...orderedTableColumns.map(
+                  (col) => `minmax(0, ${Math.max(36, colWidths[col] ?? DEFAULT_COL_WIDTHS[col] ?? 120)}fr)`,
                 ),
               ].join(' '),
         width: '100%',
@@ -470,10 +488,34 @@ export default function LiteraturePaperList({
   const sortValue = `${sortBy}:${sortDirection}`;
   const selectedIdSet = useMemo(() => new Set(selectedPaperIds), [selectedPaperIds]);
   const multiSelectActive = selectedPaperIds.length > 0;
-  const currentTag = useMemo(
-    () => tags.find((tag) => tag.id === selectedTagId) ?? null,
-    [selectedTagId, tags],
-  );
+  const [savingViewOpen, setSavingViewOpen] = useState(false);
+  const [savingViewName, setSavingViewName] = useState('');
+  const lastViewNonceRef = useRef(0);
+
+  useEffect(() => {
+    if (!applyViewSignal || applyViewSignal.nonce === lastViewNonceRef.current) {
+      return;
+    }
+    lastViewNonceRef.current = applyViewSignal.nonce;
+    const f = applyViewSignal.filters;
+    setCcfFilters(new Set(f.ccfFilters as Array<'A' | 'B*' | 'B' | 'C' | 'none'>));
+    setVenueFilters(new Set(f.venueFilters));
+    setYearFrom(f.yearFrom ?? '');
+    setYearTo(f.yearTo ?? '');
+    setReadFilters(new Set(f.readFilters ?? []));
+    setOnlyFavorite(Boolean(f.onlyFavorite));
+    setOnlyOverview(Boolean(f.onlyOverview));
+    setOnlyMissingVenue(Boolean(f.onlyMissingVenue));
+    setTagFilters(new Set(f.tagFilters ?? []));
+    const nextCustom: Record<string, Set<string>> = {};
+    for (const [k, vals] of Object.entries(f.customFilters ?? {})) {
+      if (Array.isArray(vals) && vals.length > 0) {
+        nextCustom[k] = new Set(vals);
+      }
+    }
+    setCustomFilters(nextCustom);
+    setTagMenuOpen(false);
+  }, [applyViewSignal]);
   const currentSortLabel = useMemo(() => {
     if (venueSortDirection || citationSortDirection) {
       return locale === 'en-US' ? 'Sort' : '排序';
@@ -490,19 +532,6 @@ export default function LiteraturePaperList({
       return undefined;
     }
 
-    const handlePointerDown = (event: globalThis.MouseEvent) => {
-      const target = event.target as Node;
-      if (tagMenuOpen && tagMenuRef.current && !tagMenuRef.current.contains(target)) {
-        setTagMenuOpen(false);
-      }
-      if (sortMenuOpen && sortMenuRef.current && !sortMenuRef.current.contains(target)) {
-        setSortMenuOpen(false);
-      }
-      if (batchCategoryMenuOpen && batchCatMenuRef.current && !batchCatMenuRef.current.contains(target)) {
-        setBatchCategoryMenuOpen(false);
-      }
-    };
-
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         setTagMenuOpen(false);
@@ -511,10 +540,8 @@ export default function LiteraturePaperList({
       }
     };
 
-    window.addEventListener('mousedown', handlePointerDown);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      window.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [batchCategoryMenuOpen, sortMenuOpen, tagMenuOpen]);
@@ -1100,9 +1127,12 @@ export default function LiteraturePaperList({
             <div ref={tagMenuRef} className="relative">
               <button
                 type="button"
-                onClick={() => {
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setToolbarMenuAnchor({ x: Math.max(8, rect.right - 320), y: rect.bottom + 4 });
                   setTagMenuOpen((open) => !open);
                   setSortMenuOpen(false);
+                  setImportMenuOpen(false);
                 }}
                 className={clsx(
                   'inline-flex h-8 items-center gap-1 rounded-[var(--pq-radius-sm)] border px-2 text-[12px] font-medium transition-colors',
@@ -1120,7 +1150,12 @@ export default function LiteraturePaperList({
                 <ChevronDown className="h-3 w-3 opacity-70" strokeWidth={2} />
               </button>
               {tagMenuOpen ? (
-                <div className="pq-acrylic pq-model-menu absolute right-0 top-[calc(100%+4px)] z-40 max-h-[75vh] w-80 space-y-3 overflow-y-auto p-3">
+                <FloatingMenuSurface
+                  x={toolbarMenuAnchor.x}
+                  y={toolbarMenuAnchor.y}
+                  onClose={() => setTagMenuOpen(false)}
+                  className="pq-acrylic pq-model-menu w-80 space-y-3 p-3"
+                >
                   <div className="flex items-center justify-between">
                     <span className="text-[12px] font-semibold text-[var(--pq-text)]">
                       {l('筛选', 'Filters')}
@@ -1421,16 +1456,86 @@ export default function LiteraturePaperList({
                       </div>
                     );
                   })}
-                </div>
+
+                  {onSaveView && activeFilterCount > 0 ? (
+                    <div className="border-t border-[var(--pq-border-subtle)] pt-2.5">
+                      {savingViewOpen ? (
+                        <form
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            const trimmed = savingViewName.trim();
+                            if (!trimmed) return;
+                            const customObj: Record<string, string[]> = {};
+                            for (const [key, setVal] of Object.entries(customFilters)) {
+                              if (setVal.size > 0) customObj[key] = [...setVal];
+                            }
+                            onSaveView(trimmed, {
+                              ccfFilters: [...ccfFilters],
+                              venueFilters: [...venueFilters],
+                              yearFrom,
+                              yearTo,
+                              readFilters: [...readFilters],
+                              onlyFavorite,
+                              onlyOverview,
+                              onlyMissingVenue,
+                              tagFilters: [...new Set([...tagFilters, ...(selectedTagId ? [selectedTagId] : [])])],
+                              customFilters: customObj,
+                            });
+                            setSavingViewName('');
+                            setSavingViewOpen(false);
+                          }}
+                          className="flex items-center gap-1.5"
+                        >
+                          <input
+                            autoFocus
+                            value={savingViewName}
+                            onChange={(event) => setSavingViewName(event.target.value)}
+                            placeholder={l('视图名称，如 近3年CCF A', 'View name…')}
+                            className="pq-input h-7 min-w-0 flex-1 px-2 text-[12px]"
+                          />
+                          <button
+                            type="submit"
+                            className="pq-button-primary h-7 shrink-0 px-2 text-[11.5px]"
+                          >
+                            {l('保存', 'Save')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSavingViewOpen(false);
+                              setSavingViewName('');
+                            }}
+                            className="pq-icon-button h-7 w-7 shrink-0"
+                            aria-label={l('取消', 'Cancel')}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setSavingViewOpen(true)}
+                          className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[5px] border border-dashed border-[var(--pq-border-strong)] bg-transparent text-[11.5px] font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
+                        >
+                          <BookmarkPlus className="h-3.5 w-3.5" strokeWidth={1.8} />
+                          <span>{l('保存当前筛选为智能视图', 'Save as Smart View')}</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : null}
+                </FloatingMenuSurface>
               ) : null}
             </div>
 
             <div ref={sortMenuRef} className="relative">
               <button
                 type="button"
-                onClick={() => {
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setToolbarMenuAnchor({ x: Math.max(8, rect.right - 176), y: rect.bottom + 4 });
                   setSortMenuOpen((open) => !open);
                   setTagMenuOpen(false);
+                  setImportMenuOpen(false);
                 }}
                 className="inline-flex h-8 items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-[12px] font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
                 title={l('排序方式', 'Sort by')}
@@ -1440,7 +1545,12 @@ export default function LiteraturePaperList({
                 <ChevronDown className="h-3 w-3 opacity-70" strokeWidth={2} />
               </button>
               {sortMenuOpen ? (
-                <div className="pq-acrylic pq-model-menu absolute right-0 top-[calc(100%+4px)] z-40 w-44 p-1">
+                <FloatingMenuSurface
+                  x={toolbarMenuAnchor.x}
+                  y={toolbarMenuAnchor.y}
+                  onClose={() => setSortMenuOpen(false)}
+                  className="pq-acrylic pq-model-menu w-44 p-1"
+                >
                   {SORT_OPTIONS.map((option) => {
                     const active = !venueSortDirection && !citationSortDirection && option.value === sortValue;
                     const label = locale === 'en-US' ? option.labelEn : option.labelZh;
@@ -1470,7 +1580,7 @@ export default function LiteraturePaperList({
                       </button>
                     );
                   })}
-                </div>
+                </FloatingMenuSurface>
               ) : null}
             </div>
 
@@ -1504,7 +1614,13 @@ export default function LiteraturePaperList({
                   <span aria-hidden="true" className="h-4 w-[1px] bg-current opacity-20" />
                   <button
                     type="button"
-                    onClick={() => setImportMenuOpen((open) => !open)}
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setToolbarMenuAnchor({ x: Math.max(8, rect.right - 176), y: rect.bottom + 4 });
+                      setTagMenuOpen(false);
+                      setSortMenuOpen(false);
+                      setImportMenuOpen((open) => !open);
+                    }}
                     disabled={working}
                     aria-label={l('更多导入方式', 'More import options')}
                     className="inline-flex h-full shrink-0 items-center justify-center rounded-r-[var(--pq-radius-sm)] px-1.5 transition-colors hover:bg-[var(--pq-accent-button-bg-hover)] disabled:opacity-50"
@@ -1514,7 +1630,12 @@ export default function LiteraturePaperList({
                 </>
               ) : null}
               {importMenuOpen && onImportPdfFolder ? (
-                <div className="pq-acrylic absolute right-0 top-[calc(100%+4px)] z-40 w-44 p-1">
+                <FloatingMenuSurface
+                  x={toolbarMenuAnchor.x}
+                  y={toolbarMenuAnchor.y}
+                  onClose={() => setImportMenuOpen(false)}
+                  className="pq-acrylic w-44 p-1"
+                >
                   <button
                     type="button"
                     onClick={() => {
@@ -1537,11 +1658,48 @@ export default function LiteraturePaperList({
                     <FolderInput className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                     <span>{l('导入整个文件夹', 'Import Folder')}</span>
                   </button>
-                </div>
+                </FloatingMenuSurface>
               ) : null}
             </div>
           </div>
         </div>
+
+        {duplicateGroupCount > 0 ? (
+          <div
+            className="mt-2 flex items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] border px-2.5 py-1 text-[11.5px]"
+            style={{
+              borderColor: 'color-mix(in srgb, var(--pq-warning) 30%, transparent)',
+              backgroundColor: 'color-mix(in srgb, var(--pq-warning) 8%, transparent)',
+            }}
+          >
+            <span className="truncate text-[var(--pq-text)]">
+              {l(
+                `发现 ${duplicateGroupCount} 组重复文献（${duplicateExtraCount} 条多余）`,
+                `${duplicateGroupCount} duplicate group(s) (${duplicateExtraCount} extra)`,
+              )}
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              {onSelectDuplicates ? (
+                <button
+                  type="button"
+                  onClick={onSelectDuplicates}
+                  className="bg-transparent text-[11.5px] font-medium text-[var(--pq-text-muted)] hover:text-[var(--pq-text)] hover:underline"
+                >
+                  {l('勾选查看', 'Select')}
+                </button>
+              ) : null}
+              {onCleanDuplicates ? (
+                <button
+                  type="button"
+                  onClick={onCleanDuplicates}
+                  className="bg-transparent text-[11.5px] font-medium text-[var(--pq-warning)] hover:underline"
+                >
+                  {l('一键去重', 'Deduplicate')}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
 
         {error ? (
           <div className="mt-2 flex items-center gap-2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2.5 py-1 text-[11.5px] text-[var(--pq-error)]">
@@ -1775,9 +1933,9 @@ export default function LiteraturePaperList({
         ) : null}
         {loading ? (
           <div className="divide-y divide-[var(--pq-border-subtle)]">
-            <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]/40" />
-            <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]/40" />
-            <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]/40" />
+            <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]" />
+            <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]" />
+            <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]" />
           </div>
         ) : visiblePapers.length === 0 ? (
           <div className="flex h-full min-h-[280px] flex-col items-center justify-center px-6 text-center">
@@ -1819,13 +1977,10 @@ export default function LiteraturePaperList({
               const overviewGenerated =
                 paperStatuses[paper.id]?.overviewGenerated ?? Boolean(paper.aiSummary?.trim());
               const readingMs = heatmapsByPaperId[paper.id]?.totalMs ?? 0;
-              const readingProgress = Math.max(0, Math.min(1, Number(paper.readingProgress) || 0));
               const isUnread = readingMs <= 0 && !paper.lastReadAt;
               const authorLabel = paperAuthors(paper, locale);
               const venueLabel = paper.publication?.trim() || '';
               const ccfMatch = lookupCcfRank(venueLabel);
-              const visibleTags = (paper.tags ?? []).slice(0, 2);
-              const extraTagCount = Math.max(0, (paper.tags ?? []).length - 2);
 
               const primaryTitle = paper.title;
               const secondaryTitle =
@@ -1892,11 +2047,11 @@ export default function LiteraturePaperList({
                       active
                         ? 'border-l-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
                         : checked
-                          ? 'border-l-[var(--pq-accent)]/60 bg-[var(--pq-accent-soft)]/55'
+                          ? 'border-l-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
                           : dropIndicator?.paperId === paper.id
                             ? 'border-l-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
                             : rowIndex % 2 === 1
-                              ? 'border-l-transparent bg-[var(--pq-surface-2)]/40 hover:bg-[var(--pq-hover)]'
+                              ? 'border-l-transparent bg-[var(--pq-surface-2)] hover:bg-[var(--pq-hover)]'
                               : 'border-l-transparent bg-transparent hover:bg-[var(--pq-hover)]',
                       (sortDraggingPaperId === paper.id || categoryDraggingPaperId === paper.id) && 'opacity-55',
                     )}
@@ -1986,9 +2141,7 @@ export default function LiteraturePaperList({
                                   return;
                                 }
                                 const rect = event.currentTarget.getBoundingClientRect();
-                                const x = Math.min(rect.left, window.innerWidth - 236);
-                                const y = Math.min(rect.bottom + 4, window.innerHeight - 200);
-                                setNotePicker({ notes: linked, x: Math.max(8, x), y: Math.max(8, y) });
+                                setNotePicker({ notes: linked, x: rect.left, y: rect.bottom + 4 });
                               }}
                               title={l(
                                 `打开关联笔记 (${(notesByPaperId[paper.id] ?? []).length})`,
@@ -2017,7 +2170,7 @@ export default function LiteraturePaperList({
                     {orderedTableColumns.map((colKey) => {
                       if (colKey === 'authors') {
                         return (
-                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-left text-[12px] text-[var(--pq-text-muted)]">
+                          <div key={colKey} className="min-w-0 truncate px-2.5 pt-[2px] text-left text-[12px] text-[var(--pq-text-muted)]">
                             {authorLabel || '—'}
                           </div>
                         );
@@ -2303,14 +2456,24 @@ export default function LiteraturePaperList({
               <div ref={batchCatMenuRef} className="relative">
                 <button
                   type="button"
-                  onClick={() => setBatchCategoryMenuOpen((open) => !open)}
+                  onClick={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setBatchCatAnchor({ x: rect.left, y: rect.top - 6 });
+                    setBatchCategoryMenuOpen((open) => !open);
+                  }}
                   className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-[12px] font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                 >
                   <FolderInput className="h-3.5 w-3.5" strokeWidth={1.8} />
                   {l('归类', 'Move')}
                 </button>
                 {batchCategoryMenuOpen ? (
-                  <div className="pq-acrylic pq-model-menu absolute bottom-[calc(100%+6px)] left-0 z-50 max-h-56 w-44 overflow-y-auto p-1">
+                  <FloatingMenuSurface
+                    x={batchCatAnchor.x}
+                    y={batchCatAnchor.y}
+                    placement="up"
+                    onClose={() => setBatchCategoryMenuOpen(false)}
+                    className="pq-acrylic pq-model-menu max-h-56 w-44 p-1"
+                  >
                     {userCategories.map((cat) => (
                       <button
                         key={cat.id}
@@ -2324,9 +2487,20 @@ export default function LiteraturePaperList({
                         {cat.name}
                       </button>
                     ))}
-                  </div>
+                  </FloatingMenuSurface>
                 ) : null}
               </div>
+            ) : null}
+
+            {onBatchExportBibtex ? (
+              <button
+                type="button"
+                onClick={() => onBatchExportBibtex(selectedPaperIds)}
+                className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-[12px] font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+              >
+                <FileDown className="h-3.5 w-3.5" strokeWidth={1.8} />
+                {l('导出 .bib', 'Export .bib')}
+              </button>
             ) : null}
 
             {onBatchTranslate ? (
@@ -2395,20 +2569,13 @@ export default function LiteraturePaperList({
         </div>,
         document.body,
       ) : null}
-      {notePicker ? createPortal(
-        <div
-          className="fixed inset-0 z-[10000]"
-          onClick={() => setNotePicker(null)}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            setNotePicker(null);
-          }}
+      {notePicker ? (
+        <FloatingMenuSurface
+          x={notePicker.x}
+          y={notePicker.y}
+          onClose={() => setNotePicker(null)}
+          className="pq-popover-in w-56 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
         >
-          <div
-            className="pq-popover-in fixed w-56 overflow-hidden rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
-            style={{ left: notePicker.x, top: notePicker.y }}
-            onClick={(event) => event.stopPropagation()}
-          >
             <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--pq-text-faint)]">
               {l('关联笔记', 'Linked Notes')}
             </div>
@@ -2431,9 +2598,7 @@ export default function LiteraturePaperList({
                 </button>
               ))}
             </div>
-          </div>
-        </div>,
-        document.body,
+        </FloatingMenuSurface>
       ) : null}
     </section>
   );

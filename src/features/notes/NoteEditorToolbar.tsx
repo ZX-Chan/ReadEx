@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import type { Editor } from '@tiptap/core';
 import { useEditorState } from '@tiptap/react';
 import {
   Bold,
   ChevronDown,
+  Code,
   Code2,
   FileText,
   Heading1,
   Heading2,
+  Heading3,
   Highlighter,
   ImageIcon,
   Italic,
@@ -16,12 +19,15 @@ import {
   List,
   ListChecks,
   ListOrdered,
+  Minus,
   Pilcrow,
   Quote,
   Redo2,
+  RemoveFormatting,
   Sigma,
   Strikethrough,
   Table2,
+  Underline,
   Undo2,
   X,
 } from 'lucide-react';
@@ -96,10 +102,15 @@ interface ToolbarEditorState {
   isParagraph: boolean;
   isHeading1: boolean;
   isHeading2: boolean;
+  isHeading3: boolean;
   isBold: boolean;
   isItalic: boolean;
+  isUnderline: boolean;
   isStrike: boolean;
+  isInlineCode: boolean;
   isHighlight: boolean;
+  highlightColor: string;
+  textColor: string;
   isBulletList: boolean;
   isOrderedList: boolean;
   isTaskList: boolean;
@@ -114,10 +125,15 @@ const EMPTY_TOOLBAR_STATE: ToolbarEditorState = {
   isParagraph: false,
   isHeading1: false,
   isHeading2: false,
+  isHeading3: false,
   isBold: false,
   isItalic: false,
+  isUnderline: false,
   isStrike: false,
+  isInlineCode: false,
   isHighlight: false,
+  highlightColor: '',
+  textColor: '',
   isBulletList: false,
   isOrderedList: false,
   isTaskList: false,
@@ -128,15 +144,39 @@ const EMPTY_TOOLBAR_STATE: ToolbarEditorState = {
   canRedo: false,
 };
 
+const TEXT_COLOR_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
+  { label: '主题红', value: '#b91c1c' },
+  { label: '珊瑚橙', value: '#c2410c' },
+  { label: '琥珀黄', value: '#b45309' },
+  { label: '松叶绿', value: '#15803d' },
+  { label: '青碧色', value: '#0f766e' },
+  { label: '钢蓝色', value: '#1d4ed8' },
+  { label: '靛紫色', value: '#6d28d9' },
+  { label: '玫瑰粉', value: '#be185d' },
+  { label: '中性灰', value: '#6b7280' },
+];
+
+const HIGHLIGHT_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
+  { label: '暖黄', value: '#fef08a' },
+  { label: '嫩绿', value: '#bbf7d0' },
+  { label: '冰蓝', value: '#bae6fd' },
+  { label: '浅粉', value: '#fbcfe8' },
+  { label: '淡紫', value: '#ddd6fe' },
+  { label: '杏橙', value: '#fed7aa' },
+];
+
 export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
   const [tableOpen, setTableOpen] = useState(false);
   const [tableSize, setTableSize] = useState({ rows: 3, cols: 3 });
   const [tableMenuPosition, setTableMenuPosition] = useState<{ left: number; top: number } | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
+  const [templateAnchor, setTemplateAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [colorMenu, setColorMenu] = useState<null | { kind: 'text' | 'highlight'; x: number; y: number }>(null);
   const [inputMenu, setInputMenu] = useState<null | {
     kind: 'link' | 'image' | 'math';
     value: string;
   }>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const tableButtonRef = useRef<HTMLButtonElement | null>(null);
   const tableMenuRef = useRef<HTMLDivElement | null>(null);
@@ -150,10 +190,15 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
           isParagraph: currentEditor.isActive('paragraph'),
           isHeading1: currentEditor.isActive('heading', { level: 1 }),
           isHeading2: currentEditor.isActive('heading', { level: 2 }),
+          isHeading3: currentEditor.isActive('heading', { level: 3 }),
           isBold: currentEditor.isActive('bold'),
           isItalic: currentEditor.isActive('italic'),
+          isUnderline: currentEditor.isActive('underline'),
           isStrike: currentEditor.isActive('strike'),
+          isInlineCode: currentEditor.isActive('code'),
           isHighlight: currentEditor.isActive('highlight'),
+          highlightColor: String(currentEditor.getAttributes('highlight')?.color || ''),
+          textColor: String(currentEditor.getAttributes('textStyle')?.color || ''),
           isBulletList: currentEditor.isActive('bulletList'),
           isOrderedList: currentEditor.isActive('orderedList'),
           isTaskList: currentEditor.isActive('taskList'),
@@ -266,7 +311,7 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
   };
 
   return (
-    <div className="relative flex min-h-10 flex-wrap items-center gap-1 border-b border-[var(--pq-border)] bg-[var(--pq-surface)] px-3 py-1.5">
+    <div ref={toolbarRef} className="relative flex min-h-10 flex-wrap items-center gap-1 border-b border-[var(--pq-border)] bg-[var(--pq-surface)] px-3 py-1.5">
       <ToolbarButton title="Undo" disabled={!editorState.canUndo} onClick={() => chain().undo().run()}>
         <Undo2 className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
@@ -283,6 +328,9 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
       <ToolbarButton title="Heading 2" active={editorState.isHeading2} onClick={() => chain().toggleHeading({ level: 2 }).run()}>
         <Heading2 className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
+      <ToolbarButton title="Heading 3" active={editorState.isHeading3} onClick={() => chain().toggleHeading({ level: 3 }).run()}>
+        <Heading3 className="h-3.5 w-3.5" strokeWidth={1.8} />
+      </ToolbarButton>
       <Divider />
       <ToolbarButton title="Bold" active={editorState.isBold} onClick={() => chain().toggleBold().run()}>
         <Bold className="h-3.5 w-3.5" strokeWidth={1.8} />
@@ -290,11 +338,70 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
       <ToolbarButton title="Italic" active={editorState.isItalic} onClick={() => chain().toggleItalic().run()}>
         <Italic className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
+      <ToolbarButton title="Underline" active={editorState.isUnderline} onClick={() => chain().toggleUnderline().run()}>
+        <Underline className="h-3.5 w-3.5" strokeWidth={1.8} />
+      </ToolbarButton>
       <ToolbarButton title="Strike" active={editorState.isStrike} onClick={() => chain().toggleStrike().run()}>
         <Strikethrough className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Highlight" active={editorState.isHighlight} onClick={() => chain().toggleHighlight({ color: '#fef3c7' }).run()}>
+      <ToolbarButton title="Inline code" active={editorState.isInlineCode} onClick={() => chain().toggleCode().run()}>
+        <Code className="h-3.5 w-3.5" strokeWidth={1.8} />
+      </ToolbarButton>
+      <button
+        type="button"
+        title="文字颜色"
+        aria-label="文字颜色"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setTemplateOpen(false);
+          setTableOpen(false);
+          setInputMenu(null);
+          setColorMenu((cur) =>
+            cur?.kind === 'text' ? null : { kind: 'text', x: rect.left, y: rect.bottom + 6 },
+          );
+        }}
+        className={cn(
+          'pq-note-toolbar-button relative flex h-7 w-7 flex-col items-center justify-center rounded-[5px]',
+          colorMenu?.kind === 'text' && 'is-active',
+        )}
+      >
+        <span className="text-[12.5px] font-semibold leading-none text-[var(--pq-text)]">A</span>
+        <span
+          className="mt-[2px] h-[2.5px] w-3.5 rounded-full"
+          style={{ backgroundColor: editorState.textColor || 'var(--pq-accent)' }}
+        />
+      </button>
+      <button
+        type="button"
+        title="高亮背景色"
+        aria-label="高亮背景色"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setTemplateOpen(false);
+          setTableOpen(false);
+          setInputMenu(null);
+          setColorMenu((cur) =>
+            cur?.kind === 'highlight' ? null : { kind: 'highlight', x: rect.left, y: rect.bottom + 6 },
+          );
+        }}
+        className={cn(
+          'pq-note-toolbar-button relative flex h-7 w-7 flex-col items-center justify-center rounded-[5px]',
+          (editorState.isHighlight || colorMenu?.kind === 'highlight') && 'is-active',
+        )}
+      >
         <Highlighter className="h-3.5 w-3.5" strokeWidth={1.8} />
+        <span
+          className="absolute bottom-[3px] h-[2px] w-3.5 rounded-full"
+          style={{ backgroundColor: editorState.highlightColor || '#fef08a' }}
+        />
+      </button>
+      <ToolbarButton
+        title="清除格式"
+        onClick={() => chain().unsetAllMarks().run()}
+      >
+        <RemoveFormatting className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
       <Divider />
       <ToolbarButton title="Bullet list" active={editorState.isBulletList} onClick={() => chain().toggleBulletList().run()}>
@@ -312,6 +419,9 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
       <ToolbarButton title="Code block" active={editorState.isCodeBlock} onClick={() => chain().toggleCodeBlock().run()}>
         <Code2 className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
+      <ToolbarButton title="分割线" onClick={() => chain().setHorizontalRule().run()}>
+        <Minus className="h-3.5 w-3.5" strokeWidth={1.8} />
+      </ToolbarButton>
       <Divider />
       <ToolbarButton title="Component" onClick={insertComponentBlock}>
         <FileText className="h-3.5 w-3.5" strokeWidth={1.8} />
@@ -320,7 +430,9 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
         <button
           type="button"
           className="pq-button h-7 gap-1 px-2 text-xs"
-          onClick={() => {
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setTemplateAnchor({ x: rect.left, y: rect.bottom + 6 });
             setInputMenu(null);
             setTableOpen(false);
             setTemplateOpen((open) => !open);
@@ -332,7 +444,12 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
           <ChevronDown className="h-3 w-3" strokeWidth={1.8} />
         </button>
         {templateOpen ? (
-          <div className="pq-note-toolbar-menu absolute left-0 top-9 z-30 w-64">
+          <FloatingMenuSurface
+            x={templateAnchor.x}
+            y={templateAnchor.y}
+            onClose={() => setTemplateOpen(false)}
+            className="pq-note-toolbar-menu pq-popover-in w-64"
+          >
             {NOTE_TEMPLATES.map((template) => (
               <button key={template.id} type="button" onClick={() => insertTemplate(template)}>
                 <FileText className="h-4 w-4" strokeWidth={1.8} />
@@ -344,7 +461,7 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
                 </span>
               </button>
             ))}
-          </div>
+          </FloatingMenuSurface>
         ) : null}
       </div>
       <div className="relative">
@@ -418,52 +535,149 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
           setInputMenu(null);
         }}
       />
-      {inputMenu ? (
-        <form
-          className="absolute right-3 top-full z-30 mt-1.5 flex w-[min(320px,calc(100%-24px))] items-center gap-2 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface)] p-2 shadow-[var(--pq-shadow-dialog)]"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submitInputMenu();
-          }}
+      {colorMenu ? (
+        <FloatingMenuSurface
+          x={colorMenu.x}
+          y={colorMenu.y}
+          onClose={() => setColorMenu(null)}
+          className="pq-popover-in w-52 rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-2.5 shadow-[var(--pq-shadow-dialog)]"
         >
-          <input
-            autoFocus
-            value={inputMenu.value}
-            onChange={(event) => setInputMenu({ ...inputMenu, value: event.target.value })}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') setInputMenu(null);
-            }}
-            placeholder={
-              inputMenu.kind === 'link'
-                ? TOOLBAR_TEXT.linkPrompt
-                : inputMenu.kind === 'image'
-                  ? TOOLBAR_TEXT.imagePrompt
-                  : TOOLBAR_TEXT.mathPrompt
-            }
-            className="pq-input h-8 min-w-0 flex-1 px-2 text-xs"
-          />
-          <button type="submit" className="pq-button-primary h-8 px-3 text-xs">
-            Insert
-          </button>
-          {inputMenu.kind === 'image' ? (
+          <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-[var(--pq-text-faint)]">
+            <span>{colorMenu.kind === 'text' ? '文字颜色' : '高亮背景色'}</span>
             <button
               type="button"
-              className="pq-button h-8 px-3 text-xs"
-              onClick={() => imageInputRef.current?.click()}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                if (colorMenu.kind === 'text') {
+                  chain().unsetColor().run();
+                } else {
+                  chain().unsetHighlight().run();
+                }
+                setColorMenu(null);
+              }}
+              className="bg-transparent text-[11px] text-[var(--pq-accent)] hover:underline"
             >
-              File
+              {colorMenu.kind === 'text' ? '恢复默认' : '清除高亮'}
             </button>
-          ) : null}
-          <button
-            type="button"
-            className="pq-icon-button h-8 w-8 shrink-0"
-            onClick={() => setInputMenu(null)}
-            aria-label="Close"
-          >
-            <X className="h-3.5 w-3.5" strokeWidth={2} />
-          </button>
-        </form>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {(colorMenu.kind === 'text' ? TEXT_COLOR_PRESETS : HIGHLIGHT_PRESETS).map((swatch) => {
+              const active =
+                colorMenu.kind === 'text'
+                  ? editorState.textColor.toLowerCase() === swatch.value.toLowerCase()
+                  : editorState.highlightColor.toLowerCase() === swatch.value.toLowerCase();
+              return (
+                <button
+                  key={swatch.value}
+                  type="button"
+                  title={swatch.label}
+                  aria-label={swatch.label}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    if (colorMenu.kind === 'text') {
+                      chain().setColor(swatch.value).run();
+                    } else {
+                      chain().toggleHighlight({ color: swatch.value }).run();
+                    }
+                    setColorMenu(null);
+                  }}
+                  className={cn(
+                    'h-7 w-full rounded-[5px] border transition-transform hover:scale-105',
+                    active ? 'border-[var(--pq-text)] ring-1 ring-[var(--pq-accent)]' : 'border-[var(--pq-border)]',
+                  )}
+                  style={{ backgroundColor: swatch.value }}
+                />
+              );
+            })}
+            <label
+              title="自定义颜色"
+              className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[5px] border border-dashed border-[var(--pq-border-strong)] bg-[var(--pq-surface-2)] text-[10px] font-medium text-[var(--pq-text-muted)] hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
+            >
+              <input
+                type="color"
+                value={
+                  colorMenu.kind === 'text'
+                    ? /^#[0-9a-f]{6}$/i.test(editorState.textColor)
+                      ? editorState.textColor
+                      : '#275780'
+                    : /^#[0-9a-f]{6}$/i.test(editorState.highlightColor)
+                      ? editorState.highlightColor
+                      : '#fef08a'
+                }
+                onChange={(event) => {
+                  const nextHex = event.target.value;
+                  if (colorMenu.kind === 'text') {
+                    chain().setColor(nextHex).run();
+                  } else {
+                    chain().setHighlight({ color: nextHex }).run();
+                  }
+                }}
+                className="sr-only"
+              />
+              +
+            </label>
+          </div>
+        </FloatingMenuSurface>
       ) : null}
+
+      {inputMenu ? (() => {
+        const barRect = toolbarRef.current?.getBoundingClientRect();
+        const anchorX = barRect ? Math.max(8, barRect.right - 332) : 16;
+        const anchorY = barRect ? barRect.bottom + 6 : 80;
+        return (
+          <FloatingMenuSurface
+            x={anchorX}
+            y={anchorY}
+            onClose={() => setInputMenu(null)}
+            className="pq-popover-in w-[min(320px,calc(100vw-24px))] rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface)] p-2 shadow-[var(--pq-shadow-dialog)]"
+          >
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitInputMenu();
+              }}
+            >
+              <input
+                autoFocus
+                value={inputMenu.value}
+                onChange={(event) => setInputMenu({ ...inputMenu, value: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') setInputMenu(null);
+                }}
+                placeholder={
+                  inputMenu.kind === 'link'
+                    ? TOOLBAR_TEXT.linkPrompt
+                    : inputMenu.kind === 'image'
+                      ? TOOLBAR_TEXT.imagePrompt
+                      : TOOLBAR_TEXT.mathPrompt
+                }
+                className="pq-input h-8 min-w-0 flex-1 px-2 text-xs"
+              />
+              <button type="submit" className="pq-button-primary h-8 px-3 text-xs">
+                Insert
+              </button>
+              {inputMenu.kind === 'image' ? (
+                <button
+                  type="button"
+                  className="pq-button h-8 px-3 text-xs"
+                  onClick={() => imageInputRef.current?.click()}
+                >
+                  File
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="pq-icon-button h-8 w-8 shrink-0"
+                onClick={() => setInputMenu(null)}
+                aria-label="Close"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+            </form>
+          </FloatingMenuSurface>
+        );
+      })() : null}
     </div>
   );
 }

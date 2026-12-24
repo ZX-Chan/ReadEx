@@ -20,6 +20,7 @@ import { ContextMenu, type ContextMenuEntry } from '../../components/ContextMenu
 import { useWheelScrollDelegate } from '../../hooks/useWheelScrollDelegate';
 import { useThemeStore } from '../../stores/useThemeStore';
 import { PdfAnnotationPopover } from './PdfAnnotationPopover';
+import { PdfFindBar } from './PdfFindBar';
 import { approveWritePath, selectSavePdfPath, writeLocalBinaryFile } from '../../services/desktop';
 import {
   extractTranslatableMarkdownFromMineruBlock,
@@ -65,7 +66,6 @@ import {
   arePageHostsEqual,
   ensurePageOverlayElement,
   getPageElementHeight,
-  getPageTargetFromElement,
   getPageTargetFromEvent,
   getRenderedPageSize,
   getScopedSelectionPayload,
@@ -256,6 +256,19 @@ function PdfViewer({
     id: string;
     anchorRect?: { left: number; top: number; right: number; bottom: number };
   } | null>(null);
+  const [findBarOpen, setFindBarOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
+  const [findMatches, setFindMatches] = useState<{ current: number; total: number }>({
+    current: 0,
+    total: 0,
+  });
+  const [findNotFound, setFindNotFound] = useState(false);
+  const [findPending, setFindPending] = useState(false);
+  const [findFocusNonce, setFindFocusNonce] = useState(0);
+  const findControllerRef = useRef<any>(null);
+  const findQueryRef = useRef('');
+  const findCaseSensitiveRef = useRef(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const thumbnailSidebarRef = useRef<HTMLElement | null>(null);
   const viewerRef = useRef<HTMLDivElement | null>(null);
@@ -1728,6 +1741,12 @@ function PdfViewer({
     setStringStateIfChanged(setZoomLabel, '100%');
     setSaveMessage('');
     setDocumentError('');
+    findQueryRef.current = '';
+    setFindBarOpen(false);
+    setFindQuery('');
+    setFindMatches({ current: 0, total: 0 });
+    setFindNotFound(false);
+    setFindPending(false);
     clearSelectionCommitTimer();
     clearPendingBlockSelect();
   }, [clearPendingBlockSelect, clearSelectionCommitTimer, documentInit, getSavedScrollPage]);
@@ -1755,6 +1774,16 @@ function PdfViewer({
 
     let eventBus: any = null;
     let linkService: any = null;
+    let findController: any = null;
+    let handleUpdateFindMatchesCount:
+      | ((event: { matchesCount?: { current?: number; total?: number } }) => void)
+      | null = null;
+    let handleUpdateFindControlState:
+      | ((event: {
+          state?: number;
+          matchesCount?: { current?: number; total?: number };
+        }) => void)
+      | null = null;
     let handlePagesInit: (() => void) | null = null;
     let handlePageChanging: ((event: { pageNumber?: number }) => void) | null = null;
     let handleScaleChanging: ((event: { scale?: number }) => void) | null = null;
@@ -1766,7 +1795,7 @@ function PdfViewer({
       | null = null;
 
     void import('pdfjs-dist/web/pdf_viewer.mjs')
-      .then(async ({ EventBus, PDFLinkService, PDFViewer: PdfJsViewer }) => {
+      .then(async ({ EventBus, PDFFindController, PDFLinkService, PDFViewer: PdfJsViewer }) => {
         if (cancelled) {
           return;
         }
@@ -1774,6 +1803,8 @@ function PdfViewer({
         eventBus = new EventBus();
         eventBusRef.current = eventBus;
         linkService = new PDFLinkService({ eventBus });
+        findController = new PDFFindController({ eventBus, linkService });
+        findControllerRef.current = findController;
         viewer.textContent = '';
 
         const pdfViewer = new PdfJsViewer({
@@ -1781,6 +1812,7 @@ function PdfViewer({
           viewer,
           eventBus,
           linkService,
+          findController,
           removePageBorders: true,
           annotationMode: AnnotationMode.ENABLE_FORMS,
           annotationEditorMode: AnnotationEditorType.NONE,
@@ -1857,6 +1889,33 @@ function PdfViewer({
           }
         };
 
+        handleUpdateFindMatchesCount = (event) => {
+          if (!findQueryRef.current.trim()) {
+            return;
+          }
+          const current = Number(event.matchesCount?.current ?? 0);
+          const total = Number(event.matchesCount?.total ?? 0);
+          setFindMatches({ current, total });
+          if (total > 0) {
+            setFindNotFound(false);
+          }
+        };
+
+        handleUpdateFindControlState = (event) => {
+          if (!findQueryRef.current.trim()) {
+            setFindMatches({ current: 0, total: 0 });
+            setFindNotFound(false);
+            setFindPending(false);
+            return;
+          }
+          const current = Number(event.matchesCount?.current ?? 0);
+          const total = Number(event.matchesCount?.total ?? 0);
+          setFindMatches({ current, total });
+          // PDF.js FindState: FOUND=0, NOT_FOUND=1, WRAPPED=2, PENDING=3
+          setFindNotFound(event.state === 1);
+          setFindPending(event.state === 3);
+        };
+
         eventBus.on('annotationeditoruimanager', handleAnnotationEditorUiManager);
         eventBus.on('annotationeditorstateschanged', handleEditorStatesChanged);
         eventBus.on('pagesinit', handlePagesInit);
@@ -1864,6 +1923,8 @@ function PdfViewer({
         eventBus.on('scalechanging', handleScaleChanging);
         eventBus.on('pagerender', handlePageRender);
         eventBus.on('pagerendered', handlePageRendered);
+        eventBus.on('updatefindmatchescount', handleUpdateFindMatchesCount);
+        eventBus.on('updatefindcontrolstate', handleUpdateFindControlState);
 
         const loadingTask = getDocument(documentInit as any);
         loadingTaskRef.current = loadingTask;
@@ -1931,6 +1992,20 @@ function PdfViewer({
       if (eventBus && handlePageRender) {
         eventBus.off('pagerender', handlePageRender);
       }
+      if (eventBus && handleUpdateFindMatchesCount) {
+        eventBus.off('updatefindmatchescount', handleUpdateFindMatchesCount);
+      }
+      if (eventBus && handleUpdateFindControlState) {
+        eventBus.off('updatefindcontrolstate', handleUpdateFindControlState);
+      }
+      if (findController) {
+        try {
+          findController.setDocument(null);
+        } catch {
+          // Ignore teardown errors from cancelled PDF.js instances.
+        }
+      }
+      findControllerRef.current = null;
 
       const pdfDocumentToDestroy = pdfDocumentRef.current;
       const pdfViewerToDetach = pdfViewerRef.current;
@@ -2737,6 +2812,120 @@ function PdfViewer({
     );
   }, [annotations]);
 
+  const dispatchPdfFind = useCallback(
+    (
+      type: '' | 'again' | 'casesensitivitychange',
+      query: string,
+      options?: { caseSensitive?: boolean; findPrevious?: boolean },
+    ) => {
+      const eventBus = eventBusRef.current;
+      if (!eventBus) {
+        return;
+      }
+      const trimmed = query.trim();
+      if (!trimmed) {
+        setFindMatches({ current: 0, total: 0 });
+        setFindNotFound(false);
+        setFindPending(false);
+        eventBus.dispatch('findbarclose', { source: null });
+        return;
+      }
+      eventBus.dispatch('find', {
+        source: null,
+        type,
+        query,
+        phraseSearch: true,
+        caseSensitive: options?.caseSensitive ?? findCaseSensitiveRef.current,
+        entireWord: false,
+        highlightAll: true,
+        findPrevious: Boolean(options?.findPrevious),
+      });
+    },
+    [],
+  );
+
+  const handleOpenFind = useCallback(() => {
+    if (!pdfDocumentRef.current) {
+      return;
+    }
+    const container = containerRef.current;
+    const selection = window.getSelection();
+    const selectedText =
+      container && selection && selectionBelongsToContainer(container)
+        ? selection.toString().replace(/\s+/g, ' ').trim()
+        : '';
+
+    setFindBarOpen(true);
+    setFindFocusNonce((current) => current + 1);
+
+    if (selectedText && selectedText.length <= 120) {
+      findQueryRef.current = selectedText;
+      setFindQuery(selectedText);
+      dispatchPdfFind('', selectedText);
+    } else if (findQueryRef.current.trim()) {
+      dispatchPdfFind('', findQueryRef.current);
+    }
+  }, [dispatchPdfFind]);
+
+  const handleFindQueryChange = useCallback(
+    (nextQuery: string) => {
+      findQueryRef.current = nextQuery;
+      setFindQuery(nextQuery);
+      dispatchPdfFind('', nextQuery);
+    },
+    [dispatchPdfFind],
+  );
+
+  const handleToggleFindCaseSensitive = useCallback(() => {
+    const nextCase = !findCaseSensitiveRef.current;
+    findCaseSensitiveRef.current = nextCase;
+    setFindCaseSensitive(nextCase);
+    if (findQueryRef.current.trim()) {
+      dispatchPdfFind('casesensitivitychange', findQueryRef.current, {
+        caseSensitive: nextCase,
+      });
+    }
+  }, [dispatchPdfFind]);
+
+  const handleFindStep = useCallback(
+    (direction: 'next' | 'prev') => {
+      if (!findQueryRef.current.trim()) {
+        return;
+      }
+      dispatchPdfFind('again', findQueryRef.current, {
+        findPrevious: direction === 'prev',
+      });
+    },
+    [dispatchPdfFind],
+  );
+
+  const handleCloseFind = useCallback(() => {
+    setFindBarOpen(false);
+    setFindMatches({ current: 0, total: 0 });
+    setFindNotFound(false);
+    setFindPending(false);
+    eventBusRef.current?.dispatch('findbarclose', { source: null });
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!activeRef.current || !pdfDocumentRef.current) {
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        const target = event.target instanceof HTMLElement ? event.target : null;
+        if (target?.closest('[role="dialog"]')) {
+          return;
+        }
+        event.preventDefault();
+        handleOpenFind();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleOpenFind]);
+
   if (!source) {
     return (
       <EmptyState
@@ -2837,6 +3026,8 @@ function PdfViewer({
           pdfViewerRef.current?.decreaseScale?.();
         }}
         onSetZoomValue={handleSetZoomValue}
+        onOpenFind={handleOpenFind}
+        findOpen={findBarOpen}
         scaleMode={scaleMode}
         invertPdfInDarkMode={invertPdfInDarkMode}
         pageCount={pageCount}
@@ -2864,6 +3055,22 @@ function PdfViewer({
         />
 
         <div className="relative min-h-0 flex-1">
+          <PdfFindBar
+            open={findBarOpen}
+            query={findQuery}
+            caseSensitive={findCaseSensitive}
+            currentMatch={findMatches.current}
+            totalMatches={findMatches.total}
+            notFound={findNotFound}
+            pending={findPending}
+            focusNonce={findFocusNonce}
+            onQueryChange={handleFindQueryChange}
+            onToggleCaseSensitive={handleToggleFindCaseSensitive}
+            onNext={() => handleFindStep('next')}
+            onPrev={() => handleFindStep('prev')}
+            onClose={handleCloseFind}
+            l={l}
+          />
           {loading ? (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-[rgba(241,245,249,0.72)] backdrop-blur-sm dark:bg-[rgba(15,23,42,0.72)]">
             <div className="inline-flex items-center rounded-full border border-white/70 bg-white/92 px-4 py-2 text-sm text-slate-600 shadow-[0_14px_34px_rgba(15,23,42,0.08)] dark:border-white/10 dark:bg-[var(--pq-surface-1)] dark:text-[var(--pq-text-muted)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.24)]">

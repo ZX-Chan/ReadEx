@@ -1,4 +1,4 @@
-import { ArrowRight, CircleStop, FileJson, FileText, Languages, ScanSearch, Sparkles } from 'lucide-react';
+import { ArrowRight, FileText, ScanSearch } from 'lucide-react';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import type { PaperSummary, PositionedMineruBlock } from '../../types/reader';
 import { SectionCard, SummaryPanel } from './AssistantSidebar';
@@ -25,41 +25,6 @@ export interface ReaderWorkspaceOverviewProps {
   onTranslateDocument: () => void;
   onCancelTranslateDocument: () => void;
   aiConfigured: boolean;
-}
-
-function InlineProgressBar({
-  completed,
-  total,
-  label,
-}: {
-  completed: number;
-  total: number;
-  label?: string;
-}) {
-  if (total <= 0) {
-    return null;
-  }
-
-  const ratio = Math.min(100, Math.max(0, (completed / total) * 100));
-
-  return (
-    <div className="pq-card px-4 py-3">
-      <div className="flex items-center justify-between gap-3 text-sm">
-        <div className="font-medium text-[var(--pq-text)]">
-          {label || '处理进度'}
-        </div>
-        <div className="tabular-nums text-[var(--pq-text-muted)]">
-          {completed}/{total}
-        </div>
-      </div>
-      <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-[var(--pq-surface-3)]">
-        <div
-          className="h-full rounded-full bg-[var(--pq-accent)] transition-all duration-300"
-          style={{ width: `${ratio}%` }}
-        />
-      </div>
-    </div>
-  );
 }
 
 export function ReaderWorkspaceOverview({

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import type { Editor } from '@tiptap/core';
 import type { DragHandleRule } from '@tiptap/extension-drag-handle';
 import { DragHandle } from '@tiptap/extension-drag-handle-react';
@@ -95,6 +96,7 @@ export function NoteBlockControls({
 }) {
   const [activeBlock, setActiveBlock] = useState<ActiveNoteBlock | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const draggingRef = useRef(false);
   const menuOpenRef = useRef(false);
 
@@ -271,13 +273,20 @@ export function NoteBlockControls({
           onClick={(event) => {
             event.preventDefault();
             if (draggingRef.current) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenuAnchor({ x: rect.left, y: rect.bottom + 4 });
             setMenuOpen((open) => !open);
           }}
         >
           <GripVertical className="h-3.5 w-3.5" strokeWidth={1.8} />
         </button>
         {menuOpen ? (
-          <div className="pq-note-toolbar-menu pq-note-block-menu">
+          <FloatingMenuSurface
+            x={menuAnchor.x}
+            y={menuAnchor.y}
+            onClose={() => setMenuOpen(false)}
+            className="pq-note-toolbar-menu pq-popover-in"
+          >
             <div className="px-2 py-1 text-[11px] font-semibold text-[var(--pq-text-faint)]">
               {activeBlock?.label ?? 'Block'}
             </div>
@@ -338,7 +347,7 @@ export function NoteBlockControls({
               <Trash2 className="h-4 w-4" strokeWidth={1.8} />
               Delete block
             </button>
-          </div>
+          </FloatingMenuSurface>
         ) : null}
       </div>
     </DragHandle>

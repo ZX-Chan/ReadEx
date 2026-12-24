@@ -19,6 +19,7 @@ import {
 } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Highlight from '@tiptap/extension-highlight';
+import { Color, TextStyle } from '@tiptap/extension-text-style';
 import Link from '@tiptap/extension-link';
 import Image from '@tiptap/extension-image';
 import { Table } from '@tiptap/extension-table';
@@ -31,6 +32,10 @@ import Placeholder from '@tiptap/extension-placeholder';
 import CharacterCount from '@tiptap/extension-character-count';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import Mathematics from '@tiptap/extension-mathematics';
+import { Markdown } from '@tiptap/markdown';
+import { normalizeMarkdownMath } from '../../utils/markdown';
+import { LiveMathInputRules } from './extensions/LiveMathInputRules';
+import { MathEditPopover, type MathEditTarget } from './MathEditPopover';
 import type { ResolvedPos } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { cellAround, cellNear, tableEditingKey } from '@tiptap/pm/tables';
@@ -64,7 +69,7 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
-import AgentMarkdown from '../agent/AgentMarkdown';
+import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import { NOTE_CHANGED_EVENT, type NoteChangedEventDetail } from '../../app/appEvents';
 import type { LiteraturePaper } from '../../types/library';
 import type { Note, NoteAnchor, NoteAnchorInsertRequest, NoteTagSummary, UpdateNoteRequest } from '../../types/notes';
@@ -616,7 +621,7 @@ async function readTextFromClipboard() {
   }
 }
 
-type NoteEditorViewMode = 'md-edit' | 'md-split' | 'md-preview' | 'rich';
+type NoteEditorViewMode = 'rich' | 'md-edit';
 
 function hasRichTiptapNodes(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false;
@@ -641,13 +646,22 @@ function looksLikeMarkdownOrLatex(value: string): boolean {
   return /(^|\n)#{1,6}\s|\$\$|\\\(|\\\[|\\begin\{|```|(^|\n)\s*[-*]\s+\S|\$[^$\n]+\$/m.test(value);
 }
 
-function detectDefaultNoteMode(note: Note | null, compact: boolean): NoteEditorViewMode {
-  if (!note) return compact ? 'md-edit' : 'md-split';
-  if (note.type === 'ai-chat') return 'md-preview';
-  if (!note.contentJson) return compact ? 'md-edit' : 'md-split';
-  if (hasRichTiptapNodes(note.contentJson)) return 'rich';
-  if (looksLikeMarkdownOrLatex(note.content || '')) return 'md-preview';
+function detectDefaultNoteMode(_note: Note | null, _compact: boolean): NoteEditorViewMode {
+  // Always open in the single unified MarkText / Feishu-style WYSIWYG document mode.
   return 'rich';
+}
+
+function getEditorMarkdownSafe(editor: Editor | null): string {
+  if (!editor || editor.isDestroyed) return '';
+  try {
+    const maybeGetMarkdown = (editor as Editor & { getMarkdown?: () => string }).getMarkdown;
+    if (typeof maybeGetMarkdown === 'function') {
+      return maybeGetMarkdown.call(editor) ?? '';
+    }
+  } catch {
+    // Fallback handled by caller
+  }
+  return '';
 }
 
 function countMarkdownWords(value: string): number {
@@ -680,7 +694,9 @@ export function NoteEditor({
   const [title, setTitle] = useState('');
   const [tagText, setTagText] = useState('');
   const [tagEditorOpen, setTagEditorOpen] = useState(false);
+  const [tagEditorAnchor, setTagEditorAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [paperLinkOpen, setPaperLinkOpen] = useState(false);
+  const [paperLinkAnchor, setPaperLinkAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [paperLinkQuery, setPaperLinkQuery] = useState('');
   const [linkedPaperIds, setLinkedPaperIds] = useState<string[]>(() => {
     const ids = new Set<string>(note?.linkedPaperIds ?? []);
@@ -693,6 +709,9 @@ export function NoteEditor({
   const [revision, setRevision] = useState(0);
   const [viewMode, setViewMode] = useState<NoteEditorViewMode>(() => detectDefaultNoteMode(note, compact));
   const [markdownDraft, setMarkdownDraft] = useState(() => note?.content || note?.contentText || '');
+  const [mathEditTarget, setMathEditTarget] = useState<MathEditTarget | null>(null);
+  const editorInstanceRef = useRef<Editor | null>(null);
+  const mdTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const savedMarkdownRef = useRef(note?.content || note?.contentText || '');
   const savedMetaRef = useRef({
     title: note?.title ?? '',
@@ -730,23 +749,6 @@ export function NoteEditor({
     setLinkedPaperIds([...ids]);
   }, [note?.id, note?.linkedPaperId, note?.linkedPaperIds, note?.paperId]);
 
-  useEffect(() => {
-    if (!paperLinkOpen) return undefined;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && paperLinkRef.current?.contains(event.target)) return;
-      setPaperLinkOpen(false);
-    };
-    const handleKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setPaperLinkOpen(false);
-    };
-    window.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('keydown', handleKey);
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('keydown', handleKey);
-    };
-  }, [paperLinkOpen]);
-
   const toggleLinkedPaper = async (targetPaperId: string) => {
     if (!note) return;
     const next = linkedPaperIds.includes(targetPaperId)
@@ -775,19 +777,6 @@ export function NoteEditor({
   }, [notes, papers, tags]);
 
   useEffect(() => {
-    if (!tagEditorOpen) return undefined;
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (!tagEditorRef.current?.contains(event.target as Node)) {
-        setTagEditorOpen(false);
-      }
-    };
-
-    window.addEventListener('pointerdown', handlePointerDown);
-    return () => window.removeEventListener('pointerdown', handlePointerDown);
-  }, [tagEditorOpen]);
-
-  useEffect(() => {
     latestNoteRef.current = note;
     if (note) {
       for (const anchor of note.anchors) {
@@ -807,6 +796,31 @@ export function NoteEditor({
     }
   }, [onJumpToNoteAnchor]);
 
+  const openMathEditor = useCallback(
+    (kind: 'inline' | 'block', node: { attrs?: Record<string, any> }, pos: number) => {
+      const currentEditor = editorInstanceRef.current;
+      let x = window.innerWidth / 2 - 180;
+      let y = window.innerHeight / 3;
+      if (currentEditor && !currentEditor.isDestroyed) {
+        try {
+          const coords = currentEditor.view.coordsAtPos(pos);
+          x = coords.left;
+          y = coords.bottom + 8;
+        } catch {
+          // Use fallback center coords
+        }
+      }
+      setMathEditTarget({
+        kind,
+        pos,
+        latex: String(node.attrs?.latex ?? ''),
+        x,
+        y,
+      });
+    },
+    [],
+  );
+
   const extensions = useMemo(() => [
     StarterKit.configure({
       codeBlock: false,
@@ -817,6 +831,8 @@ export function NoteEditor({
       },
     }),
     Highlight.configure({ multicolor: true }),
+    TextStyle,
+    Color,
     Link.configure({ openOnClick: false, autolink: true, linkOnPaste: true }),
     Image.configure({ allowBase64: true }),
     EditableTable.configure({ resizable: true, allowTableNodeSelection: false }),
@@ -831,7 +847,17 @@ export function NoteEditor({
     }),
     CharacterCount,
     CodeBlockLowlight.configure({ lowlight }),
-    Mathematics.configure({ katexOptions: { throwOnError: false } }),
+    Markdown.configure({ markedOptions: { breaks: true, gfm: true } }),
+    Mathematics.configure({
+      katexOptions: { throwOnError: false, strict: 'ignore' },
+      inlineOptions: {
+        onClick: (node, pos) => openMathEditor('inline', node, pos),
+      },
+      blockOptions: {
+        onClick: (node, pos) => openMathEditor('block', node, pos),
+      },
+    }),
+    LiveMathInputRules,
     NoteComponentBlock,
     NoteAnchorBlock.configure({
       onClick: jumpToAnchorId,
@@ -899,7 +925,7 @@ export function NoteEditor({
       },
       onClick: (paperId) => onPaperClick?.(paperId),
     }),
-  ], [jumpToAnchorId, note?.id, onOpenNote, onPaperClick, onTagClick]);
+  ], [jumpToAnchorId, note?.id, onOpenNote, onPaperClick, onTagClick, openMathEditor]);
 
   const editor = useEditor({
     extensions,
@@ -963,6 +989,7 @@ export function NoteEditor({
       lastSelectionRef.current = { from, to };
     },
   }, [note?.id]);
+  editorInstanceRef.current = editor;
 
   const runContextCommand = useCallback((
     context: NoteEditorContextMenuState,
@@ -1433,17 +1460,36 @@ export function NoteEditor({
       }
     }
 
+    let appliedSignature = incomingSignature;
     if (editor && !editor.isDestroyed) {
-      const editorContentChanged =
-        JSON.stringify(editor.getJSON()) !== JSON.stringify(incomingSnapshot.contentJson);
+      const isRawMarkdownNote = Boolean(!note?.contentJson && (note?.content || note?.contentText)?.trim());
+      const editorContentChanged = isRawMarkdownNote
+        ? true
+        : JSON.stringify(editor.getJSON()) !== JSON.stringify(incomingSnapshot.contentJson);
       const shouldApplyContent =
         !sameNote ||
         forceApplyIncoming ||
         (!editor.isFocused && !dirtyRef.current && editorContentChanged);
 
       if (shouldApplyContent) {
-        editor.commands.setContent(incomingSnapshot.contentJson, { emitUpdate: false });
-        snapshotRef.current = incomingSnapshot;
+        if (isRawMarkdownNote) {
+          const mdSource = normalizeMarkdownMath(note?.content || note?.contentText || '');
+          try {
+            editor.commands.setContent(mdSource, { contentType: 'markdown', emitUpdate: false });
+          } catch {
+            editor.commands.setContent(incomingSnapshot.contentJson, { emitUpdate: false });
+          }
+          snapshotRef.current = snapshotFromEditor(editor);
+          appliedSignature = signature({
+            title: nextTitle,
+            tagText: nextTagText,
+            color: nextColor,
+            snapshot: snapshotRef.current,
+          });
+        } else {
+          editor.commands.setContent(incomingSnapshot.contentJson, { emitUpdate: false });
+          snapshotRef.current = incomingSnapshot;
+        }
       }
     } else {
       snapshotRef.current = incomingSnapshot;
@@ -1451,7 +1497,7 @@ export function NoteEditor({
 
     loadedNoteIdRef.current = noteId;
     appliedUpdatedAtRef.current = note?.updatedAt ?? null;
-    lastSavedSignatureRef.current = incomingSignature;
+    lastSavedSignatureRef.current = appliedSignature;
     if (forceApplyIncoming || !sameNote) {
       externalNoteRef.current = null;
       setExternalUpdateState(false, noteId ?? undefined);
@@ -1567,7 +1613,7 @@ export function NoteEditor({
         title: nextTitle,
         color,
         tags,
-        content: contentText,
+        content: getEditorMarkdownSafe(editor) || contentText,
         contentJson: snapshot.contentJson,
         contentHtml: snapshot.contentHtml,
         contentText,
@@ -1739,23 +1785,31 @@ export function NoteEditor({
           <div className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--pq-text-faint)]">
             <div className="hidden items-center rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5 sm:inline-flex">
               {([
-                { id: 'md-edit' as const, label: 'MD' },
-                { id: 'md-split' as const, label: '分栏' },
-                { id: 'md-preview' as const, label: '预览' },
-                { id: 'rich' as const, label: '富文本' },
+                { id: 'rich' as const, label: '文档' },
+                { id: 'md-edit' as const, label: '源码' },
               ]).map((mode) => (
                 <button
                   key={mode.id}
                   type="button"
                   onClick={() => {
-                    if (viewMode === 'rich' && mode.id !== 'rich' && editor && !editor.isDestroyed && !markdownDraft.trim()) {
-                      const extracted = note.content?.trim() || collectText(editor.getJSON());
-                      if (extracted) setMarkdownDraft(extracted);
+                    if (mode.id === viewMode) return;
+                    if (viewMode === 'rich' && mode.id === 'md-edit') {
+                      const exported = getEditorMarkdownSafe(editor);
+                      setMarkdownDraft(exported || note.content || note.contentText || '');
+                      savedMarkdownRef.current = exported || note.content || note.contentText || '';
+                    } else if (viewMode !== 'rich' && mode.id === 'rich' && editor && !editor.isDestroyed) {
+                      try {
+                        editor.commands.setContent(normalizeMarkdownMath(markdownDraft), { contentType: 'markdown' });
+                      } catch {
+                        editor.commands.setContent(noteContentToTiptap({ ...note, content: markdownDraft, contentJson: null }));
+                      }
+                      snapshotRef.current = snapshotFromEditor(editor);
+                      setRevision((value) => value + 1);
                     }
                     setViewMode(mode.id);
                   }}
                   className={cn(
-                    'rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium transition-colors',
+                    'rounded-[4px] px-2 py-0.5 text-[11px] font-medium transition-colors',
                     viewMode === mode.id
                       ? 'bg-[var(--pq-surface-1)] text-[var(--pq-accent)]'
                       : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
@@ -1776,7 +1830,12 @@ export function NoteEditor({
             <div ref={paperLinkRef} className="relative">
               <button
                 type="button"
-                onClick={() => setPaperLinkOpen((open) => !open)}
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setPaperLinkAnchor({ x: Math.max(8, rect.right - 288), y: rect.bottom + 6 });
+                  setTagEditorOpen(false);
+                  setPaperLinkOpen((open) => !open);
+                }}
                 className={cn(
                   'pq-icon-button relative h-8 w-8 border',
                   linkedPaperIds.length > 0
@@ -1795,7 +1854,12 @@ export function NoteEditor({
               </button>
 
               {paperLinkOpen ? (
-                <div className="pq-popover-in absolute right-0 top-full z-40 mt-1.5 w-72 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2.5 shadow-[var(--pq-shadow-dialog)]">
+                <FloatingMenuSurface
+                  x={paperLinkAnchor.x}
+                  y={paperLinkAnchor.y}
+                  onClose={() => setPaperLinkOpen(false)}
+                  className="pq-popover-in w-72 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2.5 shadow-[var(--pq-shadow-dialog)]"
+                >
                   <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-muted)]">关联文献</div>
                   <input
                     autoFocus
@@ -1831,14 +1895,19 @@ export function NoteEditor({
                         );
                       })}
                   </div>
-                </div>
+                </FloatingMenuSurface>
               ) : null}
             </div>
 
             <div ref={tagEditorRef} className="relative">
               <button
                 type="button"
-                onClick={() => setTagEditorOpen((value) => !value)}
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setTagEditorAnchor({ x: Math.max(8, rect.right - 320), y: rect.bottom + 6 });
+                  setPaperLinkOpen(false);
+                  setTagEditorOpen((value) => !value);
+                }}
                 className={cn(
                   'pq-icon-button relative h-8 w-8 border',
                   currentTags.length > 0
@@ -1858,7 +1927,12 @@ export function NoteEditor({
               </button>
 
               {tagEditorOpen ? (
-                <div className="pq-card absolute right-0 top-full z-40 mt-1.5 w-[min(320px,calc(100vw-48px))] p-3 shadow-[var(--pq-shadow-dialog)]">
+                <FloatingMenuSurface
+                  x={tagEditorAnchor.x}
+                  y={tagEditorAnchor.y}
+                  onClose={() => setTagEditorOpen(false)}
+                  className="pq-card pq-popover-in w-[min(320px,calc(100vw-24px))] p-3 shadow-[var(--pq-shadow-dialog)]"
+                >
                   <label className="block">
                     <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--pq-text-faint)]">
                       Tags
@@ -1918,7 +1992,7 @@ export function NoteEditor({
                       </div>
                     </div>
                   ) : null}
-                </div>
+                </FloatingMenuSurface>
               ) : null}
             </div>
           </div>
@@ -1969,46 +2043,53 @@ export function NoteEditor({
               width={244}
             />
           ) : null}
-        </>
-      ) : (
-        <div
-          className={cn(
-            'min-h-0 flex-1 overflow-hidden',
-            viewMode === 'md-split' ? 'grid grid-cols-2 divide-x divide-[var(--pq-border-subtle)]' : 'flex flex-col',
-          )}
-        >
-          {viewMode === 'md-edit' || viewMode === 'md-split' ? (
-            <textarea
-              value={markdownDraft}
-              onChange={(event) => setMarkdownDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Tab') {
-                  event.preventDefault();
-                  const target = event.currentTarget;
-                  const start = target.selectionStart;
-                  const end = target.selectionEnd;
-                  const next = `${markdownDraft.slice(0, start)}  ${markdownDraft.slice(end)}`;
-                  setMarkdownDraft(next);
-                  window.requestAnimationFrame(() => {
-                    target.selectionStart = target.selectionEnd = start + 2;
-                  });
+
+          {mathEditTarget && editor && !editor.isDestroyed ? (
+            <MathEditPopover
+              target={mathEditTarget}
+              onClose={() => setMathEditTarget(null)}
+              onSave={(nextLatex) => {
+                if (mathEditTarget.kind === 'block') {
+                  editor.commands.updateBlockMath({ pos: mathEditTarget.pos, latex: nextLatex });
+                } else {
+                  editor.commands.updateInlineMath({ pos: mathEditTarget.pos, latex: nextLatex });
                 }
+                setMathEditTarget(null);
+                editor.commands.focus();
               }}
-              placeholder="支持 Markdown 与 LaTeX 公式：$E=mc^2$、$$...$$、\begin{align}...\end{align}"
-              className="h-full min-h-0 w-full flex-1 resize-none border-0 bg-transparent px-4 py-3 font-mono text-[13px] leading-[1.7] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+              onDelete={() => {
+                if (mathEditTarget.kind === 'block') {
+                  editor.commands.deleteBlockMath({ pos: mathEditTarget.pos });
+                } else {
+                  editor.commands.deleteInlineMath({ pos: mathEditTarget.pos });
+                }
+                setMathEditTarget(null);
+                editor.commands.focus();
+              }}
             />
           ) : null}
-
-          {viewMode === 'md-preview' || viewMode === 'md-split' ? (
-            <div className="h-full min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              {markdownDraft.trim() ? (
-                <AgentMarkdown content={markdownDraft} />
-              ) : (
-                <div className="text-[12.5px] text-[var(--pq-text-faint)]">暂无内容</div>
-              )}
-            </div>
-          ) : null}
-        </div>
+        </>
+      ) : (
+        <textarea
+          ref={mdTextareaRef}
+          value={markdownDraft}
+          onChange={(event) => setMarkdownDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Tab') {
+              event.preventDefault();
+              const target = event.currentTarget;
+              const start = target.selectionStart;
+              const end = target.selectionEnd;
+              const next = `${markdownDraft.slice(0, start)}  ${markdownDraft.slice(end)}`;
+              setMarkdownDraft(next);
+              window.requestAnimationFrame(() => {
+                target.selectionStart = target.selectionEnd = start + 2;
+              });
+            }
+          }}
+          placeholder="支持 Markdown 与 LaTeX 公式：$E=mc^2$、$$...$$、\begin{align}...\end{align}"
+          className="h-full min-h-0 w-full flex-1 resize-none border-0 bg-transparent px-4 py-3 font-mono text-[13px] leading-[1.7] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+        />
       )}
 
       <div className="flex items-center justify-between gap-3 border-t border-[var(--pq-border)] px-3 py-2 text-xs text-[var(--pq-text-faint)]">

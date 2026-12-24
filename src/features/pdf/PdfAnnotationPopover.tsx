@@ -256,7 +256,7 @@ export function PdfAnnotationPopover({
         <div
           data-annotation-preview="true"
           onDoubleClick={() => setEditing(true)}
-          className="mt-2 max-h-[320px] min-h-[96px] overflow-y-auto select-text rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)]/60 px-3 py-2.5"
+          className="mt-2 max-h-[320px] min-h-[96px] overflow-y-auto select-text rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-3 py-2.5"
         >
           <MarkdownPreview
             content={draft}

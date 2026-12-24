@@ -10,6 +10,7 @@ import {
   Moon,
   MousePointer2,
   PenTool,
+  Search,
   Sun,
   Trash2,
   Type,
@@ -67,6 +68,8 @@ interface PdfViewerToolbarProps {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onSetZoomValue?: (value: string) => void;
+  onOpenFind?: () => void;
+  findOpen?: boolean;
   scaleMode?: 'page-width' | 'page-fit' | 'auto' | 'custom';
   invertPdfInDarkMode?: boolean;
   pageCount: number;
@@ -282,6 +285,8 @@ export function PdfViewerToolbar({
   onZoomIn,
   onZoomOut,
   onSetZoomValue,
+  onOpenFind,
+  findOpen = false,
   scaleMode,
   invertPdfInDarkMode = false,
   pageCount,
@@ -437,6 +442,23 @@ export function PdfViewerToolbar({
             onSetZoomValue={onSetZoomValue}
             l={l}
           />
+          {onOpenFind ? (
+            <button
+              type="button"
+              onClick={onOpenFind}
+              className={cn(
+                'pq-icon-button h-7 w-7 border',
+                findOpen
+                  ? 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                  : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)]',
+              )}
+              title={l('查找 (Ctrl+F)', 'Find (Ctrl+F)')}
+              aria-label={l('在 PDF 中查找', 'Find in PDF')}
+              aria-pressed={findOpen}
+            >
+              <Search className="h-3.5 w-3.5" strokeWidth={1.8} />
+            </button>
+          ) : null}
           {resolvedTheme === 'dark' ? (
             <button
               type="button"

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import {
   BookOpen,
   Bot,
@@ -776,6 +777,7 @@ export function ChatWorkspacePanel({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [composerWidth, setComposerWidth] = useState(0);
   const [compactActionsOpen, setCompactActionsOpen] = useState(false);
+  const [compactActionsAnchor, setCompactActionsAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const activePreset =
     qaModelPresets.find((preset) => preset.id === selectedQaPresetId) ?? qaModelPresets[0] ?? null;
@@ -961,22 +963,7 @@ export function ChatWorkspacePanel({
     if (!compactActionsOpen) {
       return undefined;
     }
-
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-
-      if (target && compactActionsMenuRef.current?.contains(target)) {
-        return;
-      }
-
-      setCompactActionsOpen(false);
-    };
-
-    window.addEventListener('pointerdown', handlePointerDown);
-
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown);
-    };
+    return undefined;
   }, [compactActionsOpen]);
 
   useEffect(() => {
@@ -1608,7 +1595,11 @@ export function ChatWorkspacePanel({
                   <div ref={compactActionsMenuRef} className="relative shrink-0">
                     <button
                       type="button"
-                      onClick={() => setCompactActionsOpen((open) => !open)}
+                      onClick={(event) => {
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        setCompactActionsAnchor({ x: rect.left, y: rect.top - 6 });
+                        setCompactActionsOpen((open) => !open);
+                      }}
                       title={l('更多操作', 'More actions')}
                       className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                       aria-label={l('更多操作', 'More actions')}
@@ -1618,7 +1609,13 @@ export function ChatWorkspacePanel({
                     </button>
 
                     {compactActionsOpen ? (
-                      <div className="pq-card absolute bottom-full left-0 z-50 mb-2 min-w-[180px] p-2">
+                      <FloatingMenuSurface
+                        x={compactActionsAnchor.x}
+                        y={compactActionsAnchor.y}
+                        placement="up"
+                        onClose={() => setCompactActionsOpen(false)}
+                        className="pq-card pq-popover-in min-w-[180px] p-2 shadow-[var(--pq-shadow-dialog)]"
+                      >
                         {[
                           ...secondaryComposerActions,
                           ...(compactComposer
@@ -1656,7 +1653,7 @@ export function ChatWorkspacePanel({
                             </button>
                           );
                         })}
-                      </div>
+                      </FloatingMenuSurface>
                     ) : null}
                   </div>
                 ) : null}

@@ -604,7 +604,7 @@ export function HeyBuddyModal({
                     return (
                       <div
                         key={paper.id}
-                        className="rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/70 p-2.5"
+                        className="rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-2.5"
                       >
                         <div className="text-[12.5px] font-semibold leading-[1.38] text-[var(--pq-text)]">
                           {paper.title}

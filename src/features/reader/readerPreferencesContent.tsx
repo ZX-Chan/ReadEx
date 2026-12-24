@@ -17,7 +17,12 @@ import {
 import clsx from 'clsx';
 
 import { useThemeStore } from '../../stores/useThemeStore';
-import { listSystemFonts, openExternalUrl } from '../../services/desktop';
+import { listSystemFonts } from '../../services/desktop';
+import {
+  applyPortableLibraryMetaBackup,
+  buildPortableLibraryMetaBackup,
+  downloadPortableLibraryMetaBackup,
+} from '../../utils/portableDataBackup';
 import { resolveSummaryOutputLanguage } from '../../services/summarySource';
 import { translateTextMicrosoftFree } from '../../services/translation';
 import type { LibraryImportMode, LibrarySettings } from '../../types/library';
@@ -28,7 +33,6 @@ import {
   buildRagSourceOptions,
   buildSummaryLanguageOptions,
   buildSummarySourceOptions,
-  clampBatchConcurrency,
   DEFAULT_BUDDY_SYSTEM_PROMPT,
   resolveModelPreset,
   type PreferencesSectionKey,
@@ -36,10 +40,8 @@ import {
 import LibraryConfirmDialog from '../literature/components/LibraryConfirmDialog';
 import {
   BatchProgressCard,
-  SettingsField,
   SettingsInput,
   SettingsSelect,
-  ToggleRow,
 } from './readerPreferencesPrimitives';
 import { ReaderPreferencesModelsSection } from './readerPreferencesModelsSection';
 import type {
@@ -841,6 +843,7 @@ export function ReaderPreferencesContent({
   const canClearTranslations = Boolean(onClearTranslations);
   const [msTestBusy, setMsTestBusy] = useState(false);
   const [msTestResult, setMsTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [backupStatus, setBackupStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   const handleTestMicrosoftTranslate = async () => {
     setMsTestBusy(true);
@@ -1400,6 +1403,77 @@ export function ReaderPreferencesContent({
                   </button>
                 </div>
               </label>
+            </div>
+          </CollapsiblePrefsGroup>
+
+          <CollapsiblePrefsGroup title={l('数据备份（扩展字段 / 视图 / 引用）', 'Portable Metadata Backup')}>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const backup = buildPortableLibraryMetaBackup({
+                      libraryCustomColumns: settings.libraryCustomColumns,
+                      libraryVisibleColumns: settings.libraryVisibleColumns,
+                      libraryAllowHorizontalScroll: settings.libraryAllowHorizontalScroll,
+                    });
+                    downloadPortableLibraryMetaBackup(backup);
+                  }}
+                  className="pq-button h-7 px-2.5 text-[12px]"
+                >
+                  {l('导出 JSON 备份', 'Export Backup JSON')}
+                </button>
+                <label className="pq-button inline-flex h-7 cursor-pointer items-center px-2.5 text-[12px]">
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    className="sr-only"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (!file) return;
+                      void file.text().then((raw) => {
+                        try {
+                          const restored = applyPortableLibraryMetaBackup(raw);
+                          if (restored.libraryCustomColumns) {
+                            onSettingChange('libraryCustomColumns', restored.libraryCustomColumns);
+                          }
+                          if (restored.libraryVisibleColumns) {
+                            onSettingChange('libraryVisibleColumns', restored.libraryVisibleColumns);
+                          }
+                          if (typeof restored.libraryAllowHorizontalScroll === 'boolean') {
+                            onSettingChange('libraryAllowHorizontalScroll', restored.libraryAllowHorizontalScroll);
+                          }
+                          setBackupStatus({
+                            ok: true,
+                            text: l(
+                              `已恢复 ${restored.restoredFields} 篇文献的扩展字段、${restored.restoredViews} 个智能视图。`,
+                              `Restored fields for ${restored.restoredFields} paper(s) and ${restored.restoredViews} view(s).`,
+                            ),
+                          });
+                        } catch (err) {
+                          setBackupStatus({
+                            ok: false,
+                            text: err instanceof Error ? err.message : l('备份文件格式无效', 'Invalid backup file'),
+                          });
+                        }
+                      });
+                    }}
+                  />
+                  {l('导入备份', 'Import Backup')}
+                </label>
+              </div>
+              {backupStatus ? (
+                <div className={clsx('text-[11.5px]', backupStatus.ok ? 'text-[var(--pq-success)]' : 'text-[var(--pq-danger)]')}>
+                  {backupStatus.text}
+                </div>
+              ) : null}
+              <div className="text-[11px] text-[var(--pq-text-faint)]">
+                {l(
+                  '用于换机或备份自定义列定义/值、智能视图和引用数缓存。',
+                  'Backs up custom column schemas/values, saved views, and citation cache.',
+                )}
+              </div>
             </div>
           </CollapsiblePrefsGroup>
         </>

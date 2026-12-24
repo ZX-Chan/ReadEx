@@ -389,7 +389,7 @@ function App() {
 
           {navLayout === 'top' ? (
             <nav
-              className="flex shrink-0 items-center gap-0.5 rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-3)]/70 p-[2px]"
+              className="flex shrink-0 items-center gap-0.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] p-[2px]"
               style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
             >
               {workspaces.map((workspace) => {
@@ -421,7 +421,7 @@ function App() {
           ) : null}
 
           {navLayout === 'top' && visibleTopTabs.filter((t) => t.id !== HOME_TAB_ID).length > 0 ? (
-            <div className="mx-2 h-4 w-px shrink-0 bg-[var(--pq-border-strong)]/60" />
+            <div className="mx-2 h-4 w-px shrink-0 bg-[var(--pq-border-strong)]" />
           ) : null}
 
           <div

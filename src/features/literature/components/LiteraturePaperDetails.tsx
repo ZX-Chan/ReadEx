@@ -18,7 +18,9 @@ import {
   Star,
   X,
 } from 'lucide-react';
+import { FloatingMenuSurface } from '../../../components/FloatingMenuSurface';
 import { useAppLocale, useLocaleText } from '../../../i18n/uiLanguage';
+import { formatBibtexCitation } from '../../../utils/bibtex';
 import { useWheelScrollDelegate } from '../../../hooks/useWheelScrollDelegate';
 import type {
   LiteraturePaper,
@@ -27,11 +29,6 @@ import type {
   LiteratureTag,
   UpdatePaperRequest,
 } from '../../../types/library';
-import type { PdfReadingHeatmap } from '../../../types/reader';
-import {
-  loadPaperHistory,
-  PAPER_READING_HEATMAP_UPDATED_EVENT,
-} from '../../../utils/paperHistory';
 import {
   isPaperPipelineActionDisabled,
   isPaperPipelineBusy,
@@ -218,44 +215,6 @@ function splitOverviewListItems(content: string, key: OverviewSectionKey): strin
     .filter(Boolean);
 }
 
-function latestReadingHeatmapForPaper(paperId: string | null | undefined): PdfReadingHeatmap | null {
-  if (!paperId) {
-    return null;
-  }
-
-  const history = loadPaperHistory(`native-library:${paperId}`);
-
-  return Object.values(history?.pdfReadingHeatmaps ?? {})
-    .filter((heatmap) => heatmap.totalMs > 0)
-    .sort((left, right) => right.updatedAt - left.updatedAt)[0] ?? null;
-}
-
-function buildBibtexCitation(paper: LiteraturePaper): string {
-  if (paper.citation?.trim()) {
-    return paper.citation.trim();
-  }
-  const firstAuthor = paper.authors[0]?.name?.split(/\s+/).pop()?.replace(/[^a-zA-Z0-9]/g, '') || 'paper';
-  const year = paper.year?.trim() || 'nd';
-  const key = `${firstAuthor.toLowerCase()}${year}`;
-  const authors = paper.authors.map((a) => a.name).join(' and ') || 'Unknown';
-  const lines = [
-    `@article{${key},`,
-    `  title = {${paper.title}},`,
-    `  author = {${authors}},`,
-  ];
-  if (paper.publication?.trim()) {
-    lines.push(`  journal = {${paper.publication.trim()}},`);
-  }
-  if (paper.year?.trim()) {
-    lines.push(`  year = {${paper.year.trim()}},`);
-  }
-  if (paper.doi?.trim()) {
-    lines.push(`  doi = {${paper.doi.trim()}},`);
-  }
-  lines.push('}');
-  return lines.join('\n');
-}
-
 function draftFromPaper(paper: LiteraturePaper | null): PaperEditDraft {
   return {
     title: paper?.title ?? '',
@@ -334,80 +293,6 @@ function TextArea({
   );
 }
 
-function PipelineModuleTile({
-  label,
-  statusText,
-  icon,
-  completed,
-  running,
-  progressRatio,
-  disabled,
-  dataTour,
-  onClick,
-}: {
-  label: string;
-  statusText: string;
-  icon: ReactNode;
-  completed: boolean;
-  running: boolean;
-  progressRatio: number | null;
-  disabled?: boolean;
-  dataTour?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-tour={dataTour}
-      onClick={onClick}
-      disabled={disabled}
-      className={clsx(
-        'group relative flex min-w-0 flex-col items-start overflow-hidden rounded-[12px] p-2.5 text-left transition-all duration-[180ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] disabled:cursor-default disabled:opacity-55',
-        completed
-          ? 'bg-[var(--pq-accent-soft)] hover:bg-[var(--pq-accent-bg-hover)]'
-          : running
-            ? 'bg-[var(--pq-accent-soft)] ring-1 ring-[var(--pq-accent-ring)]'
-            : 'bg-[var(--pq-surface-2)] hover:bg-[var(--pq-hover)]',
-      )}
-    >
-      <span
-        className={clsx(
-          'flex h-7 w-7 items-center justify-center rounded-[9px] transition-all duration-[180ms]',
-          completed || running
-            ? 'bg-[var(--pq-surface-1)] text-[var(--pq-accent)] shadow-[var(--pq-shadow-sm)]'
-            : 'bg-[var(--pq-surface-1)]/85 text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-sm)] group-hover:text-[var(--pq-accent)]',
-        )}
-      >
-        {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.1} /> : icon}
-      </span>
-
-      <span className="mt-2.5 block w-full truncate text-[12px] font-semibold text-[var(--pq-text)]">
-        {label}
-      </span>
-      <span
-        className={clsx(
-          'mt-0.5 block w-full truncate text-[11px] font-medium',
-          completed || running ? 'text-[var(--pq-accent)]' : 'text-[var(--pq-text-faint)]',
-        )}
-      >
-        {statusText}
-      </span>
-
-      {running ? (
-        <span className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-black/[0.06] dark:bg-white/[0.08]">
-          <span
-            className={clsx(
-              'block h-full rounded-full bg-[var(--pq-accent)] transition-all duration-300',
-              progressRatio === null && 'animate-pulse',
-            )}
-            style={{ width: `${progressRatio ?? 55}%` }}
-          />
-        </span>
-      ) : null}
-    </button>
-  );
-}
-
 export default function LiteraturePaperDetails({
   selectedPaper,
   allTags = [],
@@ -431,6 +316,7 @@ export default function LiteraturePaperDetails({
   const handleWheelCapture = useWheelScrollDelegate({ rootRef });
   const [editing, setEditing] = useState(false);
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false);
+  const [tagPopoverAnchor, setTagPopoverAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [newTagInput, setNewTagInput] = useState('');
   const tagPopoverRef = useRef<HTMLDivElement | null>(null);
   const [translatingTitle, setTranslatingTitle] = useState(false);
@@ -447,23 +333,6 @@ export default function LiteraturePaperDetails({
     setTagPopoverOpen(false);
     setNewTagInput('');
   }, [selectedPaper?.id]);
-
-  useEffect(() => {
-    if (!tagPopoverOpen) return undefined;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && tagPopoverRef.current?.contains(event.target)) return;
-      setTagPopoverOpen(false);
-    };
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setTagPopoverOpen(false);
-    };
-    window.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('keydown', handleKey);
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('keydown', handleKey);
-    };
-  }, [tagPopoverOpen]);
 
   const handleAddTag = (rawName: string) => {
     if (!selectedPaper) return;
@@ -488,9 +357,6 @@ export default function LiteraturePaperDetails({
   const quickNoteTimerRef = useRef<number | null>(null);
   const [draft, setDraft] = useState<PaperEditDraft>(() => draftFromPaper(selectedPaper));
   const [activeOverviewKey, setActiveOverviewKey] = useState<OverviewSectionKey>('overview');
-  const [readingHeatmap, setReadingHeatmap] = useState<PdfReadingHeatmap | null>(() =>
-    latestReadingHeatmapForPaper(selectedPaper?.id),
-  );
 
   useEffect(() => {
     titleRequest.current += 1;
@@ -501,22 +367,10 @@ export default function LiteraturePaperDetails({
     setDraft(draftFromPaper(selectedPaper));
     setQuickNote(selectedPaper?.userNote ?? '');
     setNoteSaveState('saved');
-    setReadingHeatmap(latestReadingHeatmapForPaper(selectedPaper?.id));
     if (quickNoteTimerRef.current !== null) {
       window.clearTimeout(quickNoteTimerRef.current);
       quickNoteTimerRef.current = null;
     }
-  }, [selectedPaper?.id]);
-
-  useEffect(() => {
-    const handleHeatmapUpdated = () => {
-      setReadingHeatmap(latestReadingHeatmapForPaper(selectedPaper?.id));
-    };
-
-    window.addEventListener(PAPER_READING_HEATMAP_UPDATED_EVENT, handleHeatmapUpdated);
-    return () => {
-      window.removeEventListener(PAPER_READING_HEATMAP_UPDATED_EVENT, handleHeatmapUpdated);
-    };
   }, [selectedPaper?.id]);
 
   useEffect(() => {
@@ -633,7 +487,7 @@ export default function LiteraturePaperDetails({
   const handleCopyCitation = async () => {
     if (!selectedPaper) return;
     try {
-      await navigator.clipboard.writeText(buildBibtexCitation(selectedPaper));
+      await navigator.clipboard.writeText(formatBibtexCitation(selectedPaper));
       setCopiedCitation(true);
       window.setTimeout(() => setCopiedCitation(false), 1600);
     } catch {
@@ -644,14 +498,6 @@ export default function LiteraturePaperDetails({
   const activeTaskKind: LiteraturePaperTaskKind | null =
     actionState?.status === 'running' ? actionState.kind : null;
   const pipelineBusy = isPaperPipelineBusy(actionState);
-  const progressRatio = useMemo(() => {
-    if (!actionState || actionState.status !== 'running') return null;
-    if (typeof actionState.total === 'number' && actionState.total > 0) {
-      const completed = typeof actionState.completed === 'number' ? actionState.completed : 0;
-      return Math.min(100, Math.max(8, Math.round((completed / actionState.total) * 100)));
-    }
-    return null;
-  }, [actionState]);
 
   const aiSummary = selectedPaper?.aiSummary?.trim() ?? '';
   const overviewSections = useMemo(() => parseOverviewSections(aiSummary), [aiSummary]);
@@ -699,8 +545,6 @@ export default function LiteraturePaperDetails({
     selectedPaper?.year?.trim() || null,
   ].filter(Boolean);
 
-  const mineruDone = Boolean(paperStatus?.mineruParsed);
-  const translationDone = Boolean(translatedTitle) || (actionState?.kind === 'translation' && actionState.status === 'success');
   const overviewDone = Boolean(aiSummary) || Boolean(paperStatus?.overviewGenerated);
 
   return (
@@ -805,7 +649,11 @@ export default function LiteraturePaperDetails({
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={() => setTagPopoverOpen((open) => !open)}
+                  onClick={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setTagPopoverAnchor({ x: rect.left, y: rect.bottom + 4 });
+                    setTagPopoverOpen((open) => !open);
+                  }}
                   title={l('添加标签', 'Add tag')}
                   aria-label={l('添加标签', 'Add tag')}
                   aria-expanded={tagPopoverOpen}
@@ -818,7 +666,12 @@ export default function LiteraturePaperDetails({
                 </button>
 
                 {tagPopoverOpen ? (
-                  <div className="pq-popover-in absolute left-0 top-[calc(100%+4px)] z-40 w-60 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2 shadow-[var(--pq-shadow-dialog)]">
+                  <FloatingMenuSurface
+                    x={tagPopoverAnchor.x}
+                    y={tagPopoverAnchor.y}
+                    onClose={() => setTagPopoverOpen(false)}
+                    className="pq-popover-in w-60 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2 shadow-[var(--pq-shadow-dialog)]"
+                  >
                     <form
                       onSubmit={(event) => {
                         event.preventDefault();
@@ -874,7 +727,7 @@ export default function LiteraturePaperDetails({
                         </div>
                       );
                     })()}
-                  </div>
+                  </FloatingMenuSurface>
                 ) : null}
               </div>
 
@@ -903,7 +756,7 @@ export default function LiteraturePaperDetails({
                     className={clsx(
                       'inline-flex h-8 flex-1 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors disabled:opacity-50',
                       selectedPaper.isFavorite
-                        ? 'border-[var(--pq-warning)]/35 bg-[var(--pq-warning-bg)] text-[var(--pq-warning)]'
+                        ? 'border-[var(--pq-warning)] bg-[var(--pq-warning-bg)] text-[var(--pq-warning)]'
                         : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
                     )}
                     title={selectedPaper.isFavorite ? l('取消收藏', 'Remove Favorite') : l('收藏', 'Favorite')}
@@ -1150,7 +1003,7 @@ export default function LiteraturePaperDetails({
                             ).map((item) => (
                               <span
                                 key={item}
-                                className="rounded-[5px] bg-[var(--pq-surface-1)] px-2 py-0.5 text-[12px] text-[var(--pq-text)]/85"
+                                className="rounded-[5px] bg-[var(--pq-surface-1)] px-2 py-0.5 text-[12px] text-[var(--pq-text)]"
                               >
                                 {item}
                               </span>
@@ -1161,7 +1014,7 @@ export default function LiteraturePaperDetails({
                             activeOverviewSection.content,
                             activeOverviewSection.key,
                           ).length > 1 ? (
-                          <ul className="space-y-2.5 text-[13px] leading-[1.72] text-[var(--pq-text)]/90">
+                          <ul className="space-y-2.5 text-[13px] leading-[1.72] text-[var(--pq-text)]">
                             {splitOverviewListItems(
                               activeOverviewSection.content,
                               activeOverviewSection.key,
@@ -1173,7 +1026,7 @@ export default function LiteraturePaperDetails({
                             ))}
                           </ul>
                         ) : (
-                          <p className="whitespace-pre-wrap text-[13px] leading-[1.72] text-[var(--pq-text)]/90">
+                          <p className="whitespace-pre-wrap text-[13px] leading-[1.72] text-[var(--pq-text)]">
                             {activeOverviewSection.content}
                           </p>
                         )}

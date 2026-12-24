@@ -245,6 +245,50 @@ export function extractOutline(content: JSONContent | null | undefined) {
   return headings;
 }
 
+export function extractOutlineFromMarkdown(markdown: string | null | undefined) {
+  const headings: Array<{ id: string; level: number; text: string }> = [];
+  if (!markdown || !markdown.trim()) return headings;
+
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  let fenceMarker: string | null = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (fenceMarker) {
+      if (trimmed.startsWith(fenceMarker)) {
+        fenceMarker = null;
+      }
+      continue;
+    }
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      fenceMarker = fenceMatch[1];
+      continue;
+    }
+    const headingMatch = line.match(/^\s*(#{1,6})\s+(.+?)\s*#*$/);
+    if (!headingMatch) continue;
+    const text = headingMatch[2]
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[*_~`]+/g, '')
+      .trim();
+    if (!text) continue;
+    headings.push({
+      id: `${headings.length}-${text}`,
+      level: headingMatch[1].length,
+      text,
+    });
+  }
+
+  return headings;
+}
+
+export function extractNoteOutline(note: Pick<Note, 'contentJson' | 'content' | 'contentText'> | null | undefined) {
+  if (!note) return [];
+  const fromJson = note.contentJson ? extractOutline(note.contentJson) : [];
+  if (fromJson.length > 0) return fromJson;
+  return extractOutlineFromMarkdown(note.content || note.contentText || '');
+}
+
 export function extractWikiTitles(text: string): string[] {
   const seen = new Set<string>();
   const output: string[] = [];

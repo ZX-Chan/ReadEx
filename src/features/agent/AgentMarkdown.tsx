@@ -7,6 +7,7 @@ import remarkMath from 'remark-math';
 import 'katex/dist/katex.min.css';
 import type { LibraryAgentRagCitation } from '../../services/libraryAgent';
 import { normalizeMarkdownMath } from '../../utils/markdown';
+import { remarkPreserveLineBreaks } from '../../utils/remarkPreserveLineBreaks';
 
 class AgentMarkdownBoundary extends Component<
   {
@@ -128,10 +129,12 @@ export default function AgentMarkdown({
   content,
   citations,
   onCitationClick,
+  preserveLineBreaks = false,
 }: {
   content: string;
   citations?: LibraryAgentRagCitation[];
   onCitationClick?: (citation: LibraryAgentRagCitation) => void;
+  preserveLineBreaks?: boolean;
 }) {
   const normalizedContent = useMemo(() => {
     try {
@@ -188,7 +191,11 @@ export default function AgentMarkdown({
           '[&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-hidden [&_table]:rounded-[6px] [&_table]:text-[12.5px] [&_th]:border [&_th]:border-[var(--pq-border)] [&_th]:bg-[var(--pq-surface-2)] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_td]:border [&_td]:border-[var(--pq-border)] [&_td]:px-2.5 [&_td]:py-1.5',
           '[&_.katex]:text-[var(--pq-text)] [&_.katex-display]:my-3 [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-1.5',
         ].join(' ')}
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={
+          preserveLineBreaks
+            ? [remarkGfm, remarkMath, remarkPreserveLineBreaks]
+            : [remarkGfm, remarkMath]
+        }
         rehypePlugins={[[rehypeKatex, { strict: 'ignore', throwOnError: false }]]}
         components={components}
       >

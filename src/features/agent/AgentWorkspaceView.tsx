@@ -11,6 +11,7 @@ import {
   type WheelEventHandler,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import {
   ArrowUp,
   Brain,
@@ -1295,28 +1296,26 @@ export default function AgentWorkspaceView({
             document.body,
           )
         : null}
-      {typeof document !== 'undefined' && sessionContextMenu
-        ? createPortal(
-            <div
-              ref={sessionContextMenuRef}
-              className="pq-popover-in fixed z-[9999] min-w-[132px] overflow-hidden rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
-              style={{ left: sessionContextMenu.x, top: sessionContextMenu.y }}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  handleDeleteHistorySession(sessionContextMenu.sessionId);
-                  setSessionContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[12px] text-[var(--pq-danger)] transition-colors hover:bg-[var(--pq-error-bg)]"
-              >
-                <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-                <span>{l('删除对话', 'Delete chat')}</span>
-              </button>
-            </div>,
-            document.body,
-          )
-        : null}
+      {sessionContextMenu ? (
+        <FloatingMenuSurface
+          x={sessionContextMenu.x}
+          y={sessionContextMenu.y}
+          onClose={() => setSessionContextMenu(null)}
+          className="pq-popover-in min-w-[132px] rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              handleDeleteHistorySession(sessionContextMenu.sessionId);
+              setSessionContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[12px] text-[var(--pq-danger)] transition-colors hover:bg-[var(--pq-error-bg)]"
+          >
+            <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+            <span>{l('删除对话', 'Delete chat')}</span>
+          </button>
+        </FloatingMenuSurface>
+      ) : null}
     </div>
   );
 }

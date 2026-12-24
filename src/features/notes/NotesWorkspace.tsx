@@ -37,6 +37,7 @@ import { useTabsStore, type NoteTab } from '../../stores/useTabsStore';
 import type { LiteraturePaper } from '../../types/library';
 import type { Note, NoteAnchor } from '../../types/notes';
 import { cn } from '../../utils/cn';
+import LibraryConfirmDialog from '../literature/components/LibraryConfirmDialog';
 import { NoteEditor } from './NoteEditor';
 import {
   copyTextToClipboard,
@@ -44,7 +45,7 @@ import {
   shouldUseNativeTextContextMenu,
   type NotesContextMenuEntry,
 } from './NotesContextMenu';
-import { extractOutline, noteContentToTiptap } from './notesTiptap';
+import { extractNoteOutline } from './notesTiptap';
 
 const NOTE_FOLDERS_STORAGE_KEY = 'paperquay:note-folders:v1';
 const UNCATEGORIZED_FOLDER_ID = '__uncategorized__';
@@ -583,11 +584,21 @@ function NotesRightPanel({
   onOpenNote: (noteId: string) => void;
   onClose: () => void;
 }) {
-  const outline = useMemo(() => extractOutline(noteContentToTiptap(note)), [note]);
+  const outline = useMemo(() => extractNoteOutline(note), [note]);
+
+  const jumpToHeading = (index: number, text: string) => {
+    const headings = Array.from(
+      document.querySelectorAll<HTMLElement>('.pq-tiptap-editor .ProseMirror h1, .pq-tiptap-editor .ProseMirror h2, .pq-tiptap-editor .ProseMirror h3, .pq-tiptap-editor .ProseMirror h4, .pq-tiptap-editor .ProseMirror h5, .pq-tiptap-editor .ProseMirror h6'),
+    );
+    const target =
+      headings[index] ??
+      headings.find((el) => (el.textContent ?? '').trim() === text.trim());
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
 
   return (
     <aside className="flex h-full min-h-0 flex-col overflow-hidden border-l border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
-      <section className="border-b border-[var(--pq-border)] p-4">
+      <section className="max-h-[58%] overflow-y-auto border-b border-[var(--pq-border)] p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--pq-text-faint)]">
             Outline
@@ -602,15 +613,18 @@ function NotesRightPanel({
             <PanelRightClose className="h-4 w-4" strokeWidth={1.8} />
           </button>
         </div>
-        <div className="mt-3 space-y-1.5">
-          {outline.length > 0 ? outline.map((item) => (
-            <div
+        <div className="mt-3 space-y-0.5">
+          {outline.length > 0 ? outline.map((item, idx) => (
+            <button
               key={item.id}
-              className="truncate rounded-md px-2 py-1 text-xs text-[var(--pq-text-muted)]"
-              style={{ paddingLeft: `${Math.min(22, 8 + (item.level - 1) * 10)}px` }}
+              type="button"
+              onClick={() => jumpToHeading(idx, item.text)}
+              title={item.text}
+              className="block w-full truncate rounded-[5px] bg-transparent px-2 py-1 text-left text-xs text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)]"
+              style={{ paddingLeft: `${Math.min(26, 8 + (item.level - 1) * 10)}px` }}
             >
               {item.text}
-            </div>
+            </button>
           )) : (
             <div className="px-2 py-1 text-xs text-[var(--pq-text-faint)]">
               No outline
@@ -696,6 +710,7 @@ export function NotesWorkspace() {
   const [draggingNoteId, setDraggingNoteId] = useState<string | null>(null);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
   const [folderEditDraft, setFolderEditDraft] = useState<FolderEditDraft | null>(null);
+  const [pendingDeleteFolder, setPendingDeleteFolder] = useState<{ folder: NoteFolder; hasNotes: boolean } | null>(null);
   const tabs = useTabsStore((state) => state.tabs);
   const activeTabId = useTabsStore((state) => state.activeTabId);
   const openNoteTab = useTabsStore((state) => state.openNoteTab);
@@ -826,11 +841,14 @@ export function NotesWorkspace() {
   const deleteFolder = useCallback((folder: NoteFolder) => {
     const removedIds = new Set([folder.id, ...getFolderDescendantIds(folder.id, folders)]);
     const hasNotes = notes.some((note) => note.folderId && removedIds.has(note.folderId));
-    const message = hasNotes
-      ? `删除“${folder.name}”及其子分类？其中的笔记会移动到未分类。`
-      : `删除“${folder.name}”及其子分类？`;
+    setPendingDeleteFolder({ folder, hasNotes });
+  }, [folders, notes]);
 
-    if (!window.confirm(message)) return;
+  const confirmDeleteFolder = useCallback(() => {
+    if (!pendingDeleteFolder) return;
+    const { folder } = pendingDeleteFolder;
+    setPendingDeleteFolder(null);
+    const removedIds = new Set([folder.id, ...getFolderDescendantIds(folder.id, folders)]);
 
     const previousActiveNoteId = activeNoteId;
     setFolders((current) => current.filter((item) => !removedIds.has(item.id)));
@@ -856,7 +874,7 @@ export function NotesWorkspace() {
           if (previousActiveNoteId) setActiveNoteId(previousActiveNoteId);
         });
     }
-  }, [activeFolderId, activeNoteId, folders, notes, setActiveNoteId, updateWorkspaceNote]);
+  }, [activeFolderId, activeNoteId, folders, notes, pendingDeleteFolder, setActiveNoteId, updateWorkspaceNote]);
 
   useEffect(() => {
     if (!activeNoteTab) {
@@ -1596,6 +1614,17 @@ export function NotesWorkspace() {
           onClose={() => setContextMenu(null)}
         />
       ) : null}
+
+      <LibraryConfirmDialog
+        open={pendingDeleteFolder !== null}
+        title={pendingDeleteFolder ? `删除“${pendingDeleteFolder.folder.name}”？` : ''}
+        description={pendingDeleteFolder?.hasNotes ? '其中的笔记会移至未分类。' : '子分类将一并移除。'}
+        confirmLabel="删除"
+        cancelLabel="取消"
+        danger
+        onClose={() => setPendingDeleteFolder(null)}
+        onConfirm={confirmDeleteFolder}
+      />
     </div>
   );
 }

@@ -9,7 +9,13 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, FileText, FolderTree, Sparkles, Star, Tag, Trash2 } from 'lucide-react';
+import { Bot, Copy, FileDown, FileText, FolderTree, Sparkles, Star, Tag, Trash2 } from 'lucide-react';
+import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
+import {
+  buildBibtexFileContent,
+  downloadBibtexFile,
+  sanitizeBibFilename,
+} from '../../utils/bibtex';
 import {
   emitLibraryLayoutState,
   emitSendToAgent,
@@ -22,8 +28,16 @@ import { listNotes } from '../../services/notes';
 import type { Note } from '../../types/notes';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { useLocaleText } from '../../i18n/uiLanguage';
-import { localPathExists } from '../../services/desktop';
 import { lookupLiteratureMetadata } from '../../services/metadata';
+import { groupDuplicatePapers } from '../../utils/paperDuplicates';
+import {
+  addSavedLibraryView,
+  loadSavedLibraryViews,
+  removeSavedLibraryView,
+  SAVED_VIEWS_UPDATED_EVENT,
+  type LibraryFilterSnapshot,
+  type SavedLibraryView,
+} from '../../utils/savedViews';
 import { extractLocalPdfMetadataPreview } from '../../services/pdfMetadata';
 import {
   assignPaperToLibraryCategory,
@@ -101,7 +115,6 @@ import { useDesktopPdfDrop } from './useDesktopPdfDrop';
 import {
   categorySignature,
   clampDetailsPanelWidth,
-  clampFloatingMenuPosition,
   DETAILS_PANEL_DEFAULT_WIDTH,
   DETAILS_PANEL_WIDTH_STORAGE_KEY,
   CATEGORY_SIDEBAR_DEFAULT_WIDTH,
@@ -112,8 +125,6 @@ import {
   buildInitialPaperStatuses,
   clampCategorySidebarWidth,
   filterDemoPapers,
-  hasMineruOutputForPaper,
-  markPaperStatusesCheckingMineru,
   metadataFromDraft,
   metadataFromZoteroItem,
   metadataUpdateForPaper,
@@ -373,8 +384,16 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
   }
 }
 
-  const [copiedPath, setCopiedPath] = useState(false);
   const [resolvingVenues, setResolvingVenues] = useState(false);
+  const [savedViews, setSavedViews] = useState<SavedLibraryView[]>(() => loadSavedLibraryViews());
+  const [applyViewSignal, setApplyViewSignal] = useState<{ nonce: number; filters: LibraryFilterSnapshot } | null>(null);
+  const [dedupConfirmOpen, setDedupConfirmOpen] = useState(false);
+
+  useEffect(() => {
+    const syncViews = () => setSavedViews(loadSavedLibraryViews());
+    window.addEventListener(SAVED_VIEWS_UPDATED_EVENT, syncViews);
+    return () => window.removeEventListener(SAVED_VIEWS_UPDATED_EVENT, syncViews);
+  }, []);
   const [citationsCache, setCitationsCache] = useState<Record<string, CitationCacheEntry>>(readCitationsCache);
   const citationsByPaperId = useMemo(() => {
     const map: Record<string, number> = {};
@@ -1526,6 +1545,8 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
           const metadata = await lookupLiteratureMetadata({
             doi: draft.doi || null,
             title: draft.title || titleFromPdfPath(draft.path),
+            authors: draft.authors.split(/[,;，；]/).map((s) => s.trim()).filter(Boolean),
+            year: draft.year || null,
             path: draft.path,
           });
 
@@ -1748,6 +1769,8 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
           const metadata = await lookupLiteratureMetadata({
             doi: paper.doi,
             title: paper.title,
+            authors: paper.authors.map((a) => a.name),
+            year: paper.year,
             path: paperPdfPath(paper, libraryStorageDir),
           });
 
@@ -2322,11 +2345,10 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
     event.preventDefault();
     event.stopPropagation();
     setSelectedPaperId(paper.id);
-    const position = clampFloatingMenuPosition(event.clientX, event.clientY, 224, 340);
     setPaperContextMenu({
       paper,
-      x: position.x,
-      y: position.y,
+      x: event.clientX,
+      y: event.clientY,
     });
   };
 
@@ -2392,6 +2414,8 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
       const metadata = await lookupLiteratureMetadata({
         doi: doi || null,
         title: title || metadataDialog.paper.title,
+        authors: metadataDialog.paper.authors.map((a) => a.name),
+        year: metadataDialog.paper.year,
         path: paperPdfPath(metadataDialog.paper, libraryStorageDir),
       });
       const updateRequest = buildManualMetadataUpdateRequest(
@@ -2565,6 +2589,84 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
     );
   };
 
+  const handleExportBibtex = useCallback(
+    (paperIds: string[], baseName?: string) => {
+      const idSet = new Set(paperIds);
+      const targets = papers.filter((paper) => idSet.has(paper.id));
+      if (targets.length === 0) {
+        return;
+      }
+      const content = buildBibtexFileContent(targets);
+      const fallbackName =
+        targets.length === 1 ? targets[0].title : `readex-${targets.length}-papers`;
+      const filename = sanitizeBibFilename(baseName?.trim() || fallbackName);
+      downloadBibtexFile(filename, content);
+      setStatusMessage(
+        l(
+          `已导出 ${targets.length} 篇 BibTeX`,
+          `Exported ${targets.length} BibTeX entr${targets.length === 1 ? 'y' : 'ies'}`,
+        ),
+      );
+    },
+    [l, papers],
+  );
+
+  const handleCopyBibtex = useCallback(
+    async (paperIds: string[]) => {
+      const idSet = new Set(paperIds);
+      const targets = papers.filter((paper) => idSet.has(paper.id));
+      if (targets.length === 0) {
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(buildBibtexFileContent(targets));
+        setStatusMessage(
+          l(
+            `已复制 ${targets.length} 篇 BibTeX`,
+            `Copied ${targets.length} BibTeX entr${targets.length === 1 ? 'y' : 'ies'}`,
+          ),
+        );
+      } catch (copyError) {
+        setError(
+          copyError instanceof Error ? copyError.message : l('复制失败', 'Copy failed'),
+        );
+      }
+    },
+    [l, papers],
+  );
+
+  const handleExportCategoryBibtex = useCallback(
+    async (category: LiteratureCategory) => {
+      try {
+        const categoryPapers = demoLibrary
+          ? filterDemoPapers(demoLibrary, category.id, '', null)
+          : await listLibraryPapers({
+              categoryId: category.id,
+              sortBy: paperSort.sortBy,
+              sortDirection: paperSort.sortDirection,
+              limit: 5000,
+            });
+        if (categoryPapers.length === 0) {
+          setStatusMessage(l('该分类暂无文献', 'No papers in this category'));
+          return;
+        }
+        const filename = sanitizeBibFilename(category.name);
+        downloadBibtexFile(filename, buildBibtexFileContent(categoryPapers));
+        setStatusMessage(
+          l(
+            `已导出 ${categoryPapers.length} 篇 BibTeX`,
+            `Exported ${categoryPapers.length} BibTeX entr${categoryPapers.length === 1 ? 'y' : 'ies'}`,
+          ),
+        );
+      } catch (exportError) {
+        setError(
+          exportError instanceof Error ? exportError.message : l('导出失败', 'Export failed'),
+        );
+      }
+    },
+    [demoLibrary, l, paperSort.sortBy, paperSort.sortDirection],
+  );
+
   const handleBatchFavorite = async (paperIds: string[]) => {
     if (demoMode) {
       showDemoLockedMessage();
@@ -2682,25 +2784,71 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
     }
   };
 
-  const handleCopySelectedPath = async (fullPath: string) => {
-    try {
-      await navigator.clipboard.writeText(fullPath);
-      setCopiedPath(true);
-      window.setTimeout(() => setCopiedPath(false), 1600);
-    } catch {
-    }
-  };
-
   const userCategories = useMemo(
     () => categories.filter((category) => !category.isSystem && !category.systemKey),
     [categories],
   );
-  const totalLibraryCount = useMemo(
-    () => categories.find((category) => category.systemKey === 'all')?.paperCount ?? papers.length,
-    [categories, papers.length],
+  const duplicateGroups = useMemo(() => groupDuplicatePapers(papers), [papers]);
+  const duplicateExtraPapers = useMemo(
+    () => duplicateGroups.flatMap((group) => group.slice(1)),
+    [duplicateGroups],
   );
+  const handleSelectDuplicates = useCallback(() => {
+    setSelectedPaperIds(duplicateGroups.flatMap((group) => group.map((p) => p.id)));
+  }, [duplicateGroups]);
+  const handleSaveView = useCallback(
+    (name: string, filters: LibraryFilterSnapshot) => {
+      setSavedViews(addSavedLibraryView(name, filters));
+      setStatusMessage(l(`已保存智能视图「${name}」`, `Saved view "${name}"`));
+    },
+    [l],
+  );
+  const handleApplySavedView = useCallback(
+    (view: SavedLibraryView) => {
+      const allCat = categories.find((category) => category.systemKey === 'all');
+      if (allCat) {
+        setSelectedCategoryId(allCat.id);
+      }
+      setSelectedTagId(null);
+      setApplyViewSignal((prev) => ({ nonce: (prev?.nonce ?? 0) + 1, filters: view.filters }));
+    },
+    [categories],
+  );
+  const handleDeleteSavedView = useCallback(
+    (viewId: string) => {
+      setSavedViews(removeSavedLibraryView(viewId));
+    },
+    [],
+  );
+  const handleConfirmDeduplicate = useCallback(async () => {
+    setDedupConfirmOpen(false);
+    if (demoMode) {
+      showDemoLockedMessage();
+      return;
+    }
+    if (duplicateExtraPapers.length === 0) return;
+    setPaperSaving(true);
+    try {
+      for (const extra of duplicateExtraPapers) {
+        await deleteLibraryPaper({ paperId: extra.id, deleteFiles: false });
+      }
+      await refreshAll();
+      setSelectedPaperIds([]);
+      setStatusMessage(
+        l(
+          `已清理 ${duplicateExtraPapers.length} 条重复记录（保留信息最全的副本，未删 PDF）`,
+          `Removed ${duplicateExtraPapers.length} duplicate record(s)`,
+        ),
+      );
+    } catch (dedupError) {
+      setError(
+        dedupError instanceof Error ? dedupError.message : l('清理重复失败', 'Deduplication failed'),
+      );
+    } finally {
+      setPaperSaving(false);
+    }
+  }, [demoMode, duplicateExtraPapers, l, refreshAll, showDemoLockedMessage]);
   const selectedPaperPath = selectedPaper ? paperPdfPath(selectedPaper, libraryStorageDir) : null;
-  const selectedPaperFileName = selectedPaperPath ? getFileNameFromPath(selectedPaperPath) : null;
 
   return (
     <div
@@ -2730,6 +2878,9 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               selectedCategoryId={selectedCategoryId}
               tags={tags}
               selectedTagId={selectedTagId}
+              savedViews={savedViews}
+              onApplySavedView={handleApplySavedView}
+              onDeleteSavedView={handleDeleteSavedView}
               onSelectTag={(tagId) => {
                 setSelectedTagId(tagId);
                 setError('');
@@ -2739,6 +2890,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               onSelectCategory={handleSelectCategory}
               onRenameCategory={handleRenameCategory}
               onDeleteCategory={handleDeleteCategory}
+              onExportCategoryBibtex={(category) => void handleExportCategoryBibtex(category)}
               onCategoryMove={(categoryId, parentId) => void handleMoveCategory(categoryId, parentId)}
               onCategoryReorder={(categoryId, targetId, position) =>
                 void handleDragReorderCategory(categoryId, targetId, position)
@@ -2780,6 +2932,12 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             onHeySubmit={(query) => {
               setHeyModalState({ open: true, query });
             }}
+            applyViewSignal={applyViewSignal}
+            onSaveView={handleSaveView}
+            duplicateGroupCount={duplicateGroups.length}
+            duplicateExtraCount={duplicateExtraPapers.length}
+            onSelectDuplicates={handleSelectDuplicates}
+            onCleanDuplicates={() => setDedupConfirmOpen(true)}
             onTitleDisplayModeChange={setTitleDisplayMode}
             onTagChange={(tagId) => {
               setSelectedTagId(tagId);
@@ -2808,6 +2966,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             onClearMultiSelect={() => setSelectedPaperIds([])}
             onBatchFavorite={(ids) => void handleBatchFavorite(ids)}
             onBatchAssignCategory={(ids, catId) => void handleBatchAssignCategory(ids, catId)}
+            onBatchExportBibtex={(ids) => handleExportBibtex(ids)}
             onBatchTranslate={onTranslatePaper ? handleBatchTranslate : undefined}
             onBatchDelete={(ids) => void handleBatchDelete(ids)}
             onOpenPaper={onOpenPaper}
@@ -2935,6 +3094,9 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               selectedCategoryId={selectedCategoryId}
               tags={tags}
               selectedTagId={selectedTagId}
+              savedViews={savedViews}
+              onApplySavedView={handleApplySavedView}
+              onDeleteSavedView={handleDeleteSavedView}
               onSelectTag={(tagId) => {
                 setSelectedTagId(tagId);
                 setError('');
@@ -2948,6 +3110,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               }}
               onRenameCategory={handleRenameCategory}
               onDeleteCategory={handleDeleteCategory}
+              onExportCategoryBibtex={(category) => void handleExportCategoryBibtex(category)}
               onCategoryMove={(categoryId, parentId) => void handleMoveCategory(categoryId, parentId)}
               onCategoryReorder={(categoryId, targetId, position) =>
                 void handleDragReorderCategory(categoryId, targetId, position)
@@ -3006,23 +3169,13 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         </div>
       ) : null}
 
-      {paperContextMenu ? createPortal(
-        <div
-          className="fixed inset-0 z-[10000]"
-          onClick={() => setPaperContextMenu(null)}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            setPaperContextMenu(null);
-          }}
+      {paperContextMenu ? (
+        <FloatingMenuSurface
+          x={paperContextMenu.x}
+          y={paperContextMenu.y}
+          onClose={() => setPaperContextMenu(null)}
+          className="pq-popover-in w-52 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
         >
-          <div
-            className="pq-popover-in fixed w-52 overflow-hidden rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
-            style={{
-              left: paperContextMenu.x,
-              top: paperContextMenu.y,
-            }}
-            onClick={(event) => event.stopPropagation()}
-          >
             <div className="truncate border-b border-[var(--pq-border-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--pq-text-faint)]">
               {selectedPaperIds.includes(paperContextMenu.paper.id) && selectedPaperIds.length > 1
                 ? l(`已选 ${selectedPaperIds.length} 篇文献`, `${selectedPaperIds.length} papers selected`)
@@ -3136,6 +3289,36 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
               <span>{l('解析元数据', 'Parse Metadata')}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                const targetIds =
+                  selectedPaperIds.includes(paperContextMenu.paper.id) && selectedPaperIds.length > 1
+                    ? selectedPaperIds
+                    : [paperContextMenu.paper.id];
+                setPaperContextMenu(null);
+                void handleCopyBibtex(targetIds);
+              }}
+              className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+            >
+              <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+              <span>{l('复制 BibTeX', 'Copy BibTeX')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const targetIds =
+                  selectedPaperIds.includes(paperContextMenu.paper.id) && selectedPaperIds.length > 1
+                    ? selectedPaperIds
+                    : [paperContextMenu.paper.id];
+                setPaperContextMenu(null);
+                handleExportBibtex(targetIds);
+              }}
+              className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+            >
+              <FileDown className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+              <span>{l('导出 .bib', 'Export .bib')}</span>
+            </button>
             <div className="my-1 border-t border-[var(--pq-border-subtle)]" />
             <button
               type="button"
@@ -3145,9 +3328,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
               <span>{l('删除文献记录', 'Delete Record')}</span>
             </button>
-          </div>
-        </div>,
-        document.body,
+        </FloatingMenuSurface>
       ) : null}
 
       {metadataDialog ? createPortal(
@@ -3251,10 +3432,15 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         open={importDialogOpen}
         drafts={importDrafts}
         categories={categories}
+        existingPapers={papers}
         working={working}
         metadataWorking={metadataWorking || localImportMetadataWorking}
         onDraftChange={handleImportDraftChange}
         onRemoveDraft={handleRemoveImportDraft}
+        onRemoveDuplicates={(paths) => {
+          const removeSet = new Set(paths);
+          setImportDrafts((current) => current.filter((item) => !removeSet.has(item.path)));
+        }}
         onAutoFillMetadata={() => void handleAutoFillImportMetadata(importDrafts)}
         onClose={handleCloseImportDialog}
         onConfirm={() => void handleConfirmImportDrafts()}
@@ -3338,6 +3524,17 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
           }, 180);
         }}
         onOpenPaper={onOpenPaper}
+      />
+
+      <LibraryConfirmDialog
+        open={dedupConfirmOpen}
+        title={l(`清理 ${duplicateExtraPapers.length} 条重复文献记录？`, `Remove ${duplicateExtraPapers.length} duplicate record(s)?`)}
+        description={l('每组保留信息最全的副本，不删除本地 PDF。', 'Keeps the richest copy per group. PDFs stay on disk.')}
+        confirmLabel={l('清理', 'Remove')}
+        cancelLabel={l('取消', 'Cancel')}
+        danger
+        onClose={() => setDedupConfirmOpen(false)}
+        onConfirm={() => void handleConfirmDeduplicate()}
       />
 
       <LibraryConfirmDialog

@@ -1,11 +1,12 @@
 import clsx from 'clsx';
 import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
-import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
+  Bookmark,
   ChevronRight,
   CornerUpLeft,
+  FileDown,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -19,6 +20,8 @@ import type {
   LiteratureCategory,
   LiteratureTag,
 } from '../../../types/library';
+import type { SavedLibraryView } from '../../../utils/savedViews';
+import { FloatingMenuSurface } from '../../../components/FloatingMenuSurface';
 import { useWheelScrollDelegate } from '../../../hooks/useWheelScrollDelegate';
 import {
   categoryIcon,
@@ -33,11 +36,15 @@ interface LiteratureCategorySidebarProps {
   selectedCategoryId: string | null;
   tags?: LiteratureTag[];
   selectedTagId?: string | null;
+  savedViews?: SavedLibraryView[];
+  onApplySavedView?: (view: SavedLibraryView) => void;
+  onDeleteSavedView?: (viewId: string) => void;
   onSelectTag?: (tagId: string | null) => void;
   onCreateCategory: (parentCategory?: LiteratureCategory | null) => void;
   onSelectCategory: (categoryId: string) => void;
   onRenameCategory: (category: LiteratureCategory) => void;
   onDeleteCategory: (category: LiteratureCategory) => void;
+  onExportCategoryBibtex?: (category: LiteratureCategory) => void;
   onCategoryMove: (categoryId: string, parentId: string | null) => void;
   onCategoryReorder?: (
     categoryId: string,
@@ -64,11 +71,15 @@ export default function LiteratureCategorySidebar({
   selectedCategoryId,
   tags = [],
   selectedTagId = null,
+  savedViews = [],
+  onApplySavedView,
+  onDeleteSavedView,
   onSelectTag,
   onCreateCategory,
   onSelectCategory,
   onRenameCategory,
   onDeleteCategory,
+  onExportCategoryBibtex,
   onCategoryMove,
   onCategoryReorder,
   onCategoryStepReorder,
@@ -81,12 +92,12 @@ export default function LiteratureCategorySidebar({
   const rootRef = useRef<HTMLElement | null>(null);
   const handleWheelCapture = useWheelScrollDelegate({ rootRef });
   const [contextMenu, setContextMenu] = useState<CategoryContextMenuState | null>(null);
+  const [viewContextMenu, setViewContextMenu] = useState<{ x: number; y: number; view: SavedLibraryView } | null>(null);
   const [collapsedCategoryIds, setCollapsedCategoryIds] = useState<Set<string>>(() => new Set());
   const [draggingCategoryId, setDraggingCategoryId] = useState<string | null>(null);
   const [dragOverCategoryId, setDragOverCategoryId] = useState<string | null>(null);
   const [dragDropPosition, setDragDropPosition] = useState<CategoryDropPosition>('inside');
   const [rootDragOver, setRootDragOver] = useState(false);
-  const [tagsExpanded, setTagsExpanded] = useState(false);
 
   const categoryIdsWithChildren = new Set(
     categories
@@ -153,10 +164,10 @@ export default function LiteratureCategorySidebar({
   ) => {
     event.preventDefault();
     event.stopPropagation();
-    const isUserCategory = Boolean(category && !category.isSystem);
+    setViewContextMenu(null);
     setContextMenu({
-      x: Math.max(12, Math.min(event.clientX, window.innerWidth - 224)),
-      y: Math.max(12, Math.min(event.clientY, window.innerHeight - (isUserCategory ? 300 : 60))),
+      x: event.clientX,
+      y: event.clientY,
       category,
     });
   };
@@ -333,7 +344,7 @@ export default function LiteratureCategorySidebar({
               ? 'bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)] ring-1 ring-[var(--pq-accent-border-strong)]'
               : isSelected
                 ? 'bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
-                : 'font-normal text-[var(--pq-text)]/90 hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
+                : 'font-normal text-[var(--pq-text)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
           )}
           style={{ paddingLeft: `${category.isSystem ? 10 : 6 + category.depth * 16}px` }}
           aria-expanded={hasChildren ? !collapsed : undefined}
@@ -441,6 +452,35 @@ export default function LiteratureCategorySidebar({
           </div>
         </div>
 
+        {savedViews.length > 0 && onApplySavedView ? (
+          <div className="mb-4">
+            <div className="mb-1.5 flex items-center justify-between px-2.5">
+              <span className="text-[12px] font-medium text-[var(--pq-text-faint)]">
+                {l('智能视图', 'Saved Views')}
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {savedViews.map((view) => (
+                <button
+                  key={view.id}
+                  type="button"
+                  onClick={() => onApplySavedView(view)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setContextMenu(null);
+                    setViewContextMenu({ x: event.clientX, y: event.clientY, view });
+                  }}
+                  className="flex h-8 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 text-left text-[13.5px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                >
+                  <Bookmark className="h-[14px] w-[14px] shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.75} />
+                  <span className="truncate">{view.name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         <div
           className={clsx(
             'mb-3 rounded-[var(--pq-radius-sm)] transition-colors',
@@ -500,79 +540,15 @@ export default function LiteratureCategorySidebar({
             </button>
           )}
         </div>
-
-        {tags.length > 0 ? (
-          <div className="mb-4">
-            <div className="mb-1.5 flex items-center justify-between px-2.5">
-              <button
-                type="button"
-                onClick={() => setTagsExpanded((prev) => !prev)}
-                aria-expanded={tagsExpanded}
-                className="inline-flex items-center gap-1 rounded-[4px] py-0.5 text-[12px] font-medium text-[var(--pq-text-faint)] transition-colors hover:text-[var(--pq-text)]"
-              >
-                <ChevronRight
-                  className={clsx('h-3 w-3 transition-transform duration-150', tagsExpanded && 'rotate-90')}
-                  strokeWidth={2}
-                />
-                <span>{l('标签', 'Tags')}</span>
-                <span className="ml-0.5 text-[11px] tabular-nums opacity-70">{tags.length}</span>
-              </button>
-              {selectedTagId ? (
-                <button
-                  type="button"
-                  onClick={() => onSelectTag?.(null)}
-                  className="text-[10.5px] font-medium text-[var(--pq-accent)] hover:underline"
-                >
-                  {l('清除', 'Clear')}
-                </button>
-              ) : null}
-            </div>
-            {tagsExpanded ? (
-            <div className="pq-fade-in flex flex-wrap gap-2 px-1.5">
-              {tags.map((tag) => {
-                const active = selectedTagId === tag.id;
-
-                return (
-                  <button
-                    key={tag.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onSelectTag?.(active ? null : tag.id)}
-                    className={clsx(
-                      'inline-flex max-w-full items-center rounded-[6px] px-3 py-1.5 text-[13px] leading-tight transition-colors',
-                      active
-                        ? 'bg-[var(--pq-accent)] font-medium text-[var(--pq-accent-text)]'
-                        : 'bg-[var(--pq-surface-3)] text-[var(--pq-text)]/90 hover:bg-[var(--pq-active)] hover:text-[var(--pq-text)]',
-                    )}
-                  >
-                    <span className="truncate">{tag.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-            ) : null}
-          </div>
-        ) : null}
       </div>
 
-      {contextMenu ? createPortal(
-        <div
-          className="fixed inset-0 z-[10000]"
-          onClick={closeContextMenu}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            closeContextMenu();
-          }}
+      {contextMenu ? (
+        <FloatingMenuSurface
+          x={contextMenu.x}
+          y={contextMenu.y}
+          onClose={closeContextMenu}
+          className="pq-acrylic min-w-48 p-1.5"
         >
-          <div
-            className="pq-acrylic min-w-48 overflow-hidden p-1.5"
-            style={{
-              left: contextMenu.x,
-              top: contextMenu.y,
-              position: 'fixed',
-            }}
-            onClick={(event) => event.stopPropagation()}
-          >
             {contextMenu.category && !contextMenu.category.isSystem ? (
               <>
                 <button
@@ -683,6 +659,22 @@ export default function LiteratureCategorySidebar({
                   </button>
                 ) : null}
                 <div className="my-1 border-t border-[var(--pq-border-subtle)]" />
+                {onExportCategoryBibtex ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const category = contextMenu.category;
+                      if (category) {
+                        onExportCategoryBibtex(category);
+                      }
+                      closeContextMenu();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[13px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                  >
+                    <FileDown className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+                    {l('导出 .bib', 'Export .bib')}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {
@@ -712,9 +704,28 @@ export default function LiteratureCategorySidebar({
                 {l('新建顶层分类', 'New Root Category')}
               </button>
             )}
-          </div>
-        </div>,
-        document.body,
+        </FloatingMenuSurface>
+      ) : null}
+
+      {viewContextMenu && onDeleteSavedView ? (
+        <FloatingMenuSurface
+          x={viewContextMenu.x}
+          y={viewContextMenu.y}
+          onClose={() => setViewContextMenu(null)}
+          className="pq-popover-in w-40 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              onDeleteSavedView(viewContextMenu.view.id);
+              setViewContextMenu(null);
+            }}
+            className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-danger)] transition-colors hover:bg-[var(--pq-error-bg)]"
+          >
+            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+            <span>{l('删除视图', 'Delete View')}</span>
+          </button>
+        </FloatingMenuSurface>
       ) : null}
     </aside>
   );

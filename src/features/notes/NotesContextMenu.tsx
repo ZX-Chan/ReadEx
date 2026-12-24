@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import { cn } from '../../utils/cn';
 
 export interface NotesContextMenuItem {
@@ -116,29 +116,21 @@ export function NotesContextMenu({
   onClose,
   width = 224,
 }: NotesContextMenuProps) {
-  const position = clampPosition(x, y, width, estimateMenuHeight(entries, Boolean(title)));
-
-  const menu = (
-    <div
-      className="fixed inset-0 z-[10000]"
-      onClick={onClose}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
+  return (
+    <FloatingMenuSurface
+      x={x}
+      y={y}
+      onClose={onClose}
+      className="pq-card p-1 shadow-[var(--pq-shadow-dialog)]"
+      style={{ width }}
     >
-      <div
-        className="pq-card fixed overflow-hidden p-1 shadow-[var(--pq-shadow-dialog)]"
-        style={{ left: position.left, top: position.top, width }}
-        onClick={(event) => event.stopPropagation()}
-      >
         {title ? (
           <div className="border-b border-[var(--pq-border-subtle)] px-2.5 py-2 text-xs font-medium text-[var(--pq-text-muted)]">
             <div className="truncate">{title}</div>
           </div>
         ) : null}
 
-        <div className="max-h-[min(420px,calc(100vh-32px))] overflow-y-auto py-1">
+        <div className="py-1">
           {entries.map((entry) => {
             if (isSeparator(entry)) {
               return <div key={entry.id} className="my-1 border-t border-[var(--pq-border-subtle)]" />;
@@ -169,9 +161,6 @@ export function NotesContextMenu({
             );
           })}
         </div>
-      </div>
-    </div>
+    </FloatingMenuSurface>
   );
-
-  return typeof document === 'undefined' ? menu : createPortal(menu, document.body);
 }

@@ -9,7 +9,6 @@ import {
 } from 'react';
 import {
   FilePlus2,
-  Languages,
   RefreshCw,
   SearchCode,
   Sparkles,
