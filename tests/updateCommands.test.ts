@@ -4,12 +4,14 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const {
+  buildWindowsSilentUpgradeScript,
   cleanVersion,
   compareVersions,
   createUpdateCommands,
   getAutoUpdateSupport,
   selectPlatformReleaseAsset,
 } = require('../electron/backend/updateCommands.cjs') as {
+  buildWindowsSilentUpgradeScript: (installerPath: string, execPath: string, pid: number) => string;
   cleanVersion: (value: unknown) => string;
   compareVersions: (left: unknown, right: unknown) => number;
   createUpdateCommands: (ctx: unknown) => {
@@ -125,4 +127,12 @@ test('app_update_check returns error status instead of up-to-date when request f
   assert.equal(status.hasUpdate, false);
   assert.equal(status.checkStatus, 'error');
   assert.match(String(status.error), /无法连接 GitHub/);
+});
+
+test('buildWindowsSilentUpgradeScript generates safe silent install and relaunch command', () => {
+  const script = buildWindowsSilentUpgradeScript("C:\\Users\\O'Neil\\Downloads\\ReadEx-1.2.1-win-x64.exe", 'C:\\Program Files\\ReadEx\\ReadEx.exe', 4321);
+  assert.match(script, /\$pidToWait = 4321/);
+  assert.match(script, /O''Neil/);
+  assert.match(script, /ArgumentList '\/S'/);
+  assert.match(script, /Start-Process -FilePath 'C:\\Program Files\\ReadEx\\ReadEx\.exe'/);
 });

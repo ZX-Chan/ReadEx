@@ -108,7 +108,7 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
     void openAppUpdateReleasePage();
   };
 
-  const currentVersion = status?.currentVersion || '1.2.0';
+  const currentVersion = status?.currentVersion || '1.2.1';
   const displayError = error || status?.error || '';
   const checkedTime = formatCheckTime(status?.checkedAtMs || 0);
   const effectiveCheckStatus = checking || status?.checking
@@ -238,19 +238,26 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
                 ) : (
                   <Download className="h-3.5 w-3.5" />
                 )}
-                {status.downloaded
-                  ? l('重新打开安装包', 'Open Installer Again')
-                  : l(
-                      `下载并安装${status.assetSize ? ` (${formatSize(status.assetSize)})` : ''}`,
-                      `Download & Install${status.assetSize ? ` (${formatSize(status.assetSize)})` : ''}`,
-                    )}
+                {status.installing
+                  ? l('正在静默更新并重启…', 'Installing update & restarting…')
+                  : status.downloaded
+                    ? l('重新打开安装包', 'Open Installer Again')
+                    : l(
+                        `一键下载并更新${status.assetSize ? ` (${formatSize(status.assetSize)})` : ''}`,
+                        `Download & Update${status.assetSize ? ` (${formatSize(status.assetSize)})` : ''}`,
+                      )}
               </button>
             ) : null}
 
-            {status.downloaded ? (
+            {status.installing ? (
+              <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--pq-accent)]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {l('即将关闭当前窗口并自动完成覆盖安装后重启', 'Closing app to install silently and relaunch')}
+              </span>
+            ) : status.downloaded ? (
               <span className="inline-flex items-center gap-1 text-[11.5px] text-emerald-600 dark:text-emerald-400">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {l('已下载到系统下载目录并尝试打开安装程序', 'Downloaded to Downloads folder and launched')}
+                {l('已下载并自动打开安装程序（macOS 请拖入 Applications）', 'Downloaded and launched installer')}
               </span>
             ) : null}
           </div>

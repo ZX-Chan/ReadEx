@@ -1,8 +1,7 @@
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
-const { Readable } = require('node:stream');
-const { pipeline } = require('node:stream/promises');
 
 const REPO_OWNER = 'ZX-Chan';
 const REPO_NAME = 'ReadEx';
@@ -99,9 +98,31 @@ function safeDownloadFileName(name) {
   return cleaned || 'ReadEx-Setup.exe';
 }
 
+function resolveDefaultFetch() {
+  try {
+    const electron = require('electron');
+    if (electron?.net && typeof electron.net.fetch === 'function') {
+      return (url, init) => electron.net.fetch(url, init);
+    }
+  } catch {
+    // Fallback to global fetch outside Electron runtime (e.g. unit tests).
+  }
+  return globalThis.fetch;
+}
+
+function buildWindowsSilentUpgradeScript(installerPath, execPath, pid) {
+  const esc = (value) => String(value || '').replace(/'/g, "''");
+  return [
+    `$pidToWait = ${Number(pid) || 0}`,
+    'if ($pidToWait -gt 0) { try { Wait-Process -Id $pidToWait -Timeout 15 -ErrorAction SilentlyContinue } catch {} }',
+    `$p = Start-Process -FilePath '${esc(installerPath)}' -ArgumentList '/S' -Wait -PassThru`,
+    `if ($p -and $p.ExitCode -eq 0 -and (Test-Path '${esc(execPath)}')) { Start-Process -FilePath '${esc(execPath)}' }`,
+  ].join('; ');
+}
+
 function createUpdateCommands(context) {
   const { app } = context;
-  const fetchImpl = context.fetchImpl || globalThis.fetch;
+  const fetchImpl = context.fetchImpl || resolveDefaultFetch();
 
   const getShell = () => {
     if (context.shell) return context.shell;
@@ -315,9 +336,34 @@ function createUpdateCommands(context) {
         };
         emitProgress(event?.sender, state.downloadProgress);
 
-        const electronShell = getShell();
-        if (electronShell?.openPath) {
-          await electronShell.openPath(destPath);
+        const isWindowsPackagedExe = process.platform === 'win32'
+          && Boolean(app?.isPackaged)
+          && destPath.toLowerCase().endsWith('.exe');
+
+        if (isWindowsPackagedExe) {
+          state = { ...state, installing: true };
+          const psScript = buildWindowsSilentUpgradeScript(destPath, process.execPath, process.pid);
+          const child = spawn(
+            'powershell.exe',
+            ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psScript],
+            { detached: true, stdio: 'ignore', windowsHide: true },
+          );
+          child.unref();
+          setTimeout(() => {
+            try {
+              app.quit();
+            } catch {
+              // ignore quit error
+            }
+          }, 450);
+        } else {
+          const electronShell = getShell();
+          if (electronShell?.openPath) {
+            const openError = await electronShell.openPath(destPath);
+            if (openError) {
+              throw new Error(`安装包已下载，但自动打开失败：${openError}`);
+            }
+          }
         }
 
         return { ...state };
@@ -326,6 +372,7 @@ function createUpdateCommands(context) {
         state = {
           ...state,
           downloading: false,
+          installing: false,
           error: message,
         };
         throw error;
@@ -338,7 +385,10 @@ function createUpdateCommands(context) {
       }
       const electronShell = getShell();
       if (electronShell?.openPath) {
-        await electronShell.openPath(state.downloadedPath);
+        const openError = await electronShell.openPath(state.downloadedPath);
+        if (openError) {
+          throw new Error(`打开安装包失败：${openError}`);
+        }
       }
       return { ...state };
     },
@@ -355,6 +405,7 @@ function createUpdateCommands(context) {
 }
 
 module.exports = {
+  buildWindowsSilentUpgradeScript,
   cleanVersion,
   compareVersions,
   createUpdateCommands,
