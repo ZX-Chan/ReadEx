@@ -1,7 +1,7 @@
 {
   "name": "readex",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "AI-assisted desktop literature reader and library manager.",
   "author": {
     "name": "ReadEx",
