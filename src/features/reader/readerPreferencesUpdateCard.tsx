@@ -108,7 +108,7 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
     void openAppUpdateReleasePage();
   };
 
-  const currentVersion = status?.currentVersion || '1.2.1';
+  const currentVersion = status?.currentVersion || '1.2.2';
   const displayError = error || status?.error || '';
   const checkedTime = formatCheckTime(status?.checkedAtMs || 0);
   const effectiveCheckStatus = checking || status?.checking
@@ -213,7 +213,9 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
                   {l('正在下载安装包…', 'Downloading installer…')} {status.assetName}
                 </span>
                 <span className="tabular-nums">
-                  {progress.percent}%{progress.total ? ` (${formatSize(progress.transferred)} / ${formatSize(progress.total)})` : ''}
+                  {progress.percent}%
+                  {progress.total ? ` (${formatSize(progress.transferred)} / ${formatSize(progress.total)})` : ''}
+                  {progress.bytesPerSecond && progress.bytesPerSecond > 0 ? ` · ${formatSize(progress.bytesPerSecond)}/s` : ''}
                 </span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-[var(--pq-surface-3)]">

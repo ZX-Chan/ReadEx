@@ -44,7 +44,13 @@ import { getCurrentWindow } from '../platform/electron/window';
 import { useThemeStore } from '../stores/useThemeStore';
 import { HOME_TAB_ID, useTabsStore } from '../stores/useTabsStore';
 import { loadSettings, SETTINGS_UPDATED_EVENT } from '../features/reader/readerShared';
-import { getGithubSyncSettings, runGithubSync } from '../services/githubSync';
+import {
+  GITHUB_SYNC_SETTINGS_CHANGED_EVENT,
+  getGithubSyncSettings,
+  runGithubSync,
+  subscribeGithubSyncState,
+  type GithubSyncLiveState,
+} from '../services/githubSync';
 import {
   APP_UPDATE_STATUS_CHANGED_EVENT,
   checkAppUpdate,
@@ -175,6 +181,7 @@ function App() {
   });
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [availableUpdateVersion, setAvailableUpdateVersion] = useState('');
+  const [syncLiveState, setSyncLiveState] = useState<GithubSyncLiveState | null>(null);
   const { mode: themeMode, setMode: setThemeMode } = useThemeStore();
   const isEnglish = uiLanguage === 'en-US';
   const activeTab = useMemo(
@@ -213,7 +220,12 @@ function App() {
   useEffect(() => {
     let disposed = false;
     let intervalId: number | null = null;
+    let startupTimerId: number | null = null;
     let running = false;
+
+    const unsubscribeSync = subscribeGithubSyncState((live) => {
+      if (!disposed) setSyncLiveState(live);
+    });
 
     const triggerBackgroundSync = async () => {
       if (disposed || running) return;
@@ -227,27 +239,44 @@ function App() {
       }
     };
 
-    void getGithubSyncSettings()
-      .then((cfg) => {
-        if (disposed || !cfg.enabled || !cfg.owner || !cfg.repo || !cfg.tokenConfigured) {
-          return;
-        }
-        if (cfg.autoSyncOnStartup) {
-          window.setTimeout(() => {
-            void triggerBackgroundSync();
-          }, 2500);
-        }
-        if (cfg.autoSyncIntervalMinutes > 0) {
-          intervalId = window.setInterval(() => {
-            void triggerBackgroundSync();
-          }, cfg.autoSyncIntervalMinutes * 60 * 1000);
-        }
-      })
-      .catch(() => {});
+    const applyAutoSyncSchedule = (allowStartupSync: boolean) => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+      if (startupTimerId !== null) {
+        window.clearTimeout(startupTimerId);
+        startupTimerId = null;
+      }
+      void getGithubSyncSettings()
+        .then((cfg) => {
+          if (disposed || !cfg.enabled || !cfg.owner || !cfg.repo || !cfg.tokenConfigured) {
+            return;
+          }
+          if (allowStartupSync && cfg.autoSyncOnStartup) {
+            startupTimerId = window.setTimeout(() => {
+              void triggerBackgroundSync();
+            }, 2500);
+          }
+          if (cfg.autoSyncIntervalMinutes > 0) {
+            intervalId = window.setInterval(() => {
+              void triggerBackgroundSync();
+            }, cfg.autoSyncIntervalMinutes * 60 * 1000);
+          }
+        })
+        .catch(() => {});
+    };
+
+    applyAutoSyncSchedule(true);
+    const handleSyncSettingsChanged = () => applyAutoSyncSchedule(false);
+    window.addEventListener(GITHUB_SYNC_SETTINGS_CHANGED_EVENT, handleSyncSettingsChanged);
 
     return () => {
       disposed = true;
+      unsubscribeSync();
+      window.removeEventListener(GITHUB_SYNC_SETTINGS_CHANGED_EVENT, handleSyncSettingsChanged);
       if (intervalId !== null) window.clearInterval(intervalId);
+      if (startupTimerId !== null) window.clearTimeout(startupTimerId);
     };
   }, []);
 
@@ -693,6 +722,24 @@ function App() {
             >
               <FilePlus2 className="h-[15px] w-[15px]" strokeWidth={1.8} />
             </button>
+
+            {syncLiveState?.running ? (
+              <button
+                type="button"
+                onClick={() => emitOpenPreferences('sync')}
+                className="hidden h-6 items-center gap-1.5 rounded-full border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 text-[11px] font-medium text-[var(--pq-text-muted)] transition hover:border-[var(--pq-accent)] hover:text-[var(--pq-text)] sm:inline-flex"
+                title={syncLiveState.progress?.message || (isEnglish ? 'GitHub Sync in progress' : 'GitHub 云同步正在后台运行')}
+              >
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--pq-accent)]" />
+                <span>
+                  {syncLiveState.progress && syncLiveState.progress.total > 0
+                    ? `${isEnglish ? 'Syncing' : '同步中'} ${syncLiveState.progress.completed}/${syncLiveState.progress.total}`
+                    : isEnglish
+                      ? 'Syncing…'
+                      : '云同步中…'}
+                </span>
+              </button>
+            ) : null}
 
             {availableUpdateVersion ? (
               <button

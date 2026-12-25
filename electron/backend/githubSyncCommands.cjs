@@ -11,8 +11,23 @@ const { runGithubSync } = require('./githubSync.cjs');
 const GITHUB_SYNC_PROGRESS_EVENT = 'paperquay://github-sync-progress';
 
 function emitSyncProgress(sender, payload) {
-  if (!sender || typeof sender.send !== 'function') return;
-  sender.send('paperquay:event', GITHUB_SYNC_PROGRESS_EVENT, payload);
+  let sent = false;
+  try {
+    const { BrowserWindow } = require('electron');
+    if (BrowserWindow && typeof BrowserWindow.getAllWindows === 'function') {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+          win.webContents.send('paperquay:event', GITHUB_SYNC_PROGRESS_EVENT, payload);
+          sent = true;
+        }
+      }
+    }
+  } catch {
+    // Outside Electron runtime (e.g. unit tests)
+  }
+  if (!sent && sender && typeof sender.send === 'function') {
+    sender.send('paperquay:event', GITHUB_SYNC_PROGRESS_EVENT, payload);
+  }
 }
 
 function updateGithubSyncSettings(store, patch = {}) {
@@ -57,16 +72,29 @@ function updateGithubSyncSettings(store, patch = {}) {
 
 function createGithubSyncCommands(context) {
   const { store } = context;
+  let activeRunPromise = null;
+  let runtimeState = {
+    running: false,
+    mode: null,
+    progress: null,
+    startedAtMs: 0,
+  };
 
   return {
     github_sync_get_settings() {
-      return githubSyncView(store.load().githubSync);
+      return {
+        ...githubSyncView(store.load().githubSync),
+        runtime: { ...runtimeState },
+      };
     },
 
     async github_sync_update_settings({ settings }) {
       const { library, githubSync } = updateGithubSyncSettings(store, settings ?? {});
       await store.save(library);
-      return githubSyncView(githubSync);
+      return {
+        ...githubSyncView(githubSync),
+        runtime: { ...runtimeState },
+      };
     },
 
     async github_sync_test_connection() {
@@ -96,24 +124,61 @@ function createGithubSyncCommands(context) {
     },
 
     async github_sync_run(args = {}, event) {
+      if (activeRunPromise) {
+        return activeRunPromise;
+      }
+      const mode = args?.mode === 'pull' || args?.mode === 'push' ? args.mode : 'sync';
       const settings = store.load().githubSync || {};
       const client = new GithubSyncClient(settings);
-      try {
-        return await runGithubSync(context, client, {
-          mode: args?.mode || 'sync',
-          onProgress: (payload) => emitSyncProgress(event?.sender, payload),
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const library = store.load();
-        library.githubSync = {
-          ...library.githubSync,
-          lastSyncStatus: 'error',
-          lastSyncMessage: message,
-        };
-        await store.save(library);
-        throw error;
-      }
+
+      runtimeState = {
+        running: true,
+        mode,
+        progress: {
+          phase: 'start',
+          message: '正在准备同步…',
+          completed: 0,
+          total: 0,
+          mode,
+          timestamp: now(),
+        },
+        startedAtMs: now(),
+      };
+      emitSyncProgress(event?.sender, runtimeState.progress);
+
+      activeRunPromise = (async () => {
+        try {
+          return await runGithubSync(context, client, {
+            mode,
+            onProgress: (payload) => {
+              runtimeState = {
+                ...runtimeState,
+                running: payload?.phase !== 'done',
+                progress: payload,
+              };
+              emitSyncProgress(event?.sender, payload);
+            },
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          const library = store.load();
+          library.githubSync = {
+            ...library.githubSync,
+            lastSyncStatus: 'error',
+            lastSyncMessage: message,
+          };
+          await store.save(library);
+          throw error;
+        } finally {
+          runtimeState = {
+            ...runtimeState,
+            running: false,
+          };
+          activeRunPromise = null;
+        }
+      })();
+
+      return activeRunPromise;
     },
   };
 }

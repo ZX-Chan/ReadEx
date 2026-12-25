@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -14,9 +14,10 @@ import {
 import clsx from 'clsx';
 
 import {
+  getGithubSyncLiveState,
   getGithubSyncSettings,
-  listenGithubSyncProgress,
   runGithubSync,
+  subscribeGithubSyncState,
   testGithubSyncConnection,
   updateGithubSyncSettings,
   type GithubSyncMode,
@@ -77,6 +78,7 @@ function formatTime(ms: number): string {
 }
 
 export function ReaderPreferencesSyncSection({ l }: ReaderPreferencesSyncSectionProps) {
+  const initialLive = getGithubSyncLiveState();
   const [config, setConfig] = useState<GithubSyncSettingsView | null>(null);
   const [repoInput, setRepoInput] = useState('');
   const [branchInput, setBranchInput] = useState('main');
@@ -84,11 +86,12 @@ export function ReaderPreferencesSyncSection({ l }: ReaderPreferencesSyncSection
   const [tokenInput, setTokenInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [syncingMode, setSyncingMode] = useState<GithubSyncMode | null>(null);
-  const [progress, setProgress] = useState<GithubSyncProgressPayload | null>(null);
+  const [syncingMode, setSyncingMode] = useState<GithubSyncMode | null>(initialLive.running ? initialLive.mode : null);
+  const [progress, setProgress] = useState<GithubSyncProgressPayload | null>(initialLive.progress);
   const [testResult, setTestResult] = useState<GithubSyncTestResult | null>(null);
-  const [runResult, setRunResult] = useState<GithubSyncRunResult | null>(null);
-  const [errorMessage, setErrorMessage] = useState('');
+  const [runResult, setRunResult] = useState<GithubSyncRunResult | null>(initialLive.lastResult);
+  const [errorMessage, setErrorMessage] = useState(initialLive.lastError);
+  const formDraftRef = useRef({ dirty: false, repoInput: '', branchInput: 'main', releaseTagInput: 'readex-blobs', tokenInput: '' });
 
   useEffect(() => {
     let active = true;
@@ -96,24 +99,58 @@ export function ReaderPreferencesSyncSection({ l }: ReaderPreferencesSyncSection
       .then((loaded) => {
         if (!active) return;
         setConfig(loaded);
-        setRepoInput(loaded.owner && loaded.repo ? `${loaded.owner}/${loaded.repo}` : loaded.owner || loaded.repo || '');
-        setBranchInput(loaded.branch || 'main');
-        setReleaseTagInput(loaded.releaseTag || 'readex-blobs');
+        const nextRepo = loaded.owner && loaded.repo ? `${loaded.owner}/${loaded.repo}` : loaded.owner || loaded.repo || '';
+        const nextBranch = loaded.branch || 'main';
+        const nextTag = loaded.releaseTag || 'readex-blobs';
+        setRepoInput(nextRepo);
+        setBranchInput(nextBranch);
+        setReleaseTagInput(nextTag);
+        formDraftRef.current = { dirty: false, repoInput: nextRepo, branchInput: nextBranch, releaseTagInput: nextTag, tokenInput: '' };
       })
       .catch((error) => {
         if (active) setErrorMessage(error instanceof Error ? error.message : String(error));
       });
 
-    let unlisten: (() => void) | undefined;
-    void listenGithubSyncProgress((payload) => {
-      if (active) setProgress(payload);
-    }).then((dispose) => {
-      unlisten = dispose;
+    const unsubscribe = subscribeGithubSyncState((live) => {
+      if (!active) return;
+      setSyncingMode(live.running ? (live.mode || 'sync') : null);
+      if (live.progress) setProgress(live.progress);
+      if (live.lastResult) setRunResult(live.lastResult);
+      if (live.lastError) setErrorMessage(live.lastError);
+      if (!live.running && live.lastResult) {
+        void getGithubSyncSettings().then((latest) => {
+          if (active) setConfig(latest);
+        }).catch(() => {});
+      }
     });
 
     return () => {
       active = false;
-      unlisten?.();
+      unsubscribe();
+      if (formDraftRef.current.dirty) {
+        const draft = formDraftRef.current;
+        const trimmedRepo = draft.repoInput.trim().replace(/^git@[^:]+:/i, '');
+        let pathPart = trimmedRepo;
+        if (/^[a-z]+:\/\//i.test(trimmedRepo)) {
+          try {
+            pathPart = new URL(trimmedRepo).pathname;
+          } catch {
+            pathPart = trimmedRepo;
+          }
+        } else if (/^[^/\s]+\.[a-z]{2,}\//i.test(trimmedRepo)) {
+          pathPart = trimmedRepo.replace(/^[^/\s]+\.[a-z]{2,}\//i, '');
+        }
+        const parts = pathPart.split('/').filter(Boolean);
+        const owner = parts.length >= 2 ? parts[0].replace(/^@/, '') : trimmedRepo.replace(/^@/, '');
+        const repo = parts.length >= 2 ? parts[1].replace(/\.git$/i, '') : '';
+        void updateGithubSyncSettings({
+          owner,
+          repo,
+          branch: draft.branchInput.trim() || 'main',
+          releaseTag: draft.releaseTagInput.trim() || 'readex-blobs',
+          ...(draft.tokenInput.trim() ? { token: draft.tokenInput.trim() } : {}),
+        }).catch(() => {});
+      }
     };
   }, []);
 
@@ -149,6 +186,8 @@ export function ReaderPreferencesSyncSection({ l }: ReaderPreferencesSyncSection
         setRepoInput(`${updated.owner}/${updated.repo}`);
       }
       if (tokenInput.trim()) setTokenInput('');
+      formDraftRef.current.dirty = false;
+      formDraftRef.current.tokenInput = '';
       return updated;
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : String(error));
@@ -263,7 +302,12 @@ export function ReaderPreferencesSyncSection({ l }: ReaderPreferencesSyncSection
             id="pref-gh-sync-repo"
             type="text"
             value={repoInput}
-            onChange={(event) => setRepoInput(event.target.value)}
+            onChange={(event) => {
+              const v = event.target.value;
+              setRepoInput(v);
+              formDraftRef.current.repoInput = v;
+              formDraftRef.current.dirty = true;
+            }}
             onBlur={() => void persistForm()}
             placeholder="owner/readex-sync"
             className="pq-input h-8 w-64 px-2.5 text-[12.5px]"
@@ -288,7 +332,12 @@ export function ReaderPreferencesSyncSection({ l }: ReaderPreferencesSyncSection
                 id="pref-gh-sync-token"
                 type="password"
                 value={tokenInput}
-                onChange={(event) => setTokenInput(event.target.value)}
+                onChange={(event) => {
+                  const v = event.target.value;
+                  setTokenInput(v);
+                  formDraftRef.current.tokenInput = v;
+                  formDraftRef.current.dirty = true;
+                }}
                 onBlur={() => {
                   if (tokenInput.trim()) void persistForm();
                 }}
@@ -319,7 +368,12 @@ export function ReaderPreferencesSyncSection({ l }: ReaderPreferencesSyncSection
               id="pref-gh-sync-branch"
               type="text"
               value={branchInput}
-              onChange={(event) => setBranchInput(event.target.value)}
+              onChange={(event) => {
+                const v = event.target.value;
+                setBranchInput(v);
+                formDraftRef.current.branchInput = v;
+                formDraftRef.current.dirty = true;
+              }}
               onBlur={() => void persistForm()}
               placeholder="main"
               className="pq-input h-8 w-28 px-2.5 text-[12.5px]"
@@ -328,7 +382,12 @@ export function ReaderPreferencesSyncSection({ l }: ReaderPreferencesSyncSection
               aria-label={l('Release 标签', 'Release Tag')}
               type="text"
               value={releaseTagInput}
-              onChange={(event) => setReleaseTagInput(event.target.value)}
+              onChange={(event) => {
+                const v = event.target.value;
+                setReleaseTagInput(v);
+                formDraftRef.current.releaseTagInput = v;
+                formDraftRef.current.dirty = true;
+              }}
               onBlur={() => void persistForm()}
               placeholder="readex-blobs"
               className="pq-input h-8 w-36 px-2.5 text-[12.5px]"

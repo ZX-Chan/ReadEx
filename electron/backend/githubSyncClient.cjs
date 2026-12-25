@@ -67,6 +67,79 @@ function parseOwnerRepoInput(rawOwner, rawRepo) {
   };
 }
 
+function resolveDefaultFetch() {
+  try {
+    const electron = require('electron');
+    if (electron?.net && typeof electron.net.fetch === 'function') {
+      return (url, init) => electron.net.fetch(url, init);
+    }
+  } catch {
+    // Fallback to global fetch outside Electron runtime (e.g. unit tests).
+  }
+  return globalThis.fetch;
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency || 1, items.length));
+  const results = new Array(items.length);
+  let cursor = 0;
+  async function next() {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await worker(items[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: limit }, () => next()));
+  return results;
+}
+
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithRetry(fetchImpl, url, init = {}, options = {}) {
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 25000;
+  const maxAttempts = Math.max(1, Number(options.maxAttempts) || 3);
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetchImpl(url, {
+        ...init,
+        signal: controller.signal,
+      });
+      if (RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < maxAttempts) {
+        const retryAfterHeader = response.headers?.get?.('retry-after');
+        const retryAfterSec = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : NaN;
+        const delayMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(10000, retryAfterSec * 1000)
+          : Math.min(6000, 450 * Math.pow(2, attempt - 1) + Math.round(Math.random() * 200));
+        await sleepMs(delayMs);
+        continue;
+      }
+      return response;
+    } catch (error) {
+      lastError = error;
+      if (attempt >= maxAttempts) break;
+      const delayMs = Math.min(6000, 450 * Math.pow(2, attempt - 1) + Math.round(Math.random() * 200));
+      await sleepMs(delayMs);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (lastError?.name === 'AbortError') {
+    throw new Error(`连接 GitHub 超时（${Math.round(timeoutMs / 1000)} 秒），请检查网络或代理设置。`);
+  }
+  throw lastError || new Error('GitHub 网络请求失败。');
+}
+
 class GithubSyncClient {
   constructor(config = {}) {
     const { owner, repo } = parseOwnerRepoInput(config.owner, config.repo);
@@ -76,7 +149,7 @@ class GithubSyncClient {
     this.token = cleanString(config.token);
     this.releaseTag = normalizeReleaseTag(config.releaseTag);
     this.apiBase = cleanString(config.apiBase) || defaultApiBase();
-    this.fetchImpl = config.fetchImpl || globalThis.fetch;
+    this.fetchImpl = config.fetchImpl || resolveDefaultFetch();
 
     if (!this.owner || !this.repo) {
       throw new Error('GitHub 仓库 owner 和 repo 不能为空。');
@@ -106,11 +179,19 @@ class GithubSyncClient {
     if (options.body && typeof options.body === 'string' && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
     }
-    const response = await this.fetchImpl(url, {
-      method: options.method || 'GET',
-      headers,
-      body: options.body,
-    });
+    const response = await fetchWithRetry(
+      this.fetchImpl,
+      url,
+      {
+        method: options.method || 'GET',
+        headers,
+        body: options.body,
+      },
+      {
+        timeoutMs: options.timeoutMs || 25000,
+        maxAttempts: options.maxAttempts || 3,
+      },
+    );
 
     if (response.status === 204) {
       return { status: 204, data: null };
@@ -287,17 +368,16 @@ class GithubSyncClient {
     }
 
     const head = await this.ensureInitializedBranch();
-    const treeEntries = [];
-
-    for (const item of upserts) {
+    const createdEntries = await runWithConcurrency(upserts, 8, async (item) => {
       const blobSha = await this.createBlob(item.content);
-      treeEntries.push({
+      return {
         path: item.path,
         mode: '100644',
         type: 'blob',
         sha: blobSha,
-      });
-    }
+      };
+    });
+    const treeEntries = [...createdEntries];
 
     for (const deletePath of deletes) {
       treeEntries.push({
@@ -406,16 +486,24 @@ class GithubSyncClient {
       throw new Error('GitHub Release upload_url 缺失，无法上传 PDF 附件。');
     }
     const url = `${baseUploadUrl}?name=${encodeURIComponent(assetName)}`;
-    const response = await this.fetchImpl(url, {
-      method: 'POST',
-      headers: this.buildHeaders({
-        'Content-Type': 'application/octet-stream',
-        'Content-Length': String(buffer.length),
-      }),
-      body: buffer,
-    });
+    const response = await fetchWithRetry(
+      this.fetchImpl,
+      url,
+      {
+        method: 'POST',
+        headers: this.buildHeaders({
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(buffer.length),
+        }),
+        body: buffer,
+      },
+      { timeoutMs: 90000, maxAttempts: 3 },
+    );
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
+      if (response.status === 422 && /already_exists/i.test(errText)) {
+        return { name: assetName, alreadyExists: true };
+      }
       throw new Error(`上传 PDF 资源 ${assetName} 失败 (${response.status}): ${errText.slice(0, 240)}`);
     }
     return response.json();
@@ -423,13 +511,32 @@ class GithubSyncClient {
 
   async downloadReleaseAsset(assetId) {
     const url = `${this.apiBase}/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}/releases/assets/${assetId}`;
-    const response = await this.fetchImpl(url, {
-      method: 'GET',
-      headers: this.buildHeaders({
-        Accept: 'application/octet-stream',
-      }),
-      redirect: 'follow',
-    });
+    let response = await fetchWithRetry(
+      this.fetchImpl,
+      url,
+      {
+        method: 'GET',
+        headers: this.buildHeaders({
+          Accept: 'application/octet-stream',
+        }),
+        redirect: 'manual',
+      },
+      { timeoutMs: 30000, maxAttempts: 3 },
+    );
+    if (response.status >= 300 && response.status < 400) {
+      const redirectUrl = response.headers?.get?.('location');
+      if (redirectUrl) {
+        response = await fetchWithRetry(
+          this.fetchImpl,
+          redirectUrl,
+          {
+            method: 'GET',
+            redirect: 'follow',
+          },
+          { timeoutMs: 90000, maxAttempts: 3 },
+        );
+      }
+    }
     if (!response.ok) {
       throw new Error(`下载 PDF 资源 #${assetId} 失败 (${response.status})`);
     }
@@ -440,9 +547,11 @@ class GithubSyncClient {
 
 module.exports = {
   GithubSyncClient,
+  fetchWithRetry,
   normalizeBranch,
   normalizeReleaseTag,
   normalizeRepoName,
   normalizeRepoOwner,
   parseOwnerRepoInput,
+  runWithConcurrency,
 };

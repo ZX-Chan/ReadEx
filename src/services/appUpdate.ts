@@ -10,6 +10,7 @@ export interface AppUpdateProgress {
   transferred: number;
   total: number;
   percent: number;
+  bytesPerSecond?: number;
 }
 
 export type AppUpdateCheckStatus = 'idle' | 'checking' | 'up-to-date' | 'update-available' | 'error';

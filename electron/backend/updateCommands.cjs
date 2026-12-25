@@ -265,7 +265,7 @@ function createUpdateCommands(context) {
         downloading: true,
         downloaded: false,
         error: '',
-        downloadProgress: { transferred: 0, total: state.assetSize || 0, percent: 0 },
+        downloadProgress: { transferred: 0, total: state.assetSize || 0, percent: 0, bytesPerSecond: 0 },
       };
 
       const downloadsDir = app?.getPath ? app.getPath('downloads') : require('node:os').tmpdir();
@@ -275,52 +275,96 @@ function createUpdateCommands(context) {
       const tmpPath = `${destPath}.part`;
 
       try {
-        const response = await fetchImpl(state.assetDownloadUrl, {
-          method: 'GET',
-          headers: {
-            Accept: 'application/octet-stream',
-            'User-Agent': `ReadEx/${state.currentVersion}`,
-          },
-          redirect: 'follow',
-        });
+        let total = state.assetSize || 0;
+        let transferred = 0;
+        const maxDownloadAttempts = 2;
+        let lastDownloadErr = null;
 
-        if (!response.ok || !response.body) {
-          throw new Error(`下载安装包失败 (HTTP ${response.status})`);
+        for (let attempt = 1; attempt <= maxDownloadAttempts; attempt += 1) {
+          const controller = new AbortController();
+          let stallTimer = setTimeout(() => controller.abort(), 25000);
+          const resetStallTimer = () => {
+            clearTimeout(stallTimer);
+            stallTimer = setTimeout(() => controller.abort(), 25000);
+          };
+
+          try {
+            const response = await fetchImpl(state.assetDownloadUrl, {
+              method: 'GET',
+              headers: {
+                Accept: 'application/octet-stream',
+                'User-Agent': `ReadEx/${state.currentVersion}`,
+              },
+              redirect: 'follow',
+              signal: controller.signal,
+            });
+
+            if (!response.ok || !response.body) {
+              throw new Error(`下载安装包失败 (HTTP ${response.status})`);
+            }
+
+            total = Number(response.headers.get('content-length')) || state.assetSize || 0;
+            transferred = 0;
+            let lastEmit = 0;
+            let speedWindowStart = Date.now();
+            let speedWindowBytes = 0;
+            let bytesPerSecond = 0;
+
+            const reader = response.body.getReader();
+            const fileStream = fs.createWriteStream(tmpPath);
+
+            try {
+              while (true) {
+                resetStallTimer();
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value) {
+                  transferred += value.byteLength;
+                  speedWindowBytes += value.byteLength;
+                  if (!fileStream.write(Buffer.from(value))) {
+                    await new Promise((resolve) => fileStream.once('drain', resolve));
+                  }
+                  const nowMs = Date.now();
+                  const elapsedMs = nowMs - speedWindowStart;
+                  if (elapsedMs >= 500) {
+                    bytesPerSecond = Math.round((speedWindowBytes * 1000) / elapsedMs);
+                    speedWindowStart = nowMs;
+                    speedWindowBytes = 0;
+                  }
+                  if (nowMs - lastEmit >= 120 || (total > 0 && transferred >= total)) {
+                    lastEmit = nowMs;
+                    const percent = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 0;
+                    state.downloadProgress = { transferred, total, percent, bytesPerSecond };
+                    emitProgress(event?.sender, state.downloadProgress);
+                  }
+                }
+              }
+              await new Promise((resolve, reject) => {
+                fileStream.on('error', reject);
+                fileStream.end(resolve);
+              });
+            } catch (err) {
+              fileStream.destroy();
+              await fsp.rm(tmpPath, { force: true }).catch(() => {});
+              throw err;
+            }
+
+            lastDownloadErr = null;
+            break;
+          } catch (err) {
+            lastDownloadErr = err?.name === 'AbortError'
+              ? new Error('下载安装包超时卡顿（25 秒无响应），请检查网络或代理后重试。')
+              : err;
+            if (attempt < maxDownloadAttempts) {
+              await new Promise((resolve) => setTimeout(resolve, 1000));
+            }
+          } finally {
+            clearTimeout(stallTimer);
+          }
         }
 
-        const total = Number(response.headers.get('content-length')) || state.assetSize || 0;
-        let transferred = 0;
-        let lastEmit = 0;
-
-        const reader = response.body.getReader();
-        const fileStream = fs.createWriteStream(tmpPath);
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value) {
-              transferred += value.byteLength;
-              if (!fileStream.write(Buffer.from(value))) {
-                await new Promise((resolve) => fileStream.once('drain', resolve));
-              }
-              const nowMs = Date.now();
-              if (nowMs - lastEmit >= 120 || (total > 0 && transferred >= total)) {
-                lastEmit = nowMs;
-                const percent = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 0;
-                state.downloadProgress = { transferred, total, percent };
-                emitProgress(event?.sender, state.downloadProgress);
-              }
-            }
-          }
-          await new Promise((resolve, reject) => {
-            fileStream.on('error', reject);
-            fileStream.end(resolve);
-          });
-        } catch (err) {
-          fileStream.destroy();
-          await fsp.rm(tmpPath, { force: true }).catch(() => {});
-          throw err;
+        if (lastDownloadErr) {
+          throw lastDownloadErr;
         }
 
         await fsp.rm(destPath, { force: true }).catch(() => {});

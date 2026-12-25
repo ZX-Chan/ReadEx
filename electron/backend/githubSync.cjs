@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { runWithConcurrency } = require('./githubSyncClient.cjs');
 const {
   cleanString,
   hashFile,
@@ -273,33 +274,36 @@ function saveLocalGraphRelations(appPaths, relations) {
 
 async function ensureLocalAttachmentHashes(library) {
   let dirty = false;
+  const attachments = [];
   for (const paper of library.papers) {
     for (const att of paper.attachments ?? []) {
-      if (!att.storedPath) continue;
-      const exists = await pathExists(att.storedPath);
-      if (!exists) {
-        if (!att.missing) {
-          att.missing = true;
-          dirty = true;
-        }
-        continue;
-      }
-      if (att.missing) {
-        att.missing = false;
-        dirty = true;
-      }
-      if (!att.contentHash) {
-        try {
-          att.contentHash = await hashFile(att.storedPath);
-          const stat = await fsp.stat(att.storedPath);
-          att.fileSize = stat.size;
-          dirty = true;
-        } catch {
-          // Ignore unreadable files
-        }
-      }
+      if (att.storedPath) attachments.push(att);
     }
   }
+  await runWithConcurrency(attachments, 6, async (att) => {
+    const exists = await pathExists(att.storedPath);
+    if (!exists) {
+      if (!att.missing) {
+        att.missing = true;
+        dirty = true;
+      }
+      return;
+    }
+    if (att.missing) {
+      att.missing = false;
+      dirty = true;
+    }
+    if (!att.contentHash) {
+      try {
+        att.contentHash = await hashFile(att.storedPath);
+        const stat = await fsp.stat(att.storedPath);
+        att.fileSize = stat.size;
+        dirty = true;
+      } catch {
+        // Ignore unreadable files
+      }
+    }
+  });
   return dirty;
 }
 
@@ -392,18 +396,40 @@ async function runGithubSync(context, client, options = {}) {
   const remoteDerivedEntries = [];
 
   if (mode !== 'push' && remoteTree.size > 0) {
+    const localShaByPath = new Map();
+    localShaByPath.set(CATEGORIES_PATH, gitBlobSha(stableJson(library.categories)));
+    localShaByPath.set(GRAPH_RELATIONS_PATH, gitBlobSha(stableJson(localGraphRelations)));
+    for (const paper of library.papers) {
+      const pPath = `${PAPERS_PREFIX}${sanitizeEntitySegment(paper.id)}.json`;
+      localShaByPath.set(pPath, gitBlobSha(stableJson(toPortablePaper(paper))));
+    }
+    for (const note of localNotes) {
+      const nPath = `${NOTES_PREFIX}${sanitizeEntitySegment(note.id)}.json`;
+      localShaByPath.set(nPath, gitBlobSha(stableJson(note)));
+    }
+
     const entriesToFetch = [];
     if (remoteTree.has(CATEGORIES_PATH)) {
-      entriesToFetch.push({ kind: 'categories', entry: remoteTree.get(CATEGORIES_PATH) });
+      const entry = remoteTree.get(CATEGORIES_PATH);
+      if (localShaByPath.get(CATEGORIES_PATH) !== entry.sha) {
+        entriesToFetch.push({ kind: 'categories', entry });
+      }
     }
     if (remoteTree.has(GRAPH_RELATIONS_PATH)) {
-      entriesToFetch.push({ kind: 'graph', entry: remoteTree.get(GRAPH_RELATIONS_PATH) });
+      const entry = remoteTree.get(GRAPH_RELATIONS_PATH);
+      if (localShaByPath.get(GRAPH_RELATIONS_PATH) !== entry.sha) {
+        entriesToFetch.push({ kind: 'graph', entry });
+      }
     }
     for (const [remotePath, entry] of remoteTree.entries()) {
       if (remotePath.startsWith(PAPERS_PREFIX) && remotePath.endsWith('.json')) {
-        entriesToFetch.push({ kind: 'paper', entry });
+        if (localShaByPath.get(remotePath) !== entry.sha) {
+          entriesToFetch.push({ kind: 'paper', entry });
+        }
       } else if (remotePath.startsWith(NOTES_PREFIX) && remotePath.endsWith('.json')) {
-        entriesToFetch.push({ kind: 'note', entry });
+        if (localShaByPath.get(remotePath) !== entry.sha) {
+          entriesToFetch.push({ kind: 'note', entry });
+        }
       } else if (includeDerived && remotePath.startsWith(DERIVED_PREFIX) && remotePath.endsWith('.json')) {
         remoteDerivedEntries.push(entry);
       }
@@ -411,26 +437,30 @@ async function runGithubSync(context, client, options = {}) {
 
     let fetched = 0;
     const totalFetch = entriesToFetch.length;
-    for (const item of entriesToFetch) {
-      fetched += 1;
-      if (fetched === 1 || fetched === totalFetch || fetched % 5 === 0) {
-        emit('pull-entities', `正在拉取远端数据 (${fetched}/${totalFetch})…`, fetched, totalFetch);
-      }
-      try {
-        const text = await client.getBlobText(item.entry.sha);
-        const parsed = JSON.parse(text);
-        if (item.kind === 'categories' && Array.isArray(parsed)) {
-          remoteCategories = parsed;
-        } else if (item.kind === 'graph' && Array.isArray(parsed)) {
-          remoteGraphRelations = parsed;
-        } else if (item.kind === 'paper' && parsed?.id) {
-          remotePapers.push(parsed);
-        } else if (item.kind === 'note' && parsed?.id) {
-          remoteNotes.push(parsed);
+    if (totalFetch > 0) {
+      emit('pull-entities', `正在并发拉取远端数据 (0/${totalFetch})…`, 0, totalFetch);
+      await runWithConcurrency(entriesToFetch, 8, async (item) => {
+        try {
+          const text = await client.getBlobText(item.entry.sha);
+          const parsed = JSON.parse(text);
+          if (item.kind === 'categories' && Array.isArray(parsed)) {
+            remoteCategories = parsed;
+          } else if (item.kind === 'graph' && Array.isArray(parsed)) {
+            remoteGraphRelations = parsed;
+          } else if (item.kind === 'paper' && parsed?.id) {
+            remotePapers.push(parsed);
+          } else if (item.kind === 'note' && parsed?.id) {
+            remoteNotes.push(parsed);
+          }
+        } catch {
+          // Ignore corrupted remote JSON files without aborting sync
+        } finally {
+          fetched += 1;
+          if (fetched === 1 || fetched === totalFetch || fetched % 5 === 0) {
+            emit('pull-entities', `正在并发拉取远端数据 (${fetched}/${totalFetch})…`, fetched, totalFetch);
+          }
         }
-      } catch {
-        // Ignore corrupted remote JSON files without aborting sync
-      }
+      });
     }
   }
 
@@ -448,15 +478,37 @@ async function runGithubSync(context, client, options = {}) {
     ? localGraphRelations
     : mergeGraphRelations(localGraphRelations, remoteGraphRelations);
 
-  // Pull missing derived JSON caches if enabled
+  // Persist merged metadata & notes immediately so UI reflects pulled papers before PDFs finish downloading
+  if (mode !== 'push') {
+    emit('apply-local', '正在写入文献元数据与笔记…');
+    library.categories = mergedCategories;
+    library.papers = paperMerge.papers;
+    await store.save(library);
+
+    if (noteMerge.pulledCount > 0 || noteMerge.updatedLocalCount > 0) {
+      noteStore.upsertSyncedNotes(noteMerge.notes);
+    }
+
+    if (mergedGraphRelations.length > 0) {
+      saveLocalGraphRelations(appPaths, mergedGraphRelations);
+    }
+  }
+
+  // Pull missing derived JSON caches concurrently if enabled
   let derivedDownloaded = 0;
   if (mode !== 'push' && includeDerived && remoteDerivedEntries.length > 0) {
+    const missingDerived = [];
     for (const entry of remoteDerivedEntries) {
       const rel = entry.path.slice(DERIVED_PREFIX.length);
       if (!rel || rel.includes('..')) continue;
       const targetPath = path.resolve(storageDir, rel);
       if (!targetPath.startsWith(path.resolve(storageDir))) continue;
       if (!(await pathExists(targetPath))) {
+        missingDerived.push({ entry, targetPath });
+      }
+    }
+    if (missingDerived.length > 0) {
+      await runWithConcurrency(missingDerived, 8, async ({ entry, targetPath }) => {
         try {
           const text = await client.getBlobText(entry.sha);
           await fsp.mkdir(path.dirname(targetPath), { recursive: true });
@@ -465,7 +517,7 @@ async function runGithubSync(context, client, options = {}) {
         } catch {
           // Best-effort derived cache restore
         }
-      }
+      });
     }
   }
 
@@ -478,12 +530,31 @@ async function runGithubSync(context, client, options = {}) {
   if (includePdfs) {
     const needDownload = [];
     const needUpload = [];
+    let reusedLocalPdf = false;
 
     for (const paper of paperMerge.papers) {
       for (const att of paper.attachments ?? []) {
         if (!att.contentHash) continue;
         const assetName = pdfAssetName(att.contentHash);
-        const hasLocal = att.storedPath && (await pathExists(att.storedPath));
+        let hasLocal = Boolean(att.storedPath && (await pathExists(att.storedPath)));
+        if (!hasLocal && mode !== 'push') {
+          const candidatePath = buildSyncedPdfTargetPath(storageDir, paper, att);
+          if (await pathExists(candidatePath)) {
+            try {
+              const stat = await fsp.stat(candidatePath);
+              if (stat.size > 0) {
+                att.storedPath = candidatePath;
+                att.relativePath = path.relative(storageDir, candidatePath).replace(/\\/g, '/');
+                att.fileSize = stat.size;
+                att.missing = false;
+                hasLocal = true;
+                reusedLocalPdf = true;
+              }
+            } catch {
+              // Ignore unreadable candidate
+            }
+          }
+        }
         if (!hasLocal && mode !== 'push') {
           needDownload.push({ paper, att, assetName });
         } else if (hasLocal && mode !== 'pull') {
@@ -497,61 +568,97 @@ async function runGithubSync(context, client, options = {}) {
       const release = await client.ensureBlobRelease();
       const assets = await client.listReleaseAssets(release.id);
 
-      // Download missing PDFs
-      for (let i = 0; i < needDownload.length; i += 1) {
-        const { paper, att, assetName } = needDownload[i];
-        const remoteAsset = assets.get(assetName);
-        if (!remoteAsset) continue;
-        emit('download-pdf', `正在下载缺失 PDF (${i + 1}/${needDownload.length}): ${att.fileName}`, i + 1, needDownload.length);
-        try {
-          const bytes = await client.downloadReleaseAsset(remoteAsset.id);
-          const targetPath = buildSyncedPdfTargetPath(storageDir, paper, att);
-          await fsp.mkdir(path.dirname(targetPath), { recursive: true });
-          await fsp.writeFile(targetPath, bytes);
-          att.storedPath = targetPath;
-          att.relativePath = path.relative(storageDir, targetPath).replace(/\\/g, '/');
-          att.fileSize = bytes.length;
-          att.missing = false;
-          pdfDownloaded += 1;
-        } catch (error) {
-          warnings.push(`下载 PDF 失败 (${att.fileName}): ${error instanceof Error ? error.message : String(error)}`);
+      // Download missing PDFs concurrently (4 workers, deduplicated by content hash)
+      const downloadable = needDownload.filter((item) => assets.has(item.assetName));
+      if (downloadable.length > 0) {
+        const groupedByAsset = new Map();
+        for (const item of downloadable) {
+          if (!groupedByAsset.has(item.assetName)) {
+            groupedByAsset.set(item.assetName, []);
+          }
+          groupedByAsset.get(item.assetName).push(item);
         }
+        const uniqueTasks = Array.from(groupedByAsset.entries());
+        let doneCount = 0;
+        let saveChain = Promise.resolve();
+        const checkpointSave = () => {
+          saveChain = saveChain.then(async () => {
+            library.categories = mergedCategories;
+            library.papers = paperMerge.papers;
+            await store.save(library);
+          }).catch(() => {});
+          return saveChain;
+        };
+
+        emit('download-pdf', `正在并发下载缺失 PDF (0/${uniqueTasks.length})…`, 0, uniqueTasks.length);
+        await runWithConcurrency(uniqueTasks, 4, async ([assetName, items]) => {
+          const remoteAsset = assets.get(assetName);
+          const primary = items[0];
+          try {
+            const bytes = await client.downloadReleaseAsset(remoteAsset.id);
+            if (!bytes || bytes.length === 0) {
+              throw new Error('下载结果为空文件');
+            }
+            for (const { paper, att } of items) {
+              const targetPath = buildSyncedPdfTargetPath(storageDir, paper, att);
+              const tmpPath = `${targetPath}.part`;
+              await fsp.mkdir(path.dirname(targetPath), { recursive: true });
+              await fsp.writeFile(tmpPath, bytes);
+              await fsp.rm(targetPath, { force: true }).catch(() => {});
+              await fsp.rename(tmpPath, targetPath);
+              att.storedPath = targetPath;
+              att.relativePath = path.relative(storageDir, targetPath).replace(/\\/g, '/');
+              att.fileSize = bytes.length;
+              att.missing = false;
+            }
+            pdfDownloaded += items.length;
+          } catch (error) {
+            warnings.push(`下载 PDF 失败 (${primary.att.fileName}): ${error instanceof Error ? error.message : String(error)}`);
+          } finally {
+            doneCount += 1;
+            if (doneCount % 5 === 0 && mode !== 'push') {
+              await checkpointSave();
+            }
+            emit('download-pdf', `正在并发下载缺失 PDF (${doneCount}/${uniqueTasks.length}): ${primary.att.fileName}`, doneCount, uniqueTasks.length);
+          }
+        });
+        await saveChain;
       }
 
-      // Upload new PDFs (content-hash deduplicated)
-      const uploadedHashesThisRun = new Set();
-      for (let i = 0; i < needUpload.length; i += 1) {
-        const { att, assetName } = needUpload[i];
-        if (assets.has(assetName) || uploadedHashesThisRun.has(assetName)) {
+      // Upload new PDFs concurrently (3 workers, content-hash deduplicated)
+      const uniqueUploads = [];
+      const seenUploadAssets = new Set();
+      for (const item of needUpload) {
+        if (assets.has(item.assetName) || seenUploadAssets.has(item.assetName)) {
           pdfSkipped += 1;
           continue;
         }
-        emit('upload-pdf', `正在上传新 PDF (${i + 1}/${needUpload.length}): ${att.fileName}`, i + 1, needUpload.length);
-        try {
-          const bytes = await fsp.readFile(att.storedPath);
-          await client.uploadReleaseAsset(release.upload_url, assetName, bytes);
-          uploadedHashesThisRun.add(assetName);
-          pdfUploaded += 1;
-        } catch (error) {
-          warnings.push(`上传 PDF 失败 (${att.fileName}): ${error instanceof Error ? error.message : String(error)}`);
-        }
+        seenUploadAssets.add(item.assetName);
+        uniqueUploads.push(item);
+      }
+      if (uniqueUploads.length > 0) {
+        let doneCount = 0;
+        emit('upload-pdf', `正在并发上传新 PDF (0/${uniqueUploads.length})…`, 0, uniqueUploads.length);
+        await runWithConcurrency(uniqueUploads, 3, async ({ att, assetName }) => {
+          try {
+            const bytes = await fsp.readFile(att.storedPath);
+            await client.uploadReleaseAsset(release.upload_url, assetName, bytes);
+            pdfUploaded += 1;
+          } catch (error) {
+            warnings.push(`上传 PDF 失败 (${att.fileName}): ${error instanceof Error ? error.message : String(error)}`);
+          } finally {
+            doneCount += 1;
+            emit('upload-pdf', `正在并发上传新 PDF (${doneCount}/${uniqueUploads.length}): ${att.fileName}`, doneCount, uniqueUploads.length);
+          }
+        });
       }
     }
-  }
 
-  // Apply merged state locally when pulling or two-way syncing
-  if (mode !== 'push') {
-    emit('apply-local', '正在写入本地文献库与笔记…');
-    library.categories = mergedCategories;
-    library.papers = paperMerge.papers;
-    await store.save(library);
-
-    if (noteMerge.pulledCount > 0 || noteMerge.updatedLocalCount > 0) {
-      noteStore.upsertSyncedNotes(noteMerge.notes);
-    }
-
-    if (mergedGraphRelations.length > 0) {
-      saveLocalGraphRelations(appPaths, mergedGraphRelations);
+    // Persist updated PDF paths after downloads or local reuse
+    if (mode !== 'push' && (pdfDownloaded > 0 || reusedLocalPdf)) {
+      library.categories = mergedCategories;
+      library.papers = paperMerge.papers;
+      await store.save(library);
     }
   }
 
