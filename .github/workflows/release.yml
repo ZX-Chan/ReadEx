@@ -120,12 +120,6 @@ jobs:
           - name: Windows x64
             platform: windows-latest
             args: "--win --x64 --publish never"
-          - name: macOS x64
-            platform: macos-15-intel
-            args: "--mac --x64 --publish never"
-          - name: macOS arm64
-            platform: macos-15
-            args: "--mac --arm64 --publish never"
 
     steps:
       - name: Checkout
