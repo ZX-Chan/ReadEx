@@ -1,69 +1,46 @@
-# ReadEx v{{VERSION}}
+# ReadEx v{{VERSION}} 更新日志
 
-ReadEx is a clean, local-first academic PDF reader and research workbench based on [PaperQuay](https://github.com/WangQrkkk/PaperQuay) `v0.1.26` (`AGPL-3.0-only`).
+## 新增功能
 
-## Downloads
+### 1. GitHub 私有仓库多机同步（Git 树 + Release Assets）
+- **结构化增量同步**：文献元数据、分类/标签、笔记、批注与知识图谱自定义关系按实体拆分为独立 JSON 同步至个人私有仓库，多端并发编辑零二进制冲突，按 `updatedAt` 自动合并（支持笔记软删除跨机传播与阅读进度保新合并）。
+- **PDF 原文 SHA-256 去重存储**：PDF 二进制按内容哈希去重上传至同仓库的预发布 Release（`readex-blobs`），不占用 Git 仓库体积，换机自动下载并重映射本地路径；API Key 等本地密钥严格排除。
+- **开箱即用**：在「设置 → 云同步 (GitHub)」中填写私有仓库与 Fine-grained PAT 即可测试连接、一键双向同步 / 仅拉取 / 仅推送，并支持启动自动同步与定时后台同步。
 
-Download the native installer for your operating system from the Assets section below.
+### 2. 知识图谱工作台全面重构（三视图切换）
+- **关系图谱（Graph）**：升级为柔和点阵画布、带年份与会议/期刊（CCF）徽章的圆角卡片节点与低透明度贝塞尔曲线；点击节点进入 1~2 跳 **Ego 聚焦模式**并在右侧抽屉查看关联原因；支持节点快捷打开阅读器、加入双论文分屏对照，以及一键流式生成选中子图的 **Related Work 提纲**（支持复制与导出 Markdown）。
+- **研究脉络时间轴（Timeline）**：横轴按发表年份推进、纵轴按主题/方法路线分组泳道，直观呈现领域演进并高亮前驱与后续论文。
+- **文献对比矩阵（Matrix）**：支持自由勾选多篇论文或一键导入 Ego 子图，在结构化表格中横向对比核心问题、核心方法、实验基准与局限性，支持一键 AI 深度综合对比与导出 Markdown。
 
-| Platform | Recommended asset |
-| --- | --- |
-| Windows | `.exe` installer or `.msi` package |
-| macOS | `.dmg` package for Apple Silicon or Intel |
-| Linux | `.AppImage`, `.deb`, or `.tar.gz` |
+### 3. 阅读与交互升级
+- **应用内检查更新**：支持在「设置 → 版本与更新」手动检查 GitHub Releases 最新版本、预览更新日志并一键下载安装对应系统安装包；启动时静默检查（12 小时冷却），有新版本时在顶部设置图标轻提示。
+- **双论文分屏对照**：支持在阅读器或知识图谱中将两篇论文并排对照阅读，并可一键交换左右窗口。
+- **AI–PDF 精准联动与交叉引用预览**：问答中的引用来源可直接定位跳转至 PDF 原文段落，阅读器内支持文献交叉引用悬浮预览。
+- **全局命令面板（`Ctrl+K`）**：键盘快速检索论文、笔记、切换工作区与执行常用操作。
+- **自适应推理与模型分组管理**：新增跨厂商自适应推理强度适配与更清晰的模型预设分组界面。
 
-## What's New in v{{VERSION}}
+## 问题修复
+- 修复 Buddy / 文献库 Agent 在加载 PDF 全文后发起第二轮 `context-request` 调用时漏传 `cliKind` 与 `cliPath` 的问题，解决使用 Codex 等本地 CLI 时在未安装 `agy` 的电脑上误报「未检测到本地 CLI『agy』」的故障。
+- 修复云同步中粘贴完整 GitHub 仓库链接时的解析错误，以及 0-commit 新建空仓库首次初始化分支触发 404 的问题。
 
-- **3-View Knowledge Graph Workbench**: Unified top switcher for **Graph**, **Research Timeline**, and **Comparison Matrix** (full Light & Dark theme support):
-  - **Graph Overhaul**: Soft dot-grid canvas, rounded card/capsule nodes with year and venue/CCF badges, low-opacity bezier edges, 1–2 hop **Ego Focus** mode with right-side relation inspector, and quick node actions to open in Reader, launch Dual-Paper Split Compare, or stream an AI-generated **Related Work** outline (with Markdown export).
-  - **Research Timeline**: Horizontal publication-year axis with vertical topic/method/venue swimlanes and predecessor/successor lineage highlighting.
-  - **Comparison Matrix**: Multi-paper selector (including one-click Ego subgraph import), editable 4-column structured comparison table (Problem / Method / Benchmarks / Limitations), one-click AI synthesis summary, and Markdown copy/export.
-- **Dual-Paper Split View**: Open two papers side by side directly from the Reader or Knowledge Graph for direct comparison.
-- **AI–PDF Source Linkage & Cross-Reference Preview**: Grounded QA citations link directly to corresponding PDF passages, paired with hover previews for in-paper cross-references.
-- **Adaptive Reasoning & Provider-Grouped Model Presets**: Unified reasoning effort controls across providers (`reasoningAdapter`) and streamlined model preset management.
-- **Command Palette**: Keyboard-driven global command palette for fast switching across papers, views, and workspace actions.
-- **Local CLI Bug Fix**: Fixed an issue in Buddy / Library Agent where the second-round `context-request` call after loading full PDF text omitted `cliKind` and `cliPath`, causing non-`agy` Local CLI setups (such as Codex CLI) to fall back to `agy` and fail on machines without `agy` installed.
-
-## Core Highlights
-
-- **Pure PDF-First Workflow**: Reading, summaries, QA, and Buddy workflows run directly on native PDF.js text without requiring MinerU or structured JSON setup.
-- **Redesigned Workbench**: Edge-to-edge split panes, switchable **Top / Left** navigation layout, 6 built-in Light/Dark themes with View Transition cross-fade, and VS Code-style searchable Settings.
-- **Enhanced Literature Library**: Multi-select Filter panel, offline CCF A/B/C + `CORE A*` (`B*`) badges, ACM proceedings splitting, 14-day cached citation counts, validated DOI/URL links, user-defined Custom Columns, folder import, and orphan folder pruning.
-- **Inline `/hey` Spotlight Buddy**: Type `/hey` in the library search bar to open a floating assistant that searches the library catalog and autonomously inspects candidate PDFs.
-- **PDF Reader & Reader Buddy**: Auto-adapting `Fit Width` / `Fit Page`, interactive zoom popover, GPU overlay thumbnail drawer, Dark Mode PDF inversion, Reading Lenses, In-Library Diff, Ref Scout, clickable `p.X` jumps, unified Living Note, and persistent Markdown + KaTeX margin pin annotations.
+## 下载说明
+请在下方 **Assets** 区域选择对应系统的安装包：
+- **Windows**：`.exe` 安装包或 `.msi` 安装包
+- **macOS**：Apple Silicon (`arm64`) / Intel (`x64`) 对应的 `.dmg`
 
 ---
 
-# ReadEx v{{VERSION}} 中文说明
+# ReadEx v{{VERSION}} Changelog
 
-ReadEx 是基于 [PaperQuay](https://github.com/WangQrkkk/PaperQuay) `v0.1.26` 二次开发的独立分支（`AGPL-3.0-only`），面向本地优先的学术 PDF 阅读与文献工作台。
+## What's New
 
-## 下载说明
+- **GitHub Private Repo Multi-Device Sync**: Conflict-free per-entity JSON sync for library metadata, notes, annotations, graph relations, and optional translation/summary caches via Git Data API, paired with SHA-256 deduplicated PDF storage in GitHub Release Assets (`readex-blobs`). Supports one-click two-way sync, startup auto-sync, and periodic background sync without ever uploading local API keys.
+- **3-View Knowledge Graph Workbench**: Unified switcher for redesigned **Graph** (dot-grid canvas, rounded card nodes with year/CCF badges, bezier curves, 1–2 hop Ego Focus, quick split-compare, and streaming AI Related Work outline export), **Research Timeline** (year-by-swimlane lineage view), and **Comparison Matrix** (editable 4-dimension comparison table with AI synthesis & Markdown export).
+- **In-App Update Checker**: Check GitHub Releases for new versions in Settings, preview release notes, and one-click download/launch the matching Windows or macOS installer, with silent startup checks (12-hour cooldown) and a subtle badge indicator.
+- **Dual-Paper Split View**: Compare two papers side by side from the Reader or Knowledge Graph with one-click pane swap.
+- **AI–PDF Source Linkage & Cross-Reference Preview**: Grounded QA source anchors jump directly to corresponding PDF passages, plus hover previews for in-paper cross-references.
+- **Command Palette (`Ctrl+K`) & Adaptive Reasoning**: Keyboard-driven global command palette and unified cross-provider reasoning effort controls.
 
-请在下方 Assets 区域选择与你的操作系统对应的安装包。
-
-| 平台 | 推荐安装包 |
-| --- | --- |
-| Windows | `.exe` 安装包或 `.msi` 安装包 |
-| macOS | Apple Silicon 或 Intel 对应的 `.dmg` 安装包 |
-| Linux | `.AppImage`、`.deb` 或 `.tar.gz` |
-
-## v{{VERSION}} 更新内容
-
-- **知识图谱三视图工作台全面升级**：顶部平滑切换 **关系图谱 / 研究脉络 / 对比矩阵**（全面适配浅色与深色主题）：
-  - **关系图谱（Graph）视觉与交互重做**：柔和点阵画布、带年份与会议/期刊（CCF）徽章的圆角卡片/胶囊节点、低透明度贝塞尔曲线；点击节点进入 1~2 跳 **Ego 聚焦模式**并在右侧抽屉展示关联原因与详情；支持节点快捷「在阅读器打开」「加入双论文分屏对照」以及一键流式生成选中子图的 **Related Work 提纲**（支持复制/导出 `.md`）。
-  - **新增研究脉络时间轴（Timeline）**：横轴按发表年份推进、纵轴按主题/方法路线分组泳道，高亮前驱与后续演进脉络并支持点击定位与打开。
-  - **新增文献对比矩阵（Matrix）**：支持自由勾选库内多篇论文（可一键导入 Ego 子图），以结构化表格横向对比核心问题、核心方法、实验基准与局限性，支持一键 AI 深度对比总结与 Markdown 导出。
-- **双论文分屏对照**：支持从阅读器或知识图谱直接将两篇论文并排分屏对照阅读。
-- **AI–PDF 精准联动与交叉引用预览**：问答引用来源可精准定位回 PDF 原文段落，阅读器内支持文献交叉引用悬浮预览。
-- **自适应推理与模型配置优化**：新增跨平台自适应推理强度适配（`reasoningAdapter`）及更清晰的模型预设分组管理。
-- **全局命令面板**：支持快捷键唤起全局命令面板，快速检索论文、切换视图与执行常用操作。
-- **本地 CLI 关键修复**：修复 Buddy / 文献库 Agent 在加载 PDF 全文后发起第二轮 `context-request` 调用时遗漏传递 `cliKind` 与 `cliPath` 的问题，彻底解决使用 Codex 等本地 CLI 时在未安装 `agy` 的电脑上误报「未检测到本地 CLI『agy』」的故障。
-
-## 核心特性
-
-- **纯 PDF 原生工作流**：阅读、概览、问答与 Buddy 全部基于原生 PDF.js 文本层运行，无需 MinerU。
-- **重构工作台与主题**：去嵌套框通栏分栏、支持 **`顶部 | 左侧`** 导航切换、6 套浅/深色主题（明暗平滑渐变切换）及 VS Code 式可搜索设置窗口。
-- **文献库增强**：多选筛选面板、离线 CCF A/B/C + `CORE A*`（`B*`）徽章、ACM 期刊式会议拆分、14 天缓存引用数、校验后的 DOI/外部链接、可自定义排序的扩展字段、整个文件夹批量导入及删文献自动清理空分类。
-- **搜索栏 `/hey` 原地 Buddy**：输入 `/hey` 弹出可拖动悬浮窗，自主扫描全库并按需提取候选 PDF 正文，支持原地定位、打开阅读与多轮追问。
-- **阅读页与伴读能力**：`适应宽度` / `适应整页` 自适应缩放、缩放比例弹层、GPU 叠层缩略图抽屉、黑夜模式 PDF 反色、阅读视角、对比文库、查引用、`p.X` 页码直跳、统一活笔记与持久化 Markdown + KaTeX 批注。
+## Bug Fixes
+- Fixed an issue where the second-round `context-request` call in Buddy / Library Agent omitted `cliKind` and `cliPath`, causing non-`agy` Local CLI setups (e.g., Codex CLI) to fall back to `agy` and fail.
+- Fixed full repository URL parsing and empty-repository branch initialization (`404`) in GitHub Sync.

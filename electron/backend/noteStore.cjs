@@ -955,6 +955,47 @@ function createNoteStore(appPaths) {
     listNotes,
     listTags,
     updateNote,
+    upsertSyncedNotes(notes = []) {
+      const list = Array.isArray(notes) ? notes : [];
+      if (list.length === 0) return 0;
+      return withTransaction(db, () => {
+        let count = 0;
+        for (const raw of list) {
+          const noteId = cleanString(raw?.id);
+          if (!noteId) continue;
+          const note = {
+            id: noteId,
+            paperId: cleanString(raw.paperId) || GLOBAL_NOTES_PAPER_ID,
+            type: NOTE_TYPES.has(raw.type) ? raw.type : 'standalone',
+            title: String(raw.title ?? ''),
+            content: String(raw.content ?? ''),
+            contentJson: raw.contentJson ?? null,
+            contentHtml: raw.contentHtml != null ? String(raw.contentHtml) : null,
+            contentText: raw.contentText != null ? String(raw.contentText) : String(raw.content ?? ''),
+            excerpt: raw.excerpt != null ? String(raw.excerpt) : null,
+            anchors: Array.isArray(raw.anchors) ? raw.anchors : null,
+            linkedPaperId: cleanString(raw.linkedPaperId) || null,
+            folderId: cleanString(raw.folderId) || null,
+            pdfLocation: raw.pdfLocation ?? null,
+            aiChatId: cleanString(raw.aiChatId) || null,
+            aiChatMessageIds: Array.isArray(raw.aiChatMessageIds) ? raw.aiChatMessageIds : null,
+            color: cleanString(raw.color) || 'default',
+            createdAt: Number(raw.createdAt) || now(),
+            updatedAt: Number(raw.updatedAt) || now(),
+            deletedAt: raw.deletedAt != null ? Number(raw.deletedAt) : null,
+            wordCount: Number(raw.wordCount) || 0,
+            isFavorite: Boolean(raw.isFavorite),
+            isPinned: Boolean(raw.isPinned),
+            tags: Array.isArray(raw.tags) ? raw.tags.map((t) => cleanString(t)).filter(Boolean) : [],
+            linkedNoteIds: Array.isArray(raw.linkedNoteIds) ? raw.linkedNoteIds.map((v) => cleanString(v)).filter(Boolean) : [],
+            linkedPaperIds: Array.isArray(raw.linkedPaperIds) ? raw.linkedPaperIds.map((v) => cleanString(v)).filter(Boolean) : [],
+          };
+          upsertNote(db, note);
+          count += 1;
+        }
+        return count;
+      });
+    },
     snapshotTo(targetPath) {
       fs.mkdirSync(path.dirname(targetPath), { recursive: true });
       fs.rmSync(targetPath, { force: true });

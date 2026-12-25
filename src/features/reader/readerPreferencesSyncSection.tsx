@@ -1,0 +1,555 @@
+import { useEffect, useState } from 'react';
+import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  CheckCircle2,
+  Cloud,
+  KeyRound,
+  Loader2,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import clsx from 'clsx';
+
+import {
+  getGithubSyncSettings,
+  listenGithubSyncProgress,
+  runGithubSync,
+  testGithubSyncConnection,
+  updateGithubSyncSettings,
+  type GithubSyncMode,
+  type GithubSyncProgressPayload,
+  type GithubSyncRunResult,
+  type GithubSyncSettingsView,
+  type GithubSyncTestResult,
+} from '../../services/githubSync';
+import type { ReaderPreferencesLocalizer } from './readerPreferencesTypes';
+
+interface ReaderPreferencesSyncSectionProps {
+  l: ReaderPreferencesLocalizer;
+}
+
+function SyncSwitch({
+  id,
+  checked,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={clsx(
+        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50',
+        checked
+          ? 'bg-[var(--pq-accent)]'
+          : 'bg-[var(--pq-surface-3)] border border-[var(--pq-border)]',
+      )}
+    >
+      <span
+        className={clsx(
+          'inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform',
+          checked ? 'translate-x-[18px]' : 'translate-x-[3px]',
+        )}
+      />
+    </button>
+  );
+}
+
+function formatTime(ms: number): string {
+  if (!ms) return '';
+  try {
+    return new Date(ms).toLocaleString();
+  } catch {
+    return '';
+  }
+}
+
+export function ReaderPreferencesSyncSection({ l }: ReaderPreferencesSyncSectionProps) {
+  const [config, setConfig] = useState<GithubSyncSettingsView | null>(null);
+  const [repoInput, setRepoInput] = useState('');
+  const [branchInput, setBranchInput] = useState('main');
+  const [releaseTagInput, setReleaseTagInput] = useState('readex-blobs');
+  const [tokenInput, setTokenInput] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [syncingMode, setSyncingMode] = useState<GithubSyncMode | null>(null);
+  const [progress, setProgress] = useState<GithubSyncProgressPayload | null>(null);
+  const [testResult, setTestResult] = useState<GithubSyncTestResult | null>(null);
+  const [runResult, setRunResult] = useState<GithubSyncRunResult | null>(null);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void getGithubSyncSettings()
+      .then((loaded) => {
+        if (!active) return;
+        setConfig(loaded);
+        setRepoInput(loaded.owner && loaded.repo ? `${loaded.owner}/${loaded.repo}` : loaded.owner || loaded.repo || '');
+        setBranchInput(loaded.branch || 'main');
+        setReleaseTagInput(loaded.releaseTag || 'readex-blobs');
+      })
+      .catch((error) => {
+        if (active) setErrorMessage(error instanceof Error ? error.message : String(error));
+      });
+
+    let unlisten: (() => void) | undefined;
+    void listenGithubSyncProgress((payload) => {
+      if (active) setProgress(payload);
+    }).then((dispose) => {
+      unlisten = dispose;
+    });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  const persistForm = async (overridePatch?: Parameters<typeof updateGithubSyncSettings>[0]) => {
+    setSaving(true);
+    setErrorMessage('');
+    try {
+      const trimmedRepo = repoInput.trim().replace(/^git@[^:]+:/i, '');
+      let pathPart = trimmedRepo;
+      if (/^[a-z]+:\/\//i.test(trimmedRepo)) {
+        try {
+          pathPart = new URL(trimmedRepo).pathname;
+        } catch {
+          pathPart = trimmedRepo;
+        }
+      } else if (/^[^/\s]+\.[a-z]{2,}\//i.test(trimmedRepo)) {
+        pathPart = trimmedRepo.replace(/^[^/\s]+\.[a-z]{2,}\//i, '');
+      }
+      const parts = pathPart.split('/').filter(Boolean);
+      const owner = parts.length >= 2 ? parts[0].replace(/^@/, '') : trimmedRepo.replace(/^@/, '');
+      const repo = parts.length >= 2 ? parts[1].replace(/\.git$/i, '') : '';
+
+      const updated = await updateGithubSyncSettings({
+        owner,
+        repo,
+        branch: branchInput.trim() || 'main',
+        releaseTag: releaseTagInput.trim() || 'readex-blobs',
+        ...(tokenInput.trim() ? { token: tokenInput.trim() } : {}),
+        ...(overridePatch ?? {}),
+      });
+      setConfig(updated);
+      if (updated.owner && updated.repo) {
+        setRepoInput(`${updated.owner}/${updated.repo}`);
+      }
+      if (tokenInput.trim()) setTokenInput('');
+      return updated;
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error));
+      return null;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTest = async () => {
+    setTesting(true);
+    setTestResult(null);
+    setErrorMessage('');
+    try {
+      await persistForm();
+      const result = await testGithubSyncConnection();
+      setTestResult(result);
+    } catch (error) {
+      setTestResult({
+        ok: false,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleClearToken = async () => {
+    setTestResult(null);
+    await persistForm({ clearToken: true });
+  };
+
+  const handleRunSync = async (mode: GithubSyncMode) => {
+    setSyncingMode(mode);
+    setErrorMessage('');
+    setRunResult(null);
+    setProgress({
+      phase: 'start',
+      message: l('正在准备同步…', 'Preparing sync…'),
+      completed: 0,
+      total: 0,
+      mode,
+      timestamp: Date.now(),
+    });
+    try {
+      const saved = await persistForm();
+      if (!saved) return;
+      const result = await runGithubSync(mode);
+      setRunResult(result);
+      const latest = await getGithubSyncSettings();
+      setConfig(latest);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error));
+      const latest = await getGithubSyncSettings().catch(() => null);
+      if (latest) setConfig(latest);
+    } finally {
+      setSyncingMode(null);
+    }
+  };
+
+  const isBusy = Boolean(syncingMode || testing || saving);
+
+  return (
+    <div className="space-y-5">
+      {/* Intro & Architecture Summary */}
+      <div className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-3.5">
+        <div className="flex items-start gap-2.5">
+          <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pq-accent)]" strokeWidth={1.8} />
+          <div className="space-y-1 text-[12px] leading-5 text-[var(--pq-text-muted)]">
+            <div className="text-[13px] font-semibold text-[var(--pq-text)]">
+              {l('GitHub 私有仓库多机同步（Git 树 + Release Assets）', 'GitHub Private Repo Sync (Git Tree + Release Assets)')}
+            </div>
+            <p>
+              {l(
+                '文献元数据、笔记、批注与知识图谱关系按实体拆分为 JSON 增量同步至私有仓库（零二进制冲突）；PDF 原文按 SHA-256 去重存放至同一仓库的 Release Assets，不占用 Git 仓库体积。API Key 等本地密钥不会上传。',
+                'Metadata, notes, annotations, and graph relations sync as per-entity JSON files to your private repo (conflict-free); PDFs are deduplicated by SHA-256 in the same repo’s Release Assets without bloating Git history. Local API keys are never uploaded.',
+              )}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Repository & Token Configuration */}
+      <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
+        <div className="flex items-center justify-between gap-6 py-3">
+          <div>
+            <label htmlFor="pref-gh-sync-enabled" className="text-[13px] font-medium text-[var(--pq-text)]">
+              {l('启用 GitHub 云同步', 'Enable GitHub Sync')}
+            </label>
+            <div className="text-[11.5px] text-[var(--pq-text-muted)]">
+              {l('开启后可使用手动同步与自动同步策略', 'Enables manual and automatic multi-device sync')}
+            </div>
+          </div>
+          <SyncSwitch
+            id="pref-gh-sync-enabled"
+            checked={Boolean(config?.enabled)}
+            disabled={isBusy}
+            onChange={(next) => void persistForm({ enabled: next })}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-6 py-3">
+          <div className="min-w-0">
+            <label htmlFor="pref-gh-sync-repo" className="text-[13px] font-medium text-[var(--pq-text)]">
+              {l('私有仓库（owner/repo）', 'Private Repository (owner/repo)')}
+            </label>
+            <div className="text-[11.5px] text-[var(--pq-text-muted)]">
+              {l('建议新建一个专用 Private 仓库，例如 your-name/readex-sync', 'Use a dedicated private repo, e.g. your-name/readex-sync')}
+            </div>
+          </div>
+          <input
+            id="pref-gh-sync-repo"
+            type="text"
+            value={repoInput}
+            onChange={(event) => setRepoInput(event.target.value)}
+            onBlur={() => void persistForm()}
+            placeholder="owner/readex-sync"
+            className="pq-input h-8 w-64 px-2.5 text-[12.5px]"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-6 py-3">
+          <div className="min-w-0">
+            <label htmlFor="pref-gh-sync-token" className="text-[13px] font-medium text-[var(--pq-text)]">
+              {l('Personal Access Token (PAT)', 'Personal Access Token (PAT)')}
+            </label>
+            <div className="text-[11.5px] text-[var(--pq-text-muted)]">
+              {config?.tokenConfigured
+                ? l('已保存本地令牌（需具备目标仓库 Contents: Read and write 权限）', 'Token saved locally (requires Contents: Read and write)')
+                : l('在 GitHub Settings → Fine-grained tokens 创建，授予目标仓库 Contents 读写权限', 'Create a Fine-grained token with Contents: Read and write')}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex items-center">
+              <KeyRound className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--pq-text-faint)]" />
+              <input
+                id="pref-gh-sync-token"
+                type="password"
+                value={tokenInput}
+                onChange={(event) => setTokenInput(event.target.value)}
+                onBlur={() => {
+                  if (tokenInput.trim()) void persistForm();
+                }}
+                placeholder={config?.tokenConfigured ? '••••••••••••••••' : 'github_pat_...'}
+                className="pq-input h-8 w-56 pl-8 pr-2.5 text-[12.5px]"
+              />
+            </div>
+            {config?.tokenConfigured ? (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void handleClearToken()}
+                title={l('清除已保存的 Token', 'Clear saved token')}
+                className="pq-icon-button h-8 w-8 shrink-0 text-[var(--pq-text-muted)] hover:text-rose-500"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-6 py-3">
+          <label htmlFor="pref-gh-sync-branch" className="text-[13px] font-medium text-[var(--pq-text)]">
+            {l('分支与 PDF Release 标签', 'Branch & PDF Release Tag')}
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              id="pref-gh-sync-branch"
+              type="text"
+              value={branchInput}
+              onChange={(event) => setBranchInput(event.target.value)}
+              onBlur={() => void persistForm()}
+              placeholder="main"
+              className="pq-input h-8 w-28 px-2.5 text-[12.5px]"
+            />
+            <input
+              aria-label={l('Release 标签', 'Release Tag')}
+              type="text"
+              value={releaseTagInput}
+              onChange={(event) => setReleaseTagInput(event.target.value)}
+              onBlur={() => void persistForm()}
+              placeholder="readex-blobs"
+              className="pq-input h-8 w-36 px-2.5 text-[12.5px]"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Sync Scope & Auto-Sync Options */}
+      <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
+        <div className="flex items-center justify-between gap-6 py-3">
+          <div>
+            <label htmlFor="pref-gh-sync-pdfs" className="text-[13px] font-medium text-[var(--pq-text)]">
+              {l('同步 PDF 原文（Release Assets 去重）', 'Sync PDF Files (Release Assets Deduplicated)')}
+            </label>
+            <div className="text-[11.5px] text-[var(--pq-text-muted)]">
+              {l('关闭后仅同步轻量元数据、笔记、批注与知识图谱', 'When off, only metadata, notes, annotations, and graph sync')}
+            </div>
+          </div>
+          <SyncSwitch
+            id="pref-gh-sync-pdfs"
+            checked={config?.includePdfs !== false}
+            disabled={isBusy}
+            onChange={(next) => void persistForm({ includePdfs: next })}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-6 py-3">
+          <div>
+            <label htmlFor="pref-gh-sync-derived" className="text-[13px] font-medium text-[var(--pq-text)]">
+              {l('同步翻译与摘要缓存', 'Sync Translation & Summary Caches')}
+            </label>
+            <div className="text-[11.5px] text-[var(--pq-text-muted)]">
+              {l('同步已生成的单篇翻译与 AI 摘要 JSON，避免换机重复消耗模型额度', 'Avoids regenerating translations and AI summaries on other devices')}
+            </div>
+          </div>
+          <SyncSwitch
+            id="pref-gh-sync-derived"
+            checked={config?.includeDerived !== false}
+            disabled={isBusy}
+            onChange={(next) => void persistForm({ includeDerived: next })}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-6 py-3">
+          <div>
+            <label htmlFor="pref-gh-sync-startup" className="text-[13px] font-medium text-[var(--pq-text)]">
+              {l('启动 ReadEx 时自动双向同步', 'Auto-Sync on Startup')}
+            </label>
+            <div className="text-[11.5px] text-[var(--pq-text-muted)]">
+              {l('打开软件后在后台静默拉取最新笔记与文献变更', 'Silently pulls remote updates in the background when ReadEx starts')}
+            </div>
+          </div>
+          <SyncSwitch
+            id="pref-gh-sync-startup"
+            checked={Boolean(config?.autoSyncOnStartup)}
+            disabled={isBusy || !config?.enabled}
+            onChange={(next) => void persistForm({ autoSyncOnStartup: next })}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-6 py-3">
+          <div>
+            <label htmlFor="pref-gh-sync-interval" className="text-[13px] font-medium text-[var(--pq-text)]">
+              {l('后台定时自动同步', 'Periodic Background Sync')}
+            </label>
+            <div className="text-[11.5px] text-[var(--pq-text-muted)]">
+              {l('按设定间隔自动执行增量双向同步', 'Automatically runs incremental two-way sync on an interval')}
+            </div>
+          </div>
+          <select
+            id="pref-gh-sync-interval"
+            value={config?.autoSyncIntervalMinutes ?? 0}
+            disabled={isBusy || !config?.enabled}
+            onChange={(event) =>
+              void persistForm({ autoSyncIntervalMinutes: Number(event.target.value) || 0 })
+            }
+            className="pq-input h-8 w-40 px-2.5 text-[12.5px]"
+          >
+            <option value={0}>{l('仅手动', 'Manual only')}</option>
+            <option value={5}>{l('每 5 分钟', 'Every 5 minutes')}</option>
+            <option value={15}>{l('每 15 分钟', 'Every 15 minutes')}</option>
+            <option value={30}>{l('每 30 分钟', 'Every 30 minutes')}</option>
+            <option value={60}>{l('每 60 分钟', 'Every 60 minutes')}</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Action Buttons */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => void handleRunSync('sync')}
+          className="inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] px-3.5 text-[12.5px] font-medium text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
+        >
+          {syncingMode === 'sync' ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <RefreshCw className="h-3.5 w-3.5" />
+          )}
+          {l('立即双向同步', 'Sync Now')}
+        </button>
+
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => void handleRunSync('pull')}
+          className="pq-button inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] px-3 text-[12.5px] disabled:opacity-50"
+        >
+          {syncingMode === 'pull' ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <ArrowDownToLine className="h-3.5 w-3.5" />
+          )}
+          {l('仅拉取合并', 'Pull Only')}
+        </button>
+
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => void handleRunSync('push')}
+          className="pq-button inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] px-3 text-[12.5px] disabled:opacity-50"
+        >
+          {syncingMode === 'push' ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <ArrowUpFromLine className="h-3.5 w-3.5" />
+          )}
+          {l('仅推送上传', 'Push Only')}
+        </button>
+
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => void handleTest()}
+          className="pq-button ml-auto inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] px-3 text-[12.5px] disabled:opacity-50"
+        >
+          {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+          {l('测试连接', 'Test Connection')}
+        </button>
+      </div>
+
+      {/* Live Progress */}
+      {syncingMode && progress ? (
+        <div className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-3">
+          <div className="flex items-center justify-between text-[12px] text-[var(--pq-text)]">
+            <span className="flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--pq-accent)]" />
+              {progress.message}
+            </span>
+            {progress.total > 0 ? (
+              <span className="tabular-nums text-[var(--pq-text-muted)]">
+                {progress.completed} / {progress.total}
+              </span>
+            ) : null}
+          </div>
+          {progress.total > 0 ? (
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--pq-surface-3)]">
+              <div
+                className="h-full rounded-full bg-[var(--pq-accent)] transition-all"
+                style={{ width: `${Math.min(100, Math.round((progress.completed / progress.total) * 100))}%` }}
+              />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Test Connection Result */}
+      {testResult ? (
+        <div
+          className={clsx(
+            'flex items-start gap-2 rounded-[var(--pq-radius-md)] border p-3 text-[12px]',
+            testResult.ok
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+          )}
+        >
+          {testResult.ok ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          ) : (
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          )}
+          <span>{testResult.message}</span>
+        </div>
+      ) : null}
+
+      {/* Error Banner */}
+      {errorMessage ? (
+        <div className="flex items-start gap-2 rounded-[var(--pq-radius-md)] border border-rose-500/30 bg-rose-500/10 p-3 text-[12px] text-rose-700 dark:text-rose-300">
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          <span className="break-all">{errorMessage}</span>
+        </div>
+      ) : null}
+
+      {/* Last Sync Summary */}
+      {(runResult || config?.lastSyncedAtMs) ? (
+        <div className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-3 text-[12px]">
+          <div className="flex items-center justify-between gap-2 text-[var(--pq-text)]">
+            <span className="font-medium">
+              {l('最近同步状态', 'Last Sync Status')}
+            </span>
+            <span className="text-[11.5px] tabular-nums text-[var(--pq-text-muted)]">
+              {formatTime(runResult?.syncedAtMs || config?.lastSyncedAtMs || 0)}
+              {(runResult?.commitSha || config?.lastCommitSha)
+                ? ` · ${(runResult?.commitSha || config?.lastCommitSha || '').slice(0, 7)}`
+                : ''}
+            </span>
+          </div>
+          <p className="mt-1 text-[var(--pq-text-muted)]">
+            {runResult?.message || config?.lastSyncMessage}
+          </p>
+          {runResult?.warnings && runResult.warnings.length > 0 ? (
+            <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[11.5px] text-amber-600 dark:text-amber-400">
+              {runResult.warnings.slice(0, 5).map((warning, idx) => (
+                <li key={idx}>{warning}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

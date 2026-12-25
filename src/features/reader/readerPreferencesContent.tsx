@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Database,
   FolderOpen,
   GripVertical,
@@ -11,6 +12,7 @@ import {
   Library,
   Loader2,
   Plus,
+  RefreshCw,
   Settings2,
   X,
 } from 'lucide-react';
@@ -50,6 +52,8 @@ import {
   SettingsSelect,
 } from './readerPreferencesPrimitives';
 import { ReaderPreferencesModelsSection } from './readerPreferencesModelsSection';
+import { ReaderPreferencesSyncSection } from './readerPreferencesSyncSection';
+import { ReaderPreferencesUpdateCard } from './readerPreferencesUpdateCard';
 import type {
   ReaderPreferencesLocalizer,
   ReaderPreferencesSectionDescriptor,
@@ -149,6 +153,12 @@ export function buildReaderPreferencesSections(
       icon: <Library className="h-4 w-4" strokeWidth={1.8} />,
     },
     {
+      key: 'sync',
+      title: l('云同步 (GitHub)', 'Cloud Sync (GitHub)'),
+      description: l('多机同步文献、笔记、图谱与 PDF', 'Multi-device sync via GitHub private repo'),
+      icon: <Cloud className="h-4 w-4" strokeWidth={1.8} />,
+    },
+    {
       key: 'translation',
       title: l('翻译', 'Translation'),
       description: l(
@@ -174,6 +184,15 @@ export function buildReaderPreferencesSections(
         'Overview language and batch generation',
       ),
       icon: <Database className="h-4 w-4" strokeWidth={1.8} />,
+    },
+    {
+      key: 'updates',
+      title: l('版本与更新', 'Version & Updates'),
+      description: l(
+        '检查 GitHub Releases 新版本与安装更新',
+        'Check GitHub Releases and install updates',
+      ),
+      icon: <RefreshCw className="h-4 w-4" strokeWidth={1.8} />,
     },
   ];
 }
@@ -1328,6 +1347,8 @@ export function ReaderPreferencesContent({
         </div>
       ) : null}
 
+      {activeSection === 'updates' ? <ReaderPreferencesUpdateCard l={l} /> : null}
+
       {activeSection === 'library' ? (
         <>
           <div className="border-b border-[var(--pq-border-subtle)] pb-4">
@@ -1626,6 +1647,8 @@ export function ReaderPreferencesContent({
           </CollapsiblePrefsGroup>
         </>
       ) : null}
+
+      {activeSection === 'sync' ? <ReaderPreferencesSyncSection l={l} /> : null}
 
       <ReaderPreferencesModelsSection
         active={activeSection === 'models'}

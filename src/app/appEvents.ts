@@ -100,13 +100,15 @@ export interface OpenPreferencesEventDetail {
   section?:
     | 'general'
     | 'library'
+    | 'sync'
     | 'reading'
     | 'mineru'
     | 'backup'
     | 'translation'
     | 'models'
     | 'embedding'
-    | 'summaryQa';
+    | 'summaryQa'
+    | 'updates';
 }
 
 export function emitOpenPreferences(section?: OpenPreferencesEventDetail['section']) {

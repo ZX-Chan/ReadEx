@@ -44,6 +44,14 @@ import { getCurrentWindow } from '../platform/electron/window';
 import { useThemeStore } from '../stores/useThemeStore';
 import { HOME_TAB_ID, useTabsStore } from '../stores/useTabsStore';
 import { loadSettings, SETTINGS_UPDATED_EVENT } from '../features/reader/readerShared';
+import { getGithubSyncSettings, runGithubSync } from '../services/githubSync';
+import {
+  APP_UPDATE_STATUS_CHANGED_EVENT,
+  checkAppUpdate,
+  markStartupUpdateChecked,
+  shouldRunStartupUpdateCheck,
+  type AppUpdateStatus,
+} from '../services/appUpdate';
 import type { NavLayout } from '../types/reader';
 
 type AppWorkspaceKey = 'library' | 'agent' | 'notes' | 'review' | 'graph';
@@ -166,6 +174,7 @@ function App() {
     inspectorOpen: true,
   });
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [availableUpdateVersion, setAvailableUpdateVersion] = useState('');
   const { mode: themeMode, setMode: setThemeMode } = useThemeStore();
   const isEnglish = uiLanguage === 'en-US';
   const activeTab = useMemo(
@@ -200,6 +209,78 @@ function App() {
       return next;
     });
   }, [activeWorkspace]);
+
+  useEffect(() => {
+    let disposed = false;
+    let intervalId: number | null = null;
+    let running = false;
+
+    const triggerBackgroundSync = async () => {
+      if (disposed || running) return;
+      running = true;
+      try {
+        await runGithubSync('sync');
+      } catch (error) {
+        console.warn('[readex] Background GitHub sync failed:', error);
+      } finally {
+        running = false;
+      }
+    };
+
+    void getGithubSyncSettings()
+      .then((cfg) => {
+        if (disposed || !cfg.enabled || !cfg.owner || !cfg.repo || !cfg.tokenConfigured) {
+          return;
+        }
+        if (cfg.autoSyncOnStartup) {
+          window.setTimeout(() => {
+            void triggerBackgroundSync();
+          }, 2500);
+        }
+        if (cfg.autoSyncIntervalMinutes > 0) {
+          intervalId = window.setInterval(() => {
+            void triggerBackgroundSync();
+          }, cfg.autoSyncIntervalMinutes * 60 * 1000);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      if (intervalId !== null) window.clearInterval(intervalId);
+    };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    const handleUpdateEvent = (event: Event) => {
+      const detail = (event as CustomEvent<AppUpdateStatus>).detail;
+      if (!disposed && detail) {
+        setAvailableUpdateVersion(detail.hasUpdate ? detail.latestVersion : '');
+      }
+    };
+    window.addEventListener(APP_UPDATE_STATUS_CHANGED_EVENT, handleUpdateEvent);
+
+    let timer: number | null = null;
+    if (shouldRunStartupUpdateCheck()) {
+      timer = window.setTimeout(() => {
+        markStartupUpdateChecked();
+        void checkAppUpdate()
+          .then((status) => {
+            if (!disposed && status.hasUpdate && status.latestVersion) {
+              setAvailableUpdateVersion(status.latestVersion);
+            }
+          })
+          .catch(() => {});
+      }, 4000);
+    }
+
+    return () => {
+      disposed = true;
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener(APP_UPDATE_STATUS_CHANGED_EVENT, handleUpdateEvent);
+    };
+  }, []);
 
   useEffect(() => {
     const handleGlobalKeyDown = (event: KeyboardEvent) => {
@@ -613,15 +694,30 @@ function App() {
               <FilePlus2 className="h-[15px] w-[15px]" strokeWidth={1.8} />
             </button>
 
+            {availableUpdateVersion ? (
+              <button
+                type="button"
+                onClick={() => emitOpenPreferences('updates')}
+                className="hidden h-6 items-center gap-1 rounded-full bg-[var(--pq-accent)]/12 px-2 text-[11px] font-medium text-[var(--pq-accent)] transition hover:bg-[var(--pq-accent)]/20 sm:inline-flex"
+                title={isEnglish ? `New version v${availableUpdateVersion} available` : `发现新版本 v${availableUpdateVersion}，点击查看更新`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--pq-accent)]" />
+                <span>v{availableUpdateVersion}</span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               onClick={handleOpenPreferences}
               data-tour="settings"
-              className="pq-icon-button h-7 w-7 cursor-default"
-              title={settingsLabel}
+              className="pq-icon-button relative h-7 w-7 cursor-default"
+              title={availableUpdateVersion ? `${settingsLabel} (v${availableUpdateVersion})` : settingsLabel}
               aria-label={settingsLabel}
             >
               <Settings2 className="h-[15px] w-[15px]" strokeWidth={1.8} />
+              {availableUpdateVersion ? (
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--pq-accent)]" />
+              ) : null}
             </button>
 
             {!isMac ? (

@@ -65,6 +65,23 @@ function createDefaultLibrary(appPaths) {
       includeDerived: true,
       updatedAtMs: 0,
     },
+    githubSync: {
+      enabled: false,
+      owner: '',
+      repo: '',
+      branch: 'main',
+      token: '',
+      releaseTag: 'readex-blobs',
+      includePdfs: true,
+      includeDerived: true,
+      autoSyncOnStartup: false,
+      autoSyncIntervalMinutes: 0,
+      lastSyncedAtMs: 0,
+      lastSyncStatus: '',
+      lastSyncMessage: '',
+      lastCommitSha: '',
+      updatedAtMs: 0,
+    },
   };
 }
 
@@ -79,6 +96,7 @@ function normalizeLibrary(raw, appPaths) {
     categories: Array.isArray(rawLibrary.categories) ? rawLibrary.categories : defaults.categories,
     papers: Array.isArray(rawLibrary.papers) ? rawLibrary.papers : [],
     webdav: { ...defaults.webdav, ...(rawLibrary.webdav ?? {}) },
+    githubSync: { ...defaults.githubSync, ...(rawLibrary.githubSync ?? {}) },
   };
   const existingIds = new Set(library.categories.map((category) => category.id));
 
@@ -254,10 +272,31 @@ function webdavView(settings) {
   };
 }
 
+function githubSyncView(settings = {}) {
+  return {
+    enabled: Boolean(settings.enabled),
+    owner: String(settings.owner || ''),
+    repo: String(settings.repo || ''),
+    branch: String(settings.branch || 'main'),
+    tokenConfigured: Boolean(settings.token),
+    releaseTag: String(settings.releaseTag || 'readex-blobs'),
+    includePdfs: settings.includePdfs !== false,
+    includeDerived: settings.includeDerived !== false,
+    autoSyncOnStartup: Boolean(settings.autoSyncOnStartup),
+    autoSyncIntervalMinutes: Number(settings.autoSyncIntervalMinutes) || 0,
+    lastSyncedAtMs: Number(settings.lastSyncedAtMs) || 0,
+    lastSyncStatus: String(settings.lastSyncStatus || ''),
+    lastSyncMessage: String(settings.lastSyncMessage || ''),
+    lastCommitSha: String(settings.lastCommitSha || ''),
+    updatedAtMs: Number(settings.updatedAtMs) || 0,
+  };
+}
+
 module.exports = {
   attachCategoryCounts,
   createAppPaths,
   createLibraryStore,
+  githubSyncView,
   normalizeAuthor,
   normalizeTag,
   paperMatches,

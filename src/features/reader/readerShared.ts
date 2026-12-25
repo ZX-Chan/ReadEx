@@ -37,6 +37,7 @@ export const CONFIG_WRITE_DEBOUNCE_MS = 350;
 export type PreferencesSectionKey =
   | 'general'
   | 'library'
+  | 'sync'
   | 'reading'
   | 'mineru'
   | 'backup'
