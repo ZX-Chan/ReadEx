@@ -1,7 +1,7 @@
 # ReadEx v{{VERSION}} 更新日志
 
 ## 本版更新
-- **修复部分 PDF 同步失败问题**：修复 Electron 下 GitHub Release 附件下载重定向异常，补全本地 PDF 多路径扫描与上传，并对云端缺失的 PDF 提供明确提示。
+- **重构 Windows 一键更新**：移除 PowerShell 中转脚本，改为直接调用安装包原生静默更新并自动重启，升级完成后自动清理旧安装包。
 
 ## 下载说明
 请在下方 **Assets** 区域下载 Windows 安装包（`.exe` 或 `.msi`）。
@@ -11,4 +11,4 @@
 # ReadEx v{{VERSION}} Changelog
 
 ## What's New
-- **Fixed Partial PDF Sync Failures**: Fixed GitHub Release asset download redirect handling in Electron, improved local PDF path resolution during upload, and added explicit warnings when PDFs are missing in the cloud release.
+- **Rebuilt Windows In-App Updater**: Removed the PowerShell wrapper script in favor of launching the native NSIS installer directly for silent upgrades, automatic relaunch, and post-upgrade installer cleanup.

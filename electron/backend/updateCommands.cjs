@@ -110,55 +110,121 @@ function resolveDefaultFetch() {
   return globalThis.fetch;
 }
 
-function buildWindowsSilentUpgradeScript(installerPath, execPath, pid) {
-  const esc = (value) => String(value || '').replace(/'/g, "''");
-  const installDir = path.win32.dirname(String(execPath || ''));
-  const asarPath = path.win32.join(installDir, 'resources', 'app.asar');
-  return [
-    `$installer = '${esc(installerPath)}'`,
-    `$execPath = '${esc(execPath)}'`,
-    `$installDir = '${esc(installDir)}'`,
-    `$asarPath = '${esc(asarPath)}'`,
-    `$pidToWait = ${Number(pid) || 0}`,
-    `$logPath = Join-Path $env:TEMP 'readex-update.log'`,
-    'function Write-Log($msg) { try { Add-Content -Path $logPath -Value "$(Get-Date -Format o) $msg" -Encoding UTF8 } catch {} }',
-    'Write-Log "Start upgrade: installer=$installer target=$installDir"',
-    'if ($pidToWait -gt 0) { try { Wait-Process -Id $pidToWait -Timeout 15 -ErrorAction SilentlyContinue } catch {} }',
-    '$deadline = (Get-Date).AddSeconds(15)',
-    'while ((Get-Date) -lt $deadline) {',
-    '  $alive = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -eq $execPath } catch { $false } })',
-    '  if ($alive.Count -eq 0) { break }',
-    '  Start-Sleep -Milliseconds 300',
-    '}',
-    'Start-Sleep -Milliseconds 1200',
-    '$beforeMtime = if (Test-Path $asarPath) { (Get-Item $asarPath).LastWriteTimeUtc.Ticks } else { 0 }',
-    '$p = $null',
-    'try {',
-    '  $argString = "/S /D=$installDir"',
-    '  $p = Start-Process -FilePath $installer -ArgumentList $argString -Wait -PassThru -ErrorAction Stop',
-    '} catch {',
-    '  Write-Log "Silent installer launch error: $($_.Exception.Message)"',
-    '}',
-    '$afterMtime = if (Test-Path $asarPath) { (Get-Item $asarPath).LastWriteTimeUtc.Ticks } else { 0 }',
-    '$exitCode = if ($p) { $p.ExitCode } else { -1 }',
-    '$updated = ($exitCode -eq 0) -and (($beforeMtime -eq 0) -or ($afterMtime -gt $beforeMtime))',
-    'Write-Log "Silent installer finished: exitCode=$exitCode before=$beforeMtime after=$afterMtime updated=$updated"',
-    'if ($updated -and (Test-Path $execPath)) {',
-    '  Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue',
-    '  Start-Process -FilePath $execPath',
-    '} else {',
-    '  Write-Log "Fallback to interactive installer"',
-    '  if (Test-Path $installer) {',
-    '    try { Start-Process -FilePath $installer -Wait } catch {}',
-    '    Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue',
-    '  }',
-    '}',
-  ].join('\r\n');
+const PENDING_CLEANUP_FILE = 'pending-update-cleanup.json';
+
+function buildWindowsNsisUpgradeArgs() {
+  // Native electron-builder NSIS flags (same as electron-updater):
+  // --updated: wait for current app exit & preserve shortcuts
+  // /S: silent install into existing HKCU/HKLM InstallLocation (auto-elevates via UAC if per-machine)
+  // --force-run: relaunch ReadEx as normal user once installation finishes
+  return ['--updated', '/S', '--force-run'];
+}
+
+async function launchWindowsNsisInstaller(installerPath, options = {}) {
+  const spawnImpl = options.spawnImpl || spawn;
+  const electronShell = options.shell || null;
+  const args = buildWindowsNsisUpgradeArgs();
+
+  try {
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (err) reject(err);
+        else resolve();
+      };
+
+      const child = spawnImpl(installerPath, args, {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+      });
+
+      const timer = setTimeout(() => finish(null), 4000);
+
+      if (child && typeof child.once === 'function') {
+        child.once('spawn', () => {
+          try { child.unref?.(); } catch {}
+          finish(null);
+        });
+        child.once('error', (err) => finish(err));
+      } else {
+        try { child?.unref?.(); } catch {}
+        finish(null);
+      }
+    });
+    return { method: 'nsis-direct', args };
+  } catch (spawnErr) {
+    if (electronShell?.openPath) {
+      const openError = await electronShell.openPath(installerPath);
+      if (!openError) {
+        return { method: 'shell-open', args: [] };
+      }
+      throw new Error(`启动安装程序失败：${openError}`);
+    }
+    throw new Error(`启动安装程序失败：${spawnErr instanceof Error ? spawnErr.message : String(spawnErr)}`);
+  }
+}
+
+function pendingCleanupFilePath(app) {
+  try {
+    const userData = app?.getPath?.('userData');
+    if (userData) return path.join(userData, PENDING_CLEANUP_FILE);
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+async function recordPendingInstallerCleanup(app, installerPath, targetVersion) {
+  const metaPath = pendingCleanupFilePath(app);
+  if (!metaPath || !installerPath) return;
+  try {
+    await fsp.mkdir(path.dirname(metaPath), { recursive: true });
+    await fsp.writeFile(
+      metaPath,
+      JSON.stringify({ installerPath, targetVersion: cleanVersion(targetVersion), createdAtMs: Date.now() }),
+      'utf8',
+    );
+  } catch {
+    // Best-effort cleanup marker
+  }
+}
+
+async function cleanupPendingInstaller(app) {
+  const metaPath = pendingCleanupFilePath(app);
+  if (!metaPath) return false;
+  try {
+    const raw = await fsp.readFile(metaPath, 'utf8');
+    const record = JSON.parse(raw);
+    const installerPath = String(record?.installerPath || '').trim();
+    const targetVersion = cleanVersion(record?.targetVersion || '');
+    const createdAtMs = Number(record?.createdAtMs) || 0;
+    const currentVersion = cleanVersion(app?.getVersion?.() || '0.0.0');
+    const upgraded = targetVersion ? compareVersions(currentVersion, targetVersion) >= 0 : false;
+    const expired = createdAtMs > 0 && Date.now() - createdAtMs > 30 * 60 * 1000;
+
+    if (upgraded || expired) {
+      if (installerPath) {
+        await fsp.rm(installerPath, { force: true }).catch(() => {});
+      }
+      await fsp.rm(metaPath, { force: true }).catch(() => {});
+      return true;
+    }
+  } catch {
+    // No pending cleanup marker or unreadable
+  }
+  return false;
 }
 
 function createUpdateCommands(context) {
   const { app } = context;
   const fetchImpl = context.fetchImpl || resolveDefaultFetch();
+
+  // Clean up previous installer automatically after a successful upgrade
+  void cleanupPendingInstaller(app);
 
   const getShell = () => {
     if (context.shell) return context.shell;
@@ -422,22 +488,15 @@ function createUpdateCommands(context) {
 
         if (isWindowsPackagedExe) {
           state = { ...state, installing: true };
-          const psScript = buildWindowsSilentUpgradeScript(destPath, process.execPath, process.pid);
-          const scriptPath = path.join(require('node:os').tmpdir(), `readex-upgrade-${Date.now()}.ps1`);
-          await fsp.writeFile(scriptPath, `﻿${psScript}\r\nRemove-Item -LiteralPath '${scriptPath.replace(/'/g, "''")}' -Force -ErrorAction SilentlyContinue\r\n`, 'utf8');
-          const child = spawn(
-            'powershell.exe',
-            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-            { detached: true, stdio: 'ignore', windowsHide: true },
-          );
-          child.unref();
+          await recordPendingInstallerCleanup(app, destPath, state.latestVersion);
+          await launchWindowsNsisInstaller(destPath, { shell: getShell() });
           setTimeout(() => {
             try {
               app.quit();
             } catch {
               // ignore quit error
             }
-          }, 450);
+          }, 350);
         } else {
           const electronShell = getShell();
           if (electronShell?.openPath) {
@@ -465,6 +524,22 @@ function createUpdateCommands(context) {
       if (!state.downloadedPath) {
         throw new Error('安装包尚未下载。');
       }
+      const isWindowsPackagedExe = process.platform === 'win32'
+        && Boolean(app?.isPackaged)
+        && state.downloadedPath.toLowerCase().endsWith('.exe');
+      if (isWindowsPackagedExe) {
+        state = { ...state, installing: true };
+        await recordPendingInstallerCleanup(app, state.downloadedPath, state.latestVersion);
+        await launchWindowsNsisInstaller(state.downloadedPath, { shell: getShell() });
+        setTimeout(() => {
+          try {
+            app.quit();
+          } catch {
+            // ignore quit error
+          }
+        }, 350);
+        return { ...state };
+      }
       const electronShell = getShell();
       if (electronShell?.openPath) {
         const openError = await electronShell.openPath(state.downloadedPath);
@@ -487,10 +562,13 @@ function createUpdateCommands(context) {
 }
 
 module.exports = {
-  buildWindowsSilentUpgradeScript,
+  buildWindowsNsisUpgradeArgs,
   cleanVersion,
+  cleanupPendingInstaller,
   compareVersions,
   createUpdateCommands,
   getAutoUpdateSupport,
+  launchWindowsNsisInstaller,
+  recordPendingInstallerCleanup,
   selectPlatformReleaseAsset,
 };

@@ -1,18 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const {
-  buildWindowsSilentUpgradeScript,
+  buildWindowsNsisUpgradeArgs,
   cleanVersion,
+  cleanupPendingInstaller,
   compareVersions,
   createUpdateCommands,
   getAutoUpdateSupport,
+  launchWindowsNsisInstaller,
+  recordPendingInstallerCleanup,
   selectPlatformReleaseAsset,
 } = require('../electron/backend/updateCommands.cjs') as {
-  buildWindowsSilentUpgradeScript: (installerPath: string, execPath: string, pid: number) => string;
+  buildWindowsNsisUpgradeArgs: () => string[];
   cleanVersion: (value: unknown) => string;
+  cleanupPendingInstaller: (app: { getPath: (name: string) => string; getVersion: () => string }) => Promise<boolean>;
   compareVersions: (left: unknown, right: unknown) => number;
   createUpdateCommands: (ctx: unknown) => {
     app_update_get_status: () => Record<string, unknown>;
@@ -23,6 +31,15 @@ const {
     channel?: string;
     reason: string;
   };
+  launchWindowsNsisInstaller: (
+    installerPath: string,
+    options?: { spawnImpl?: (...args: unknown[]) => unknown; shell?: { openPath: (p: string) => Promise<string> } | null },
+  ) => Promise<{ method: string; args: string[] }>;
+  recordPendingInstallerCleanup: (
+    app: { getPath: (name: string) => string },
+    installerPath: string,
+    targetVersion: string,
+  ) => Promise<void>;
   selectPlatformReleaseAsset: (
     assets: Array<{ name: string; browser_download_url: string; size?: number }>,
     platform?: string,
@@ -129,13 +146,63 @@ test('app_update_check returns error status instead of up-to-date when request f
   assert.match(String(status.error), /无法连接 GitHub/);
 });
 
-test('buildWindowsSilentUpgradeScript generates safe silent install and relaunch command', () => {
-  const script = buildWindowsSilentUpgradeScript("C:\\Users\\O'Neil\\Downloads\\ReadEx-1.2.1-win-x64.exe", 'C:\\Program Files\\ReadEx\\ReadEx.exe', 4321);
-  assert.match(script, /\$pidToWait = 4321/);
-  assert.match(script, /O''Neil/);
-  assert.match(script, /\$installDir = 'C:\\Program Files\\ReadEx'/);
-  assert.match(script, /\/S \/D=\$installDir/);
-  assert.match(script, /Remove-Item -LiteralPath \$installer -Force/);
-  assert.match(script, /Start-Process -FilePath \$execPath/);
-  assert.match(script, /Fallback to interactive installer/);
+test('buildWindowsNsisUpgradeArgs returns native electron-builder NSIS silent update flags', () => {
+  assert.deepEqual(buildWindowsNsisUpgradeArgs(), ['--updated', '/S', '--force-run']);
+});
+
+test('launchWindowsNsisInstaller spawns installer directly and falls back to shell.openPath on spawn error', async () => {
+  let spawnedCmd = '';
+  let spawnedArgs: string[] = [];
+  let unrefCalled = false;
+  const okRes = await launchWindowsNsisInstaller('C:\\Downloads\\ReadEx-1.2.4-win-x64.exe', {
+    spawnImpl: (cmd: unknown, args: unknown) => {
+      spawnedCmd = String(cmd);
+      spawnedArgs = args as string[];
+      const emitter = new EventEmitter() as EventEmitter & { unref: () => void };
+      emitter.unref = () => { unrefCalled = true; };
+      queueMicrotask(() => emitter.emit('spawn'));
+      return emitter;
+    },
+  });
+  assert.equal(okRes.method, 'nsis-direct');
+  assert.equal(spawnedCmd, 'C:\\Downloads\\ReadEx-1.2.4-win-x64.exe');
+  assert.deepEqual(spawnedArgs, ['--updated', '/S', '--force-run']);
+  assert.equal(unrefCalled, true);
+
+  let openedPath = '';
+  const fallbackRes = await launchWindowsNsisInstaller('C:\\Downloads\\ReadEx-1.2.4-win-x64.exe', {
+    spawnImpl: () => {
+      const emitter = new EventEmitter();
+      queueMicrotask(() => emitter.emit('error', new Error('EACCES')));
+      return emitter;
+    },
+    shell: {
+      openPath: async (p: string) => {
+        openedPath = p;
+        return '';
+      },
+    },
+  });
+  assert.equal(fallbackRes.method, 'shell-open');
+  assert.equal(openedPath, 'C:\\Downloads\\ReadEx-1.2.4-win-x64.exe');
+});
+
+test('cleanupPendingInstaller removes downloaded installer after upgrade succeeds', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'readex-update-cleanup-'));
+  const installerPath = path.join(tmpDir, 'ReadEx-1.2.4-win-x64.exe');
+  await fs.writeFile(installerPath, 'fake-installer');
+
+  await recordPendingInstallerCleanup({ getPath: () => tmpDir }, installerPath, '1.2.4');
+
+  // Still on old version -> should NOT delete yet
+  const cleanedOld = await cleanupPendingInstaller({ getPath: () => tmpDir, getVersion: () => '1.2.3' });
+  assert.equal(cleanedOld, false);
+  await fs.access(installerPath);
+
+  // Relaunched on new version -> should delete installer and marker
+  const cleanedNew = await cleanupPendingInstaller({ getPath: () => tmpDir, getVersion: () => '1.2.4' });
+  assert.equal(cleanedNew, true);
+  await assert.rejects(() => fs.access(installerPath));
+
+  await fs.rm(tmpDir, { recursive: true, force: true });
 });
