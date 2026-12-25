@@ -30,6 +30,11 @@ function createSchema(db) {
       value_json TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS github_sync_settings (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS categories (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -413,6 +418,7 @@ function rowsByPaperId(rows) {
 function loadLibraryFromDb(db, appPaths, normalizeLibrary) {
   const settings = loadKeyValueTable(db, 'library_settings');
   const webdav = loadKeyValueTable(db, 'webdav_settings');
+  const githubSync = loadKeyValueTable(db, 'github_sync_settings');
   const categories = db.prepare(`
     SELECT
       id,
@@ -518,6 +524,7 @@ function loadLibraryFromDb(db, appPaths, normalizeLibrary) {
     version: 1,
     settings,
     webdav,
+    githubSync,
     categories,
     papers,
   }, appPaths);
@@ -534,6 +541,7 @@ function clearData(db) {
     'categories',
     'library_settings',
     'webdav_settings',
+    'github_sync_settings',
   ]) {
     db.prepare(`DELETE FROM ${table}`).run();
   }
@@ -679,6 +687,7 @@ function saveLibraryToDb(db, appPaths, normalizeLibrary, library) {
     clearData(db);
     saveKeyValueTable(db, 'library_settings', normalized.settings);
     saveKeyValueTable(db, 'webdav_settings', normalized.webdav);
+    saveKeyValueTable(db, 'github_sync_settings', normalized.githubSync);
     db.prepare(`
       INSERT INTO library_meta (key, value)
       VALUES ('initialized', '1'), ('version', '1')

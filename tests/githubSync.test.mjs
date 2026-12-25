@@ -1,0 +1,429 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const {
+  GithubSyncClient,
+  parseOwnerRepoInput,
+} = require('../electron/backend/githubSyncClient.cjs');
+const {
+  gitBlobSha,
+  mergeCategories,
+  mergeGraphRelations,
+  mergeNotes,
+  mergePapers,
+  pdfAssetName,
+  runGithubSync,
+} = require('../electron/backend/githubSync.cjs');
+
+test('parseOwnerRepoInput splits owner/repo and strips .git suffix', () => {
+  assert.deepEqual(parseOwnerRepoInput('ZX-Chan/readex-sync.git', ''), {
+    owner: 'ZX-Chan',
+    repo: 'readex-sync',
+  });
+  assert.deepEqual(parseOwnerRepoInput('@ZX-Chan', 'readex-sync'), {
+    owner: 'ZX-Chan',
+    repo: 'readex-sync',
+  });
+});
+
+test('gitBlobSha computes standard Git blob SHA-1', () => {
+  // Known git hash-object for "hello\n" is ce013625030ba8dba906f756967f9e9ca394464a
+  assert.equal(gitBlobSha('hello\n'), 'ce013625030ba8dba906f756967f9e9ca394464a');
+});
+
+test('mergePapers merges conflict-free across devices and preserves newer reading progress', () => {
+  const local = [
+    {
+      id: 'p1',
+      title: 'Local Old Title',
+      updatedAt: 100,
+      lastReadAt: 500,
+      readingProgress: 0.85,
+      attachments: [
+        {
+          id: 'att1',
+          paperId: 'p1',
+          fileName: 'p1.pdf',
+          storedPath: 'D:\\pdfs\\p1.pdf',
+          contentHash: 'abc123',
+          missing: false,
+        },
+      ],
+    },
+    {
+      id: 'p_local_only',
+      title: 'Local Paper',
+      updatedAt: 200,
+      attachments: [],
+    },
+  ];
+  const remote = [
+    {
+      id: 'p1',
+      title: 'Remote Newer Title',
+      updatedAt: 300,
+      lastReadAt: 200,
+      readingProgress: 0.4,
+      attachments: [
+        {
+          id: 'att1',
+          paperId: 'p1',
+          fileName: 'p1.pdf',
+          contentHash: 'abc123',
+          assetName: pdfAssetName('abc123'),
+        },
+      ],
+    },
+    {
+      id: 'p_remote_only',
+      title: 'Remote Paper',
+      updatedAt: 400,
+      attachments: [
+        {
+          id: 'att2',
+          paperId: 'p_remote_only',
+          fileName: 'remote.pdf',
+          contentHash: 'def456',
+        },
+      ],
+    },
+  ];
+
+  const result = mergePapers(local, remote);
+  assert.equal(result.papers.length, 3);
+  assert.equal(result.pulledCount, 1);
+  assert.equal(result.updatedLocalCount, 1);
+
+  const p1 = result.papers.find((p) => p.id === 'p1');
+  assert.equal(p1.title, 'Remote Newer Title');
+  assert.equal(p1.readingProgress, 0.85);
+  assert.equal(p1.attachments[0].storedPath, 'D:\\pdfs\\p1.pdf');
+  assert.equal(p1.attachments[0].missing, false);
+
+  const pRemote = result.papers.find((p) => p.id === 'p_remote_only');
+  assert.equal(pRemote.attachments[0].missing, true);
+});
+
+test('mergeNotes propagates soft-delete tombstones by updatedAt', () => {
+  const local = [
+    { id: 'n1', title: 'Draft', content: 'v1', updatedAt: 100, deletedAt: null },
+  ];
+  const remote = [
+    { id: 'n1', title: 'Draft', content: 'v1', updatedAt: 250, deletedAt: 250 },
+    { id: 'n2', title: 'From B', content: 'hello', updatedAt: 200, deletedAt: null },
+  ];
+  const merged = mergeNotes(local, remote);
+  assert.equal(merged.notes.length, 2);
+  assert.equal(merged.notes.find((n) => n.id === 'n1').deletedAt, 250);
+  assert.equal(merged.notes.find((n) => n.id === 'n2').title, 'From B');
+});
+
+test('mergeCategories and mergeGraphRelations merge by id and updatedAt', () => {
+  const cats = mergeCategories(
+    [{ id: 'c1', name: 'Old', updatedAt: 10, sortOrder: 1, isSystem: false }],
+    [
+      { id: 'c1', name: 'New', updatedAt: 20, sortOrder: 1, isSystem: false },
+      { id: 'c2', name: 'ML', updatedAt: 15, sortOrder: 2, isSystem: false },
+    ],
+  );
+  assert.equal(cats.length, 2);
+  assert.equal(cats.find((c) => c.id === 'c1').name, 'New');
+
+  const rels = mergeGraphRelations(
+    [{ id: 'r1', source: 'p1', target: 'p2', reason: 'old', updatedAt: 10 }],
+    [{ id: 'r1', source: 'p1', target: 'p2', reason: 'refined', updatedAt: 50 }],
+  );
+  assert.equal(rels.length, 1);
+  assert.equal(rels[0].reason, 'refined');
+});
+
+test('end-to-end two-device sync with mocked GitHub Git Data & Release Assets API', async () => {
+  // In-memory mock GitHub server state
+  const blobs = new Map();
+  const trees = new Map();
+  const commits = new Map();
+  let headCommitSha = null;
+  let release = null;
+  const releaseAssets = new Map();
+  let nextAssetId = 1;
+  let seq = 1;
+
+  const mockFetch = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    const u = new URL(url);
+    const pathname = u.pathname;
+
+    const jsonRes = (status, data) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      statusText: String(status),
+      text: async () => JSON.stringify(data),
+      json: async () => data,
+    });
+
+    // Repo info
+    if (method === 'GET' && pathname === '/repos/alice/readex-sync') {
+      return jsonRes(200, {
+        full_name: 'alice/readex-sync',
+        private: true,
+        default_branch: 'main',
+        permissions: { push: true },
+      });
+    }
+
+    // Bootstrap README on empty repo
+    if (method === 'PUT' && pathname === '/repos/alice/readex-sync/contents/README.md') {
+      const body = JSON.parse(init.body);
+      const text = Buffer.from(body.content, 'base64').toString('utf8');
+      const bSha = gitBlobSha(text);
+      blobs.set(bSha, text);
+      const tSha = `tree_${seq++}`;
+      trees.set(tSha, [{ path: 'README.md', type: 'blob', sha: bSha, size: text.length }]);
+      const cSha = `commit_${seq++}`;
+      commits.set(cSha, { sha: cSha, tree: { sha: tSha } });
+      headCommitSha = cSha;
+      return jsonRes(201, { commit: { sha: cSha } });
+    }
+
+    // Get branch ref
+    if (method === 'GET' && pathname === '/repos/alice/readex-sync/git/ref/heads/main') {
+      if (!headCommitSha) return jsonRes(404, { message: 'Not Found' });
+      return jsonRes(200, { object: { sha: headCommitSha } });
+    }
+
+    // Get commit
+    if (method === 'GET' && pathname.startsWith('/repos/alice/readex-sync/git/commits/')) {
+      const sha = pathname.split('/').pop();
+      return jsonRes(200, commits.get(sha));
+    }
+
+    // Get recursive tree
+    if (method === 'GET' && pathname.startsWith('/repos/alice/readex-sync/git/trees/')) {
+      const sha = pathname.split('/').pop();
+      return jsonRes(200, { tree: trees.get(sha) || [] });
+    }
+
+    // Get blob
+    if (method === 'GET' && pathname.startsWith('/repos/alice/readex-sync/git/blobs/')) {
+      const sha = pathname.split('/').pop();
+      const text = blobs.get(sha) || '';
+      return jsonRes(200, {
+        encoding: 'base64',
+        content: Buffer.from(text, 'utf8').toString('base64'),
+      });
+    }
+
+    // Create blob
+    if (method === 'POST' && pathname === '/repos/alice/readex-sync/git/blobs') {
+      const body = JSON.parse(init.body);
+      const text = Buffer.from(body.content, 'base64').toString('utf8');
+      const bSha = gitBlobSha(text);
+      blobs.set(bSha, text);
+      return jsonRes(201, { sha: bSha });
+    }
+
+    // Create tree
+    if (method === 'POST' && pathname === '/repos/alice/readex-sync/git/trees') {
+      const body = JSON.parse(init.body);
+      const baseEntries = new Map((trees.get(body.base_tree) || []).map((e) => [e.path, e]));
+      for (const entry of body.tree) {
+        if (entry.sha === null) baseEntries.delete(entry.path);
+        else baseEntries.set(entry.path, { path: entry.path, type: 'blob', sha: entry.sha, size: 10 });
+      }
+      const tSha = `tree_${seq++}`;
+      trees.set(tSha, Array.from(baseEntries.values()));
+      return jsonRes(201, { sha: tSha });
+    }
+
+    // Create commit
+    if (method === 'POST' && pathname === '/repos/alice/readex-sync/git/commits') {
+      const body = JSON.parse(init.body);
+      const cSha = `commit_${seq++}`;
+      commits.set(cSha, { sha: cSha, tree: { sha: body.tree }, message: body.message });
+      return jsonRes(201, { sha: cSha });
+    }
+
+    // Update ref
+    if (method === 'PATCH' && pathname === '/repos/alice/readex-sync/git/refs/heads/main') {
+      const body = JSON.parse(init.body);
+      headCommitSha = body.sha;
+      return jsonRes(200, { object: { sha: headCommitSha } });
+    }
+
+    // Release by tag
+    if (method === 'GET' && pathname === '/repos/alice/readex-sync/releases/tags/readex-blobs') {
+      if (!release) return jsonRes(404, { message: 'Not Found' });
+      return jsonRes(200, release);
+    }
+
+    // Create release
+    if (method === 'POST' && pathname === '/repos/alice/readex-sync/releases') {
+      release = {
+        id: 77,
+        tag_name: 'readex-blobs',
+        upload_url: `${u.origin}/uploads/repos/alice/readex-sync/releases/77/assets{?name,label}`,
+      };
+      return jsonRes(201, release);
+    }
+
+    // List release assets
+    if (method === 'GET' && pathname === '/repos/alice/readex-sync/releases/77/assets') {
+      return jsonRes(
+        200,
+        Array.from(releaseAssets.values()).map((a) => ({
+          id: a.id,
+          name: a.name,
+          size: a.bytes.length,
+          url: `${u.origin}/repos/alice/readex-sync/releases/assets/${a.id}`,
+        })),
+      );
+    }
+
+    // Upload release asset
+    if (method === 'POST' && pathname === '/uploads/repos/alice/readex-sync/releases/77/assets') {
+      const name = u.searchParams.get('name');
+      const assetId = nextAssetId++;
+      const bytes = Buffer.from(init.body);
+      releaseAssets.set(assetId, { id: assetId, name, bytes });
+      return jsonRes(201, { id: assetId, name, size: bytes.length });
+    }
+
+    // Download release asset
+    if (method === 'GET' && pathname.startsWith('/repos/alice/readex-sync/releases/assets/')) {
+      const assetId = Number(pathname.split('/').pop());
+      const asset = releaseAssets.get(assetId);
+      if (!asset) return jsonRes(404, { message: 'Not Found' });
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => asset.bytes.buffer.slice(asset.bytes.byteOffset, asset.bytes.byteOffset + asset.bytes.byteLength),
+      };
+    }
+
+    return jsonRes(404, { message: `Unhandled mock route: ${method} ${pathname}` });
+  };
+
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'readex-gh-sync-'));
+  const dirA = path.join(tmpRoot, 'deviceA');
+  const dirB = path.join(tmpRoot, 'deviceB');
+  await fs.mkdir(dirA, { recursive: true });
+  await fs.mkdir(dirB, { recursive: true });
+
+  const pdfPathA = path.join(dirA, 'paper1.pdf');
+  const pdfContent = Buffer.from('%PDF-1.4 mock paper content for sync test');
+  await fs.writeFile(pdfPathA, pdfContent);
+
+  function createFakeContext(baseDir, initialPapers, initialNotes) {
+    let library = {
+      settings: { storageDir: path.join(baseDir, 'storage') },
+      githubSync: {
+        enabled: true,
+        owner: 'alice',
+        repo: 'readex-sync',
+        branch: 'main',
+        token: 'ghp_test',
+        releaseTag: 'readex-blobs',
+        includePdfs: true,
+        includeDerived: false,
+      },
+      categories: [{ id: 'cat_fv', name: 'Formal Verification', updatedAt: 100, sortOrder: 1, isSystem: false }],
+      papers: initialPapers,
+    };
+    let notes = initialNotes.slice();
+    return {
+      appPaths: { dataDir: baseDir },
+      store: {
+        load: () => library,
+        save: async (next) => {
+          library = next;
+        },
+      },
+      noteStore: {
+        listNotes: () => notes.slice(),
+        upsertSyncedNotes: (incoming) => {
+          const map = new Map(notes.map((n) => [n.id, n]));
+          for (const item of incoming) map.set(item.id, item);
+          notes = Array.from(map.values());
+          return incoming.length;
+        },
+      },
+    };
+  }
+
+  const ctxA = createFakeContext(
+    dirA,
+    [
+      {
+        id: 'paper_1',
+        title: 'VST Formal Verification',
+        updatedAt: 1000,
+        readingProgress: 0.5,
+        lastReadAt: 1000,
+        attachments: [
+          {
+            id: 'att_1',
+            paperId: 'paper_1',
+            kind: 'pdf',
+            fileName: 'paper1.pdf',
+            storedPath: pdfPathA,
+            mimeType: 'application/pdf',
+            fileSize: pdfContent.length,
+            contentHash: '',
+            createdAt: 1000,
+            missing: false,
+          },
+        ],
+      },
+    ],
+    [{ id: 'note_1', paperId: 'paper_1', title: 'Note A', content: 'Proof sketch', updatedAt: 1000, deletedAt: null }],
+  );
+
+  const client = new GithubSyncClient({
+    owner: 'alice',
+    repo: 'readex-sync',
+    branch: 'main',
+    token: 'ghp_test',
+    apiBase: 'http://mock.local',
+    fetchImpl: mockFetch,
+  });
+
+  // 1. Device A syncs to empty repo
+  const resA1 = await runGithubSync(ctxA, client, { mode: 'sync' });
+  assert.equal(resA1.ok, true);
+  assert.equal(resA1.pdfUploaded, 1);
+  assert.ok(resA1.pushedFilesCount >= 4);
+
+  // 2. Device B (fresh machine) syncs -> pulls paper_1, note_1, and downloads PDF from Release Assets
+  const ctxB = createFakeContext(dirB, [], []);
+  const resB1 = await runGithubSync(ctxB, client, { mode: 'sync' });
+  assert.equal(resB1.ok, true);
+  assert.equal(resB1.papersPulled, 1);
+  assert.equal(resB1.notesPulled, 1);
+  assert.equal(resB1.pdfDownloaded, 1);
+  assert.equal(resB1.pdfUploaded, 0);
+
+  const pulledPaperB = ctxB.store.load().papers[0];
+  assert.equal(pulledPaperB.title, 'VST Formal Verification');
+  assert.equal(pulledPaperB.attachments[0].missing, false);
+  const downloadedBytes = await fs.readFile(pulledPaperB.attachments[0].storedPath);
+  assert.deepEqual(downloadedBytes, pdfContent);
+
+  // 3. Device B edits note_1 and syncs -> Device A pulls updated note without re-uploading PDF
+  ctxB.noteStore.upsertSyncedNotes([
+    { id: 'note_1', paperId: 'paper_1', title: 'Note A (Edited on B)', content: 'Updated proof', updatedAt: 2000, deletedAt: null },
+  ]);
+  const resB2 = await runGithubSync(ctxB, client, { mode: 'sync' });
+  assert.equal(resB2.pdfUploaded, 0);
+  assert.equal(resB2.pdfSkipped, 1);
+
+  const resA2 = await runGithubSync(ctxA, client, { mode: 'sync' });
+  assert.equal(resA2.notesUpdated, 1);
+  assert.equal(ctxA.noteStore.listNotes()[0].title, 'Note A (Edited on B)');
+
+  await fs.rm(tmpRoot, { recursive: true, force: true });
+});

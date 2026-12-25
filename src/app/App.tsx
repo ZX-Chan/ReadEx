@@ -44,6 +44,7 @@ import { getCurrentWindow } from '../platform/electron/window';
 import { useThemeStore } from '../stores/useThemeStore';
 import { HOME_TAB_ID, useTabsStore } from '../stores/useTabsStore';
 import { loadSettings, SETTINGS_UPDATED_EVENT } from '../features/reader/readerShared';
+import { getGithubSyncSettings, runGithubSync } from '../services/githubSync';
 import type { NavLayout } from '../types/reader';
 
 type AppWorkspaceKey = 'library' | 'agent' | 'notes' | 'review' | 'graph';
@@ -200,6 +201,47 @@ function App() {
       return next;
     });
   }, [activeWorkspace]);
+
+  useEffect(() => {
+    let disposed = false;
+    let intervalId: number | null = null;
+    let running = false;
+
+    const triggerBackgroundSync = async () => {
+      if (disposed || running) return;
+      running = true;
+      try {
+        await runGithubSync('sync');
+      } catch (error) {
+        console.warn('[readex] Background GitHub sync failed:', error);
+      } finally {
+        running = false;
+      }
+    };
+
+    void getGithubSyncSettings()
+      .then((cfg) => {
+        if (disposed || !cfg.enabled || !cfg.owner || !cfg.repo || !cfg.tokenConfigured) {
+          return;
+        }
+        if (cfg.autoSyncOnStartup) {
+          window.setTimeout(() => {
+            void triggerBackgroundSync();
+          }, 2500);
+        }
+        if (cfg.autoSyncIntervalMinutes > 0) {
+          intervalId = window.setInterval(() => {
+            void triggerBackgroundSync();
+          }, cfg.autoSyncIntervalMinutes * 60 * 1000);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      if (intervalId !== null) window.clearInterval(intervalId);
+    };
+  }, []);
 
   useEffect(() => {
     const handleGlobalKeyDown = (event: KeyboardEvent) => {

@@ -1,0 +1,668 @@
+const crypto = require('node:crypto');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const {
+  cleanString,
+  hashFile,
+  pathExists,
+  readJson,
+  safeFileName,
+  writeJsonSync,
+} = require('./utils.cjs');
+
+const SYNC_SCHEMA_VERSION = 1;
+const SYNC_ROOT = 'readex-sync';
+const MANIFEST_PATH = `${SYNC_ROOT}/manifest.json`;
+const CATEGORIES_PATH = `${SYNC_ROOT}/categories.json`;
+const GRAPH_RELATIONS_PATH = `${SYNC_ROOT}/graph-relations.json`;
+const PAPERS_PREFIX = `${SYNC_ROOT}/papers/`;
+const NOTES_PREFIX = `${SYNC_ROOT}/notes/`;
+const DERIVED_PREFIX = `${SYNC_ROOT}/derived/`;
+const RELATION_STORE_FILE = 'paperquay-knowledge-graph-relations.json';
+
+function gitBlobSha(contentUtf8) {
+  const buf = Buffer.from(String(contentUtf8 ?? ''), 'utf8');
+  const header = Buffer.from(`blob ${buf.length}\0`, 'utf8');
+  return crypto.createHash('sha1').update(header).update(buf).digest('hex');
+}
+
+function stableJson(value) {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+function pdfAssetName(contentHash) {
+  return `pdf-${cleanString(contentHash).toLowerCase()}.pdf`;
+}
+
+function sanitizeEntitySegment(idValue) {
+  return encodeURIComponent(cleanString(idValue)).replace(/%/g, '_');
+}
+
+function toPortableAttachment(attachment) {
+  return {
+    id: cleanString(attachment.id),
+    paperId: cleanString(attachment.paperId),
+    kind: cleanString(attachment.kind) || 'pdf',
+    relativePath: cleanString(attachment.relativePath),
+    fileName: cleanString(attachment.fileName) || 'document.pdf',
+    mimeType: cleanString(attachment.mimeType) || 'application/pdf',
+    fileSize: Number(attachment.fileSize) || 0,
+    contentHash: cleanString(attachment.contentHash),
+    createdAt: Number(attachment.createdAt) || 0,
+    assetName: attachment.contentHash ? pdfAssetName(attachment.contentHash) : '',
+  };
+}
+
+function toPortablePaper(paper) {
+  return {
+    id: cleanString(paper.id),
+    title: String(paper.title ?? ''),
+    translatedTitle: paper.translatedTitle ?? null,
+    year: paper.year ?? null,
+    publication: paper.publication ?? null,
+    doi: paper.doi ?? null,
+    url: paper.url ?? null,
+    abstractText: paper.abstractText ?? null,
+    importedAt: Number(paper.importedAt) || 0,
+    updatedAt: Number(paper.updatedAt) || 0,
+    lastReadAt: paper.lastReadAt != null ? Number(paper.lastReadAt) : null,
+    readingProgress: Number(paper.readingProgress) || 0,
+    isFavorite: Boolean(paper.isFavorite),
+    userNote: paper.userNote ?? null,
+    aiSummary: paper.aiSummary ?? null,
+    citation: paper.citation ?? null,
+    source: cleanString(paper.source) || 'local',
+    sortOrder: Number(paper.sortOrder) || 0,
+    keywords: Array.isArray(paper.keywords) ? paper.keywords : [],
+    authors: Array.isArray(paper.authors) ? paper.authors : [],
+    tags: Array.isArray(paper.tags) ? paper.tags : [],
+    categoryIds: Array.isArray(paper.categoryIds) ? paper.categoryIds : [],
+    attachments: Array.isArray(paper.attachments)
+      ? paper.attachments.map(toPortableAttachment)
+      : [],
+  };
+}
+
+function mergeCategories(localCategories = [], remoteCategories = []) {
+  const map = new Map();
+  for (const cat of localCategories) {
+    if (cat?.id) map.set(cat.id, cat);
+  }
+  for (const remote of remoteCategories) {
+    if (!remote?.id) continue;
+    const local = map.get(remote.id);
+    if (!local) {
+      map.set(remote.id, { ...remote, paperCount: 0 });
+      continue;
+    }
+    const localTs = Number(local.updatedAt) || 0;
+    const remoteTs = Number(remote.updatedAt) || 0;
+    if (remoteTs > localTs) {
+      map.set(remote.id, { ...local, ...remote, paperCount: 0 });
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    if (Boolean(a.isSystem) !== Boolean(b.isSystem)) return a.isSystem ? -1 : 1;
+    return (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
+  });
+}
+
+function mergeAttachments(localAttachments = [], remoteAttachments = []) {
+  const byId = new Map();
+  const byHash = new Map();
+
+  for (const att of localAttachments) {
+    if (!att?.id) continue;
+    byId.set(att.id, att);
+    if (att.contentHash) byHash.set(att.contentHash, att);
+  }
+
+  for (const remote of remoteAttachments) {
+    if (!remote?.id) continue;
+    const existing = byId.get(remote.id) || (remote.contentHash ? byHash.get(remote.contentHash) : null);
+    if (existing) {
+      byId.set(existing.id, {
+        ...remote,
+        ...existing,
+        contentHash: existing.contentHash || remote.contentHash || '',
+        fileSize: existing.fileSize || remote.fileSize || 0,
+        storedPath: existing.storedPath || '',
+        originalPath: existing.originalPath || null,
+        missing: existing.storedPath ? Boolean(existing.missing) : true,
+      });
+    } else {
+      byId.set(remote.id, {
+        ...remote,
+        originalPath: null,
+        storedPath: '',
+        missing: true,
+      });
+    }
+  }
+
+  return Array.from(byId.values());
+}
+
+function mergePaperPair(local, remote) {
+  const localTs = Number(local.updatedAt) || 0;
+  const remoteTs = Number(remote.updatedAt) || 0;
+  const winner = remoteTs > localTs ? remote : local;
+  const loser = remoteTs > localTs ? local : remote;
+
+  const localReadTs = Number(local.lastReadAt) || 0;
+  const remoteReadTs = Number(remote.lastReadAt) || 0;
+  const readWinner = remoteReadTs > localReadTs ? remote : local;
+
+  return {
+    ...loser,
+    ...winner,
+    lastReadAt: readWinner.lastReadAt ?? winner.lastReadAt ?? null,
+    readingProgress:
+      remoteReadTs > localReadTs
+        ? Number(remote.readingProgress) || 0
+        : Math.max(Number(local.readingProgress) || 0, Number(remote.readingProgress) || 0),
+    attachments: mergeAttachments(local.attachments, remote.attachments),
+  };
+}
+
+function mergePapers(localPapers = [], remotePapers = []) {
+  const map = new Map();
+  let pulledCount = 0;
+  let updatedLocalCount = 0;
+
+  for (const paper of localPapers) {
+    if (paper?.id) map.set(paper.id, paper);
+  }
+
+  for (const remote of remotePapers) {
+    if (!remote?.id) continue;
+    const local = map.get(remote.id);
+    if (!local) {
+      map.set(remote.id, {
+        ...remote,
+        attachments: mergeAttachments([], remote.attachments),
+      });
+      pulledCount += 1;
+      continue;
+    }
+    const localTs = Number(local.updatedAt) || 0;
+    const remoteTs = Number(remote.updatedAt) || 0;
+    const merged = mergePaperPair(local, remote);
+    if (remoteTs > localTs) {
+      updatedLocalCount += 1;
+    }
+    map.set(remote.id, merged);
+  }
+
+  return {
+    papers: Array.from(map.values()),
+    pulledCount,
+    updatedLocalCount,
+  };
+}
+
+function mergeNotes(localNotes = [], remoteNotes = []) {
+  const map = new Map();
+  let pulledCount = 0;
+  let updatedLocalCount = 0;
+
+  for (const note of localNotes) {
+    if (note?.id) map.set(note.id, note);
+  }
+
+  for (const remote of remoteNotes) {
+    if (!remote?.id) continue;
+    const local = map.get(remote.id);
+    if (!local) {
+      map.set(remote.id, remote);
+      pulledCount += 1;
+      continue;
+    }
+    const localTs = Number(local.updatedAt) || 0;
+    const remoteTs = Number(remote.updatedAt) || 0;
+    if (remoteTs > localTs) {
+      map.set(remote.id, remote);
+      updatedLocalCount += 1;
+    }
+  }
+
+  return {
+    notes: Array.from(map.values()),
+    pulledCount,
+    updatedLocalCount,
+  };
+}
+
+function mergeGraphRelations(localRelations = [], remoteRelations = []) {
+  const map = new Map();
+  for (const rel of localRelations) {
+    if (rel?.id) map.set(rel.id, rel);
+  }
+  for (const remote of remoteRelations) {
+    if (!remote?.id) continue;
+    const local = map.get(remote.id);
+    if (!local) {
+      map.set(remote.id, remote);
+      continue;
+    }
+    const localTs = Number(local.updatedAt || local.createdAt) || 0;
+    const remoteTs = Number(remote.updatedAt || remote.createdAt) || 0;
+    if (remoteTs > localTs) {
+      map.set(remote.id, remote);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function loadLocalGraphRelations(appPaths) {
+  const filePath = path.join(appPaths.dataDir, RELATION_STORE_FILE);
+  const raw = readJson(filePath, null);
+  if (Array.isArray(raw)) return raw;
+  if (raw && Array.isArray(raw.relations)) return raw.relations;
+  return [];
+}
+
+function saveLocalGraphRelations(appPaths, relations) {
+  const filePath = path.join(appPaths.dataDir, RELATION_STORE_FILE);
+  writeJsonSync(filePath, {
+    version: 1,
+    updatedAt: Date.now(),
+    relations,
+  });
+}
+
+async function ensureLocalAttachmentHashes(library) {
+  let dirty = false;
+  for (const paper of library.papers) {
+    for (const att of paper.attachments ?? []) {
+      if (!att.storedPath) continue;
+      const exists = await pathExists(att.storedPath);
+      if (!exists) {
+        if (!att.missing) {
+          att.missing = true;
+          dirty = true;
+        }
+        continue;
+      }
+      if (att.missing) {
+        att.missing = false;
+        dirty = true;
+      }
+      if (!att.contentHash) {
+        try {
+          att.contentHash = await hashFile(att.storedPath);
+          const stat = await fsp.stat(att.storedPath);
+          att.fileSize = stat.size;
+          dirty = true;
+        } catch {
+          // Ignore unreadable files
+        }
+      }
+    }
+  }
+  return dirty;
+}
+
+async function collectLocalDerivedJsonFiles(storageDir) {
+  const results = [];
+  if (!storageDir || !(await pathExists(storageDir))) return results;
+
+  async function walk(dir, depth = 0) {
+    if (depth > 4) return;
+    let entries = [];
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath, depth + 1);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.json')) {
+        const rel = path.relative(storageDir, fullPath).replace(/\\/g, '/');
+        if (rel.includes('/translations/') || rel.includes('/summaries/') || rel.startsWith('translations/') || rel.startsWith('summaries/')) {
+          try {
+            const stat = await fsp.stat(fullPath);
+            if (stat.size <= 2 * 1024 * 1024) {
+              const content = await fsp.readFile(fullPath, 'utf8');
+              results.push({
+                relativePath: rel,
+                remotePath: `${DERIVED_PREFIX}${rel}`,
+                content,
+              });
+            }
+          } catch {
+            // Skip unreadable derived cache
+          }
+        }
+      }
+    }
+  }
+
+  await walk(storageDir, 0);
+  return results;
+}
+
+function buildSyncedPdfTargetPath(storageDir, paper, attachment) {
+  const syncedRoot = path.join(storageDir, 'synced-pdfs');
+  const rawName = safeFileName(attachment.fileName || `${paper.title || paper.id}.pdf`, 'document.pdf');
+  const hashSuffix = cleanString(attachment.contentHash).slice(0, 8);
+  const ext = path.extname(rawName) || '.pdf';
+  const base = rawName.slice(0, rawName.length - ext.length) || 'document';
+  const finalName = hashSuffix ? `${base}_${hashSuffix}${ext}` : rawName;
+  return path.join(syncedRoot, finalName);
+}
+
+async function runGithubSync(context, client, options = {}) {
+  const { store, noteStore, appPaths } = context;
+  const mode = options.mode === 'pull' || options.mode === 'push' ? options.mode : 'sync';
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+
+  const emit = (phase, message, completed = 0, total = 0) => {
+    onProgress({
+      phase,
+      message,
+      completed,
+      total,
+      mode,
+      timestamp: Date.now(),
+    });
+  };
+
+  const library = store.load();
+  const syncConfig = library.githubSync || {};
+  const includePdfs = syncConfig.includePdfs !== false;
+  const includeDerived = syncConfig.includeDerived !== false;
+  const storageDir = cleanString(library.settings?.storageDir) || path.join(appPaths.dataDir, 'paperquay-data');
+
+  emit('prepare', '正在扫描本地文献、笔记与附件校验和…');
+  await ensureLocalAttachmentHashes(library);
+  const localNotes = noteStore.listNotes({ includeDeleted: true, limit: 5000 });
+  const localGraphRelations = loadLocalGraphRelations(appPaths);
+
+  emit('fetch-tree', '正在读取 GitHub 远程仓库索引…');
+  const head = await client.getBranchHead();
+  const remoteTree = head?.treeSha ? await client.getTreeMap(head.treeSha) : new Map();
+
+  let remoteCategories = [];
+  const remotePapers = [];
+  const remoteNotes = [];
+  let remoteGraphRelations = [];
+  const remoteDerivedEntries = [];
+
+  if (mode !== 'push' && remoteTree.size > 0) {
+    const entriesToFetch = [];
+    if (remoteTree.has(CATEGORIES_PATH)) {
+      entriesToFetch.push({ kind: 'categories', entry: remoteTree.get(CATEGORIES_PATH) });
+    }
+    if (remoteTree.has(GRAPH_RELATIONS_PATH)) {
+      entriesToFetch.push({ kind: 'graph', entry: remoteTree.get(GRAPH_RELATIONS_PATH) });
+    }
+    for (const [remotePath, entry] of remoteTree.entries()) {
+      if (remotePath.startsWith(PAPERS_PREFIX) && remotePath.endsWith('.json')) {
+        entriesToFetch.push({ kind: 'paper', entry });
+      } else if (remotePath.startsWith(NOTES_PREFIX) && remotePath.endsWith('.json')) {
+        entriesToFetch.push({ kind: 'note', entry });
+      } else if (includeDerived && remotePath.startsWith(DERIVED_PREFIX) && remotePath.endsWith('.json')) {
+        remoteDerivedEntries.push(entry);
+      }
+    }
+
+    let fetched = 0;
+    const totalFetch = entriesToFetch.length;
+    for (const item of entriesToFetch) {
+      fetched += 1;
+      if (fetched === 1 || fetched === totalFetch || fetched % 5 === 0) {
+        emit('pull-entities', `正在拉取远端数据 (${fetched}/${totalFetch})…`, fetched, totalFetch);
+      }
+      try {
+        const text = await client.getBlobText(item.entry.sha);
+        const parsed = JSON.parse(text);
+        if (item.kind === 'categories' && Array.isArray(parsed)) {
+          remoteCategories = parsed;
+        } else if (item.kind === 'graph' && Array.isArray(parsed)) {
+          remoteGraphRelations = parsed;
+        } else if (item.kind === 'paper' && parsed?.id) {
+          remotePapers.push(parsed);
+        } else if (item.kind === 'note' && parsed?.id) {
+          remoteNotes.push(parsed);
+        }
+      } catch {
+        // Ignore corrupted remote JSON files without aborting sync
+      }
+    }
+  }
+
+  emit('merge', '正在合并多端文献、笔记与图谱关系…');
+  const mergedCategories = mode === 'push'
+    ? library.categories
+    : mergeCategories(library.categories, remoteCategories);
+  const paperMerge = mode === 'push'
+    ? { papers: library.papers, pulledCount: 0, updatedLocalCount: 0 }
+    : mergePapers(library.papers, remotePapers);
+  const noteMerge = mode === 'push'
+    ? { notes: localNotes, pulledCount: 0, updatedLocalCount: 0 }
+    : mergeNotes(localNotes, remoteNotes);
+  const mergedGraphRelations = mode === 'push'
+    ? localGraphRelations
+    : mergeGraphRelations(localGraphRelations, remoteGraphRelations);
+
+  // Pull missing derived JSON caches if enabled
+  let derivedDownloaded = 0;
+  if (mode !== 'push' && includeDerived && remoteDerivedEntries.length > 0) {
+    for (const entry of remoteDerivedEntries) {
+      const rel = entry.path.slice(DERIVED_PREFIX.length);
+      if (!rel || rel.includes('..')) continue;
+      const targetPath = path.resolve(storageDir, rel);
+      if (!targetPath.startsWith(path.resolve(storageDir))) continue;
+      if (!(await pathExists(targetPath))) {
+        try {
+          const text = await client.getBlobText(entry.sha);
+          await fsp.mkdir(path.dirname(targetPath), { recursive: true });
+          await fsp.writeFile(targetPath, text, 'utf8');
+          derivedDownloaded += 1;
+        } catch {
+          // Best-effort derived cache restore
+        }
+      }
+    }
+  }
+
+  // Handle PDF binaries via GitHub Release Assets
+  let pdfUploaded = 0;
+  let pdfDownloaded = 0;
+  let pdfSkipped = 0;
+  const warnings = [];
+
+  if (includePdfs) {
+    const needDownload = [];
+    const needUpload = [];
+
+    for (const paper of paperMerge.papers) {
+      for (const att of paper.attachments ?? []) {
+        if (!att.contentHash) continue;
+        const assetName = pdfAssetName(att.contentHash);
+        const hasLocal = att.storedPath && (await pathExists(att.storedPath));
+        if (!hasLocal && mode !== 'push') {
+          needDownload.push({ paper, att, assetName });
+        } else if (hasLocal && mode !== 'pull') {
+          needUpload.push({ paper, att, assetName });
+        }
+      }
+    }
+
+    if (needDownload.length > 0 || needUpload.length > 0) {
+      emit('release', '正在连接 GitHub Release Assets (PDF 存储)…');
+      const release = await client.ensureBlobRelease();
+      const assets = await client.listReleaseAssets(release.id);
+
+      // Download missing PDFs
+      for (let i = 0; i < needDownload.length; i += 1) {
+        const { paper, att, assetName } = needDownload[i];
+        const remoteAsset = assets.get(assetName);
+        if (!remoteAsset) continue;
+        emit('download-pdf', `正在下载缺失 PDF (${i + 1}/${needDownload.length}): ${att.fileName}`, i + 1, needDownload.length);
+        try {
+          const bytes = await client.downloadReleaseAsset(remoteAsset.id);
+          const targetPath = buildSyncedPdfTargetPath(storageDir, paper, att);
+          await fsp.mkdir(path.dirname(targetPath), { recursive: true });
+          await fsp.writeFile(targetPath, bytes);
+          att.storedPath = targetPath;
+          att.relativePath = path.relative(storageDir, targetPath).replace(/\\/g, '/');
+          att.fileSize = bytes.length;
+          att.missing = false;
+          pdfDownloaded += 1;
+        } catch (error) {
+          warnings.push(`下载 PDF 失败 (${att.fileName}): ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+
+      // Upload new PDFs (content-hash deduplicated)
+      const uploadedHashesThisRun = new Set();
+      for (let i = 0; i < needUpload.length; i += 1) {
+        const { att, assetName } = needUpload[i];
+        if (assets.has(assetName) || uploadedHashesThisRun.has(assetName)) {
+          pdfSkipped += 1;
+          continue;
+        }
+        emit('upload-pdf', `正在上传新 PDF (${i + 1}/${needUpload.length}): ${att.fileName}`, i + 1, needUpload.length);
+        try {
+          const bytes = await fsp.readFile(att.storedPath);
+          await client.uploadReleaseAsset(release.upload_url, assetName, bytes);
+          uploadedHashesThisRun.add(assetName);
+          pdfUploaded += 1;
+        } catch (error) {
+          warnings.push(`上传 PDF 失败 (${att.fileName}): ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+  }
+
+  // Apply merged state locally when pulling or two-way syncing
+  if (mode !== 'push') {
+    emit('apply-local', '正在写入本地文献库与笔记…');
+    library.categories = mergedCategories;
+    library.papers = paperMerge.papers;
+    await store.save(library);
+
+    if (noteMerge.pulledCount > 0 || noteMerge.updatedLocalCount > 0) {
+      noteStore.upsertSyncedNotes(noteMerge.notes);
+    }
+
+    if (mergedGraphRelations.length > 0) {
+      saveLocalGraphRelations(appPaths, mergedGraphRelations);
+    }
+  }
+
+  // Push changed text files to GitHub in 1 atomic commit
+  let commitSha = head?.commitSha || '';
+  let pushedFilesCount = 0;
+
+  if (mode !== 'pull') {
+    emit('push-tree', '正在计算增量变更并提交到 GitHub…');
+    const desiredFiles = new Map();
+    desiredFiles.set(CATEGORIES_PATH, stableJson(mergedCategories));
+    desiredFiles.set(GRAPH_RELATIONS_PATH, stableJson(mergedGraphRelations));
+
+    for (const paper of paperMerge.papers) {
+      const pPath = `${PAPERS_PREFIX}${sanitizeEntitySegment(paper.id)}.json`;
+      desiredFiles.set(pPath, stableJson(toPortablePaper(paper)));
+    }
+
+    for (const note of noteMerge.notes) {
+      const nPath = `${NOTES_PREFIX}${sanitizeEntitySegment(note.id)}.json`;
+      desiredFiles.set(nPath, stableJson(note));
+    }
+
+    if (includeDerived) {
+      const derivedFiles = await collectLocalDerivedJsonFiles(storageDir);
+      for (const df of derivedFiles) {
+        desiredFiles.set(df.remotePath, df.content);
+      }
+    }
+
+    const upserts = [];
+    for (const [remotePath, content] of desiredFiles.entries()) {
+      const existing = remoteTree.get(remotePath);
+      const nextSha = gitBlobSha(content);
+      if (!existing || existing.sha !== nextSha) {
+        upserts.push({ path: remotePath, content });
+      }
+    }
+
+    if (upserts.length > 0 || !remoteTree.has(MANIFEST_PATH)) {
+      const manifest = {
+        schemaVersion: SYNC_SCHEMA_VERSION,
+        app: 'ReadEx',
+        syncedAt: new Date().toISOString(),
+        counts: {
+          categories: mergedCategories.length,
+          papers: paperMerge.papers.length,
+          notes: noteMerge.notes.length,
+          graphRelations: mergedGraphRelations.length,
+        },
+      };
+      upserts.push({ path: MANIFEST_PATH, content: stableJson(manifest) });
+
+      const commitRes = await client.commitFiles({
+        upserts,
+        deletes: [],
+        message: `chore(readex-sync): sync ${paperMerge.papers.length} papers & ${noteMerge.notes.length} notes`,
+      });
+      commitSha = commitRes.commitSha || commitSha;
+      pushedFilesCount = upserts.length;
+    }
+  }
+
+  const finishedAtMs = Date.now();
+  const summaryMessage =
+    mode === 'pull'
+      ? `拉取完成：新增 ${paperMerge.pulledCount} 篇文献、更新 ${paperMerge.updatedLocalCount} 篇，笔记新增/更新 ${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条，下载 ${pdfDownloaded} 份 PDF。`
+      : mode === 'push'
+        ? `推送完成：提交 ${pushedFilesCount} 个变更文件，上传 ${pdfUploaded} 份新 PDF（跳过 ${pdfSkipped} 份已存在）。`
+        : `双向同步完成：拉取 ${paperMerge.pulledCount + paperMerge.updatedLocalCount} 篇文献、${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条笔记，提交 ${pushedFilesCount} 个文件，PDF 上传 ${pdfUploaded} / 下载 ${pdfDownloaded}。`;
+
+  // Persist sync status metadata locally
+  const freshLibrary = store.load();
+  freshLibrary.githubSync = {
+    ...freshLibrary.githubSync,
+    lastSyncedAtMs: finishedAtMs,
+    lastSyncStatus: warnings.length > 0 ? 'warning' : 'success',
+    lastSyncMessage: summaryMessage,
+    lastCommitSha: commitSha,
+  };
+  await store.save(freshLibrary);
+
+  emit('done', summaryMessage, 1, 1);
+
+  return {
+    ok: true,
+    mode,
+    syncedAtMs: finishedAtMs,
+    commitSha,
+    papersPulled: paperMerge.pulledCount,
+    papersUpdated: paperMerge.updatedLocalCount,
+    notesPulled: noteMerge.pulledCount,
+    notesUpdated: noteMerge.updatedLocalCount,
+    graphRelationsCount: mergedGraphRelations.length,
+    pushedFilesCount,
+    pdfUploaded,
+    pdfDownloaded,
+    pdfSkipped,
+    derivedDownloaded,
+    warnings,
+    message: summaryMessage,
+  };
+}
+
+module.exports = {
+  gitBlobSha,
+  mergeCategories,
+  mergeGraphRelations,
+  mergeNotes,
+  mergePapers,
+  pdfAssetName,
+  runGithubSync,
+  toPortablePaper,
+};

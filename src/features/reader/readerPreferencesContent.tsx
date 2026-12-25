@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Database,
   FolderOpen,
   GripVertical,
@@ -50,6 +51,7 @@ import {
   SettingsSelect,
 } from './readerPreferencesPrimitives';
 import { ReaderPreferencesModelsSection } from './readerPreferencesModelsSection';
+import { ReaderPreferencesSyncSection } from './readerPreferencesSyncSection';
 import type {
   ReaderPreferencesLocalizer,
   ReaderPreferencesSectionDescriptor,
@@ -147,6 +149,12 @@ export function buildReaderPreferencesSections(
       title: l('文库与 Zotero', 'Library & Zotero'),
       description: l('Zotero、本地路径和 PDF 来源', 'Zotero, local paths, and PDF sources'),
       icon: <Library className="h-4 w-4" strokeWidth={1.8} />,
+    },
+    {
+      key: 'sync',
+      title: l('云同步 (GitHub)', 'Cloud Sync (GitHub)'),
+      description: l('多机同步文献、笔记、图谱与 PDF', 'Multi-device sync via GitHub private repo'),
+      icon: <Cloud className="h-4 w-4" strokeWidth={1.8} />,
     },
     {
       key: 'translation',
@@ -1626,6 +1634,8 @@ export function ReaderPreferencesContent({
           </CollapsiblePrefsGroup>
         </>
       ) : null}
+
+      {activeSection === 'sync' ? <ReaderPreferencesSyncSection l={l} /> : null}
 
       <ReaderPreferencesModelsSection
         active={activeSection === 'models'}

@@ -26,6 +26,7 @@ function normalizePreferencesSection(section: PreferencesSectionKey | undefined)
 const SECTION_KEYWORDS: Partial<Record<PreferencesSectionKey, string>> = {
   general: '风格 主题 深色 浅色 字体 字号 语言 阴影 反色 动画 代理 theme style font size language proxy dark invert animation precision editorial',
   library: '文库 存储 文件夹 zotero openalex 显示项 自定义 列 顺序 横向滚动 筛选 library storage column custom field filter order',
+  sync: '同步 云同步 多机 github 仓库 token pat 备份 release assets sync cloud backup',
   translation: '翻译 划词 标题 微软 openai translate selection microsoft',
   models: '模型 api key baseurl preset 预设 openai deepseek claude gemini model',
   summaryQa: '概览 问答 buddy 提示词 prompt 思考 推理 summary qa reasoning',
@@ -103,7 +104,7 @@ export default function ReaderPreferencesWindow({
   const activeSectionMeta = sections.find((section) => section.key === activeSection);
   const groupedSections: Array<{ group: string; keys: PreferencesSectionKey[] }> = [
     { group: l('外观与环境', 'APPEARANCE'), keys: ['general'] },
-    { group: l('文库与数据', 'LIBRARY'), keys: ['library'] },
+    { group: l('文库与数据', 'LIBRARY'), keys: ['library', 'sync'] },
     { group: l('AI 与阅读', 'AI & READING'), keys: ['models', 'translation', 'summaryQa'] },
   ];
 
