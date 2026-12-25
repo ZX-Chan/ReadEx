@@ -601,11 +601,21 @@ export function ReaderPreferencesSyncSection({ l }: ReaderPreferencesSyncSection
             {runResult?.message || config?.lastSyncMessage}
           </p>
           {runResult?.warnings && runResult.warnings.length > 0 ? (
-            <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[11.5px] text-amber-600 dark:text-amber-400">
-              {runResult.warnings.slice(0, 5).map((warning, idx) => (
-                <li key={idx}>{warning}</li>
-              ))}
-            </ul>
+            <div className="mt-2 space-y-1">
+              <ul className="list-disc space-y-0.5 pl-4 text-[11.5px] text-amber-600 dark:text-amber-400">
+                {runResult.warnings.slice(0, 10).map((warning, idx) => (
+                  <li key={idx}>{warning}</li>
+                ))}
+              </ul>
+              {runResult.warnings.length > 10 ? (
+                <div className="pl-4 text-[11px] text-amber-600/80 dark:text-amber-400/80">
+                  {l(
+                    `还有 ${runResult.warnings.length - 10} 条未展开的警告`,
+                    `${runResult.warnings.length - 10} more warnings not shown`,
+                  )}
+                </div>
+              ) : null}
+            </div>
           ) : null}
         </div>
       ) : null}

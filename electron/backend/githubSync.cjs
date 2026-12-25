@@ -272,32 +272,85 @@ function saveLocalGraphRelations(appPaths, relations) {
   });
 }
 
-async function ensureLocalAttachmentHashes(library) {
-  let dirty = false;
-  const attachments = [];
-  for (const paper of library.papers) {
-    for (const att of paper.attachments ?? []) {
-      if (att.storedPath) attachments.push(att);
+async function resolveLocalAttachmentPath(storageDir, paper, att) {
+  const candidates = [];
+  const storedPath = cleanString(att?.storedPath);
+  if (storedPath) candidates.push(storedPath);
+
+  const relativePath = cleanString(att?.relativePath);
+  if (storageDir && relativePath && !relativePath.includes('..')) {
+    const resolvedRoot = path.resolve(storageDir);
+    const fromRel = path.resolve(storageDir, relativePath);
+    if (fromRel.startsWith(resolvedRoot)) {
+      candidates.push(fromRel);
     }
   }
-  await runWithConcurrency(attachments, 6, async (att) => {
-    const exists = await pathExists(att.storedPath);
-    if (!exists) {
+
+  const originalPath = cleanString(att?.originalPath);
+  if (originalPath) candidates.push(originalPath);
+
+  if (storageDir && cleanString(att?.contentHash)) {
+    candidates.push(buildSyncedPdfTargetPath(storageDir, paper, att));
+  }
+
+  const seen = new Set();
+  for (const candidate of candidates) {
+    if (!candidate || seen.has(candidate)) continue;
+    seen.add(candidate);
+    if (!(await pathExists(candidate))) continue;
+    try {
+      const stat = await fsp.stat(candidate);
+      if (stat.isFile() && stat.size > 0) {
+        return { resolvedPath: candidate, size: stat.size };
+      }
+    } catch {
+      // Ignore unreadable candidate
+    }
+  }
+  return null;
+}
+
+async function ensureLocalAttachmentHashes(library, storageDir = '') {
+  let dirty = false;
+  const items = [];
+  for (const paper of library.papers) {
+    for (const att of paper.attachments ?? []) {
+      items.push({ paper, att });
+    }
+  }
+  const resolvedRoot = storageDir ? path.resolve(storageDir) : '';
+  await runWithConcurrency(items, 6, async ({ paper, att }) => {
+    const found = await resolveLocalAttachmentPath(storageDir, paper, att);
+    if (!found) {
       if (!att.missing) {
         att.missing = true;
         dirty = true;
       }
       return;
     }
+    const { resolvedPath, size } = found;
+    if (att.storedPath !== resolvedPath) {
+      att.storedPath = resolvedPath;
+      dirty = true;
+    }
+    if (resolvedRoot && path.resolve(resolvedPath).startsWith(resolvedRoot)) {
+      const rel = path.relative(storageDir, resolvedPath).replace(/\\/g, '/');
+      if (att.relativePath !== rel) {
+        att.relativePath = rel;
+        dirty = true;
+      }
+    }
     if (att.missing) {
       att.missing = false;
       dirty = true;
     }
+    if (att.fileSize !== size) {
+      att.fileSize = size;
+      dirty = true;
+    }
     if (!att.contentHash) {
       try {
-        att.contentHash = await hashFile(att.storedPath);
-        const stat = await fsp.stat(att.storedPath);
-        att.fileSize = stat.size;
+        att.contentHash = await hashFile(resolvedPath);
         dirty = true;
       } catch {
         // Ignore unreadable files
@@ -381,7 +434,10 @@ async function runGithubSync(context, client, options = {}) {
   const storageDir = cleanString(library.settings?.storageDir) || path.join(appPaths.dataDir, 'paperquay-data');
 
   emit('prepare', '正在扫描本地文献、笔记与附件校验和…');
-  await ensureLocalAttachmentHashes(library);
+  const localHashesUpdated = await ensureLocalAttachmentHashes(library, storageDir);
+  if (localHashesUpdated && mode === 'push') {
+    await store.save(library);
+  }
   const localNotes = noteStore.listNotes({ includeDeleted: true, limit: 5000 });
   const localGraphRelations = loadLocalGraphRelations(appPaths);
 
@@ -532,29 +588,40 @@ async function runGithubSync(context, client, options = {}) {
     const needUpload = [];
     let reusedLocalPdf = false;
 
+    const resolvedRoot = path.resolve(storageDir);
     for (const paper of paperMerge.papers) {
       for (const att of paper.attachments ?? []) {
-        if (!att.contentHash) continue;
-        const assetName = pdfAssetName(att.contentHash);
-        let hasLocal = Boolean(att.storedPath && (await pathExists(att.storedPath)));
-        if (!hasLocal && mode !== 'push') {
-          const candidatePath = buildSyncedPdfTargetPath(storageDir, paper, att);
-          if (await pathExists(candidatePath)) {
+        const foundLocal = await resolveLocalAttachmentPath(storageDir, paper, att);
+        let hasLocal = false;
+        if (foundLocal) {
+          if (att.storedPath !== foundLocal.resolvedPath || att.missing || att.fileSize !== foundLocal.size) {
+            att.storedPath = foundLocal.resolvedPath;
+            if (path.resolve(foundLocal.resolvedPath).startsWith(resolvedRoot)) {
+              att.relativePath = path.relative(storageDir, foundLocal.resolvedPath).replace(/\\/g, '/');
+            }
+            att.fileSize = foundLocal.size;
+            att.missing = false;
+            reusedLocalPdf = true;
+          }
+          if (!att.contentHash) {
             try {
-              const stat = await fsp.stat(candidatePath);
-              if (stat.size > 0) {
-                att.storedPath = candidatePath;
-                att.relativePath = path.relative(storageDir, candidatePath).replace(/\\/g, '/');
-                att.fileSize = stat.size;
-                att.missing = false;
-                hasLocal = true;
-                reusedLocalPdf = true;
-              }
+              att.contentHash = await hashFile(foundLocal.resolvedPath);
+              reusedLocalPdf = true;
             } catch {
-              // Ignore unreadable candidate
+              // Ignore unreadable file
             }
           }
+          hasLocal = true;
         }
+
+        if (!att.contentHash) {
+          if (!hasLocal && mode !== 'push') {
+            warnings.push(`跳过缺少校验和的 PDF (${att.fileName || paper.title || paper.id})：源设备尚未上传该文件`);
+          }
+          continue;
+        }
+
+        const assetName = pdfAssetName(att.contentHash);
         if (!hasLocal && mode !== 'push') {
           needDownload.push({ paper, att, assetName });
         } else if (hasLocal && mode !== 'pull') {
@@ -568,8 +635,15 @@ async function runGithubSync(context, client, options = {}) {
       const release = await client.ensureBlobRelease();
       const assets = await client.listReleaseAssets(release.id);
 
-      // Download missing PDFs concurrently (4 workers, deduplicated by content hash)
-      const downloadable = needDownload.filter((item) => assets.has(item.assetName));
+      // Report PDFs that are missing from GitHub Release Assets instead of silently ignoring them
+      const downloadable = [];
+      for (const item of needDownload) {
+        if (assets.has(item.assetName)) {
+          downloadable.push(item);
+        } else {
+          warnings.push(`云端 Release 未找到 PDF (${item.att.fileName || item.paper.title || item.paper.id})：请先在拥有本地原文件的设备上点击「立即双向同步」或「仅推送上传」`);
+        }
+      }
       if (downloadable.length > 0) {
         const groupedByAsset = new Map();
         for (const item of downloadable) {
@@ -595,7 +669,7 @@ async function runGithubSync(context, client, options = {}) {
           const remoteAsset = assets.get(assetName);
           const primary = items[0];
           try {
-            const bytes = await client.downloadReleaseAsset(remoteAsset.id);
+            const bytes = await client.downloadReleaseAsset(remoteAsset.id, remoteAsset.browserDownloadUrl);
             if (!bytes || bytes.length === 0) {
               throw new Error('下载结果为空文件');
             }
@@ -723,12 +797,13 @@ async function runGithubSync(context, client, options = {}) {
   }
 
   const finishedAtMs = Date.now();
+  const warningSuffix = warnings.length > 0 ? `（另有 ${warnings.length} 项 PDF 同步警告，请展开查看）` : '';
   const summaryMessage =
     mode === 'pull'
-      ? `拉取完成：新增 ${paperMerge.pulledCount} 篇文献、更新 ${paperMerge.updatedLocalCount} 篇，笔记新增/更新 ${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条，下载 ${pdfDownloaded} 份 PDF。`
+      ? `拉取完成：新增 ${paperMerge.pulledCount} 篇文献、更新 ${paperMerge.updatedLocalCount} 篇，笔记新增/更新 ${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条，下载 ${pdfDownloaded} 份 PDF。${warningSuffix}`
       : mode === 'push'
-        ? `推送完成：提交 ${pushedFilesCount} 个变更文件，上传 ${pdfUploaded} 份新 PDF（跳过 ${pdfSkipped} 份已存在）。`
-        : `双向同步完成：拉取 ${paperMerge.pulledCount + paperMerge.updatedLocalCount} 篇文献、${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条笔记，提交 ${pushedFilesCount} 个文件，PDF 上传 ${pdfUploaded} / 下载 ${pdfDownloaded}。`;
+        ? `推送完成：提交 ${pushedFilesCount} 个变更文件，上传 ${pdfUploaded} 份新 PDF（跳过 ${pdfSkipped} 份已存在）。${warningSuffix}`
+        : `双向同步完成：拉取 ${paperMerge.pulledCount + paperMerge.updatedLocalCount} 篇文献、${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条笔记，提交 ${pushedFilesCount} 个文件，PDF 上传 ${pdfUploaded} / 下载 ${pdfDownloaded}。${warningSuffix}`;
 
   // Persist sync status metadata locally
   const freshLibrary = store.load();

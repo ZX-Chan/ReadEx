@@ -471,6 +471,7 @@ class GithubSyncClient {
             name: asset.name,
             size: Number(asset.size) || 0,
             url: asset.url,
+            browserDownloadUrl: cleanString(asset.browser_download_url),
           });
         }
       }
@@ -509,7 +510,7 @@ class GithubSyncClient {
     return response.json();
   }
 
-  async downloadReleaseAsset(assetId) {
+  async downloadReleaseAsset(assetId, fallbackDownloadUrl = '') {
     const url = `${this.apiBase}/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}/releases/assets/${assetId}`;
     let response = await fetchWithRetry(
       this.fetchImpl,
@@ -523,25 +524,72 @@ class GithubSyncClient {
       },
       { timeoutMs: 30000, maxAttempts: 3 },
     );
-    if (response.status >= 300 && response.status < 400) {
-      const redirectUrl = response.headers?.get?.('location');
-      if (redirectUrl) {
-        response = await fetchWithRetry(
-          this.fetchImpl,
-          redirectUrl,
-          {
-            method: 'GET',
-            redirect: 'follow',
-          },
-          { timeoutMs: 90000, maxAttempts: 3 },
-        );
+
+    const isRedirectStatus = response.status >= 300 && response.status < 400;
+    const isOpaqueRedirect = response.status === 0 || response.type === 'opaqueredirect';
+    const rawLocation = isRedirectStatus ? response.headers?.get?.('location') : '';
+
+    if (isRedirectStatus && rawLocation) {
+      let redirectUrl = rawLocation;
+      try {
+        redirectUrl = new URL(rawLocation, url).toString();
+      } catch {
+        // Keep raw location if URL construction fails
       }
+      response = await fetchWithRetry(
+        this.fetchImpl,
+        redirectUrl,
+        {
+          method: 'GET',
+          redirect: 'follow',
+        },
+        { timeoutMs: 90000, maxAttempts: 3 },
+      );
+    } else if (isOpaqueRedirect || (isRedirectStatus && !rawLocation)) {
+      // Chromium / electron.net.fetch returns opaqueredirect (status 0) for redirect: 'manual'
+      // and automatically strips Authorization on cross-origin redirects when redirect: 'follow'.
+      response = await fetchWithRetry(
+        this.fetchImpl,
+        url,
+        {
+          method: 'GET',
+          headers: this.buildHeaders({
+            Accept: 'application/octet-stream',
+          }),
+          redirect: 'follow',
+        },
+        { timeoutMs: 90000, maxAttempts: 3 },
+      );
     }
+
+    if (!response.ok && cleanString(fallbackDownloadUrl)) {
+      response = await fetchWithRetry(
+        this.fetchImpl,
+        cleanString(fallbackDownloadUrl),
+        {
+          method: 'GET',
+          headers: this.buildHeaders({
+            Accept: 'application/octet-stream',
+          }),
+          redirect: 'follow',
+        },
+        { timeoutMs: 90000, maxAttempts: 2 },
+      );
+    }
+
     if (!response.ok) {
       throw new Error(`下载 PDF 资源 #${assetId} 失败 (${response.status})`);
     }
+    const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
     const arrayBuffer = await response.arrayBuffer();
-    return Buffer.from(arrayBuffer);
+    const buffer = Buffer.from(arrayBuffer);
+    if (buffer.length === 0) {
+      throw new Error(`下载 PDF 资源 #${assetId} 失败：返回内容为空`);
+    }
+    if ((contentType.includes('text/html') || contentType.includes('application/json')) && buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      throw new Error(`下载 PDF 资源 #${assetId} 返回了非 PDF 内容 (${contentType})`);
+    }
+    return buffer;
   }
 }
 

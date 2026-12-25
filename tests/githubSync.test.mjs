@@ -427,3 +427,143 @@ test('end-to-end two-device sync with mocked GitHub Git Data & Release Assets AP
 
   await fs.rm(tmpRoot, { recursive: true, force: true });
 });
+
+test('downloadReleaseAsset falls back to redirect:follow on Electron opaqueredirect', async () => {
+  const pdfBytes = Buffer.from('%PDF-1.7 opaque redirect fallback content');
+  const calls = [];
+  const mockFetch = async (url, init = {}) => {
+    calls.push({ url, redirect: init.redirect });
+    if (init.redirect === 'manual') {
+      return {
+        ok: false,
+        status: 0,
+        type: 'opaqueredirect',
+        headers: new Headers(),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/pdf' }),
+      arrayBuffer: async () => pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength),
+    };
+  };
+
+  const client = new GithubSyncClient({
+    owner: 'alice',
+    repo: 'readex-sync',
+    token: 'ghp_test',
+    apiBase: 'http://mock.local',
+    fetchImpl: mockFetch,
+  });
+
+  const downloaded = await client.downloadReleaseAsset(999, 'http://mock.local/releases/download/readex-blobs/pdf-test.pdf');
+  assert.deepEqual(downloaded, pdfBytes);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].redirect, 'manual');
+  assert.equal(calls[1].redirect, 'follow');
+});
+
+test('runGithubSync resolves PDFs via originalPath/relativePath fallback and warns when remote Release Asset is missing', async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'readex-gh-fallback-'));
+  const dirA = path.join(tmpRoot, 'deviceA');
+  const dirB = path.join(tmpRoot, 'deviceB');
+  await fs.mkdir(dirA, { recursive: true });
+  await fs.mkdir(dirB, { recursive: true });
+
+  const originalPdfPath = path.join(dirA, 'linked-zotero.pdf');
+  const pdfBytes = Buffer.from('%PDF-1.4 linked via originalPath only');
+  await fs.writeFile(originalPdfPath, pdfBytes);
+
+  const uploadedAssets = [];
+  const fakeClient = {
+    getBranchHead: async () => ({ commitSha: 'sha1', treeSha: 'tree1' }),
+    getTreeMap: async () => new Map(),
+    ensureBlobRelease: async () => ({ id: 88, upload_url: 'http://mock.local/upload{?name}' }),
+    listReleaseAssets: async () => new Map(),
+    uploadReleaseAsset: async (_uploadUrl, assetName, bytes) => {
+      uploadedAssets.push({ assetName, size: bytes.length });
+      return { id: 1, name: assetName };
+    },
+    commitFiles: async () => ({ committed: true, commitSha: 'sha2' }),
+  };
+
+  // Device A has storedPath empty, but originalPath points to valid local PDF
+  let libA = {
+    settings: { storageDir: path.join(dirA, 'storage') },
+    githubSync: { includePdfs: true, includeDerived: false },
+    categories: [],
+    papers: [
+      {
+        id: 'paper_linked',
+        title: 'Linked Paper',
+        updatedAt: 1000,
+        attachments: [
+          {
+            id: 'att_linked',
+            paperId: 'paper_linked',
+            kind: 'pdf',
+            fileName: 'linked-zotero.pdf',
+            storedPath: '',
+            originalPath: originalPdfPath,
+            relativePath: '',
+            contentHash: '',
+            fileSize: 0,
+            missing: true,
+          },
+        ],
+      },
+    ],
+  };
+  const ctxA = {
+    appPaths: { dataDir: dirA },
+    store: { load: () => libA, save: async (next) => { libA = next; } },
+    noteStore: { listNotes: () => [], upsertSyncedNotes: () => 0 },
+  };
+
+  const pushRes = await runGithubSync(ctxA, fakeClient, { mode: 'push' });
+  assert.equal(pushRes.pdfUploaded, 1);
+  assert.equal(uploadedAssets.length, 1);
+  assert.ok(libA.papers[0].attachments[0].contentHash.length > 0);
+  assert.equal(libA.papers[0].attachments[0].storedPath, originalPdfPath);
+  assert.equal(libA.papers[0].attachments[0].missing, false);
+
+  // Device B pulls a paper whose PDF asset does not exist in remote Release -> should emit explicit warning
+  let libB = {
+    settings: { storageDir: path.join(dirB, 'storage') },
+    githubSync: { includePdfs: true, includeDerived: false },
+    categories: [],
+    papers: [
+      {
+        id: 'paper_missing_remote',
+        title: 'Missing Remote PDF',
+        updatedAt: 2000,
+        attachments: [
+          {
+            id: 'att_missing',
+            paperId: 'paper_missing_remote',
+            kind: 'pdf',
+            fileName: 'missing-in-cloud.pdf',
+            storedPath: '',
+            originalPath: null,
+            relativePath: '',
+            contentHash: 'deadbeef1234',
+            fileSize: 1234,
+            missing: true,
+          },
+        ],
+      },
+    ],
+  };
+  const ctxB = {
+    appPaths: { dataDir: dirB },
+    store: { load: () => libB, save: async (next) => { libB = next; } },
+    noteStore: { listNotes: () => [], upsertSyncedNotes: () => 0 },
+  };
+
+  const pullRes = await runGithubSync(ctxB, fakeClient, { mode: 'pull' });
+  assert.equal(pullRes.pdfDownloaded, 0);
+  assert.ok(pullRes.warnings.some((w) => w.includes('missing-in-cloud.pdf') && w.includes('云端 Release 未找到 PDF')));
+
+  await fs.rm(tmpRoot, { recursive: true, force: true });
+});
