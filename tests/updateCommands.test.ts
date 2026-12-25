@@ -133,6 +133,9 @@ test('buildWindowsSilentUpgradeScript generates safe silent install and relaunch
   const script = buildWindowsSilentUpgradeScript("C:\\Users\\O'Neil\\Downloads\\ReadEx-1.2.1-win-x64.exe", 'C:\\Program Files\\ReadEx\\ReadEx.exe', 4321);
   assert.match(script, /\$pidToWait = 4321/);
   assert.match(script, /O''Neil/);
-  assert.match(script, /ArgumentList '\/S'/);
-  assert.match(script, /Start-Process -FilePath 'C:\\Program Files\\ReadEx\\ReadEx\.exe'/);
+  assert.match(script, /\$installDir = 'C:\\Program Files\\ReadEx'/);
+  assert.match(script, /\/S \/D=\$installDir/);
+  assert.match(script, /Remove-Item -LiteralPath \$installer -Force/);
+  assert.match(script, /Start-Process -FilePath \$execPath/);
+  assert.match(script, /Fallback to interactive installer/);
 });

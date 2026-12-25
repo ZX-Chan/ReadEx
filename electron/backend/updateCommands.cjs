@@ -112,12 +112,48 @@ function resolveDefaultFetch() {
 
 function buildWindowsSilentUpgradeScript(installerPath, execPath, pid) {
   const esc = (value) => String(value || '').replace(/'/g, "''");
+  const installDir = path.win32.dirname(String(execPath || ''));
+  const asarPath = path.win32.join(installDir, 'resources', 'app.asar');
   return [
+    `$installer = '${esc(installerPath)}'`,
+    `$execPath = '${esc(execPath)}'`,
+    `$installDir = '${esc(installDir)}'`,
+    `$asarPath = '${esc(asarPath)}'`,
     `$pidToWait = ${Number(pid) || 0}`,
+    `$logPath = Join-Path $env:TEMP 'readex-update.log'`,
+    'function Write-Log($msg) { try { Add-Content -Path $logPath -Value "$(Get-Date -Format o) $msg" -Encoding UTF8 } catch {} }',
+    'Write-Log "Start upgrade: installer=$installer target=$installDir"',
     'if ($pidToWait -gt 0) { try { Wait-Process -Id $pidToWait -Timeout 15 -ErrorAction SilentlyContinue } catch {} }',
-    `$p = Start-Process -FilePath '${esc(installerPath)}' -ArgumentList '/S' -Wait -PassThru`,
-    `if ($p -and $p.ExitCode -eq 0 -and (Test-Path '${esc(execPath)}')) { Start-Process -FilePath '${esc(execPath)}' }`,
-  ].join('; ');
+    '$deadline = (Get-Date).AddSeconds(15)',
+    'while ((Get-Date) -lt $deadline) {',
+    '  $alive = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -eq $execPath } catch { $false } })',
+    '  if ($alive.Count -eq 0) { break }',
+    '  Start-Sleep -Milliseconds 300',
+    '}',
+    'Start-Sleep -Milliseconds 1200',
+    '$beforeMtime = if (Test-Path $asarPath) { (Get-Item $asarPath).LastWriteTimeUtc.Ticks } else { 0 }',
+    '$p = $null',
+    'try {',
+    '  $argString = "/S /D=$installDir"',
+    '  $p = Start-Process -FilePath $installer -ArgumentList $argString -Wait -PassThru -ErrorAction Stop',
+    '} catch {',
+    '  Write-Log "Silent installer launch error: $($_.Exception.Message)"',
+    '}',
+    '$afterMtime = if (Test-Path $asarPath) { (Get-Item $asarPath).LastWriteTimeUtc.Ticks } else { 0 }',
+    '$exitCode = if ($p) { $p.ExitCode } else { -1 }',
+    '$updated = ($exitCode -eq 0) -and (($beforeMtime -eq 0) -or ($afterMtime -gt $beforeMtime))',
+    'Write-Log "Silent installer finished: exitCode=$exitCode before=$beforeMtime after=$afterMtime updated=$updated"',
+    'if ($updated -and (Test-Path $execPath)) {',
+    '  Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue',
+    '  Start-Process -FilePath $execPath',
+    '} else {',
+    '  Write-Log "Fallback to interactive installer"',
+    '  if (Test-Path $installer) {',
+    '    try { Start-Process -FilePath $installer -Wait } catch {}',
+    '    Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue',
+    '  }',
+    '}',
+  ].join('\r\n');
 }
 
 function createUpdateCommands(context) {
@@ -387,9 +423,11 @@ function createUpdateCommands(context) {
         if (isWindowsPackagedExe) {
           state = { ...state, installing: true };
           const psScript = buildWindowsSilentUpgradeScript(destPath, process.execPath, process.pid);
+          const scriptPath = path.join(require('node:os').tmpdir(), `readex-upgrade-${Date.now()}.ps1`);
+          await fsp.writeFile(scriptPath, `﻿${psScript}\r\nRemove-Item -LiteralPath '${scriptPath.replace(/'/g, "''")}' -Force -ErrorAction SilentlyContinue\r\n`, 'utf8');
           const child = spawn(
             'powershell.exe',
-            ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psScript],
+            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
             { detached: true, stdio: 'ignore', windowsHide: true },
           );
           child.unref();

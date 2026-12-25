@@ -108,7 +108,7 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
     void openAppUpdateReleasePage();
   };
 
-  const currentVersion = status?.currentVersion || '1.2.2';
+  const currentVersion = status?.currentVersion || '1.2.3';
   const displayError = error || status?.error || '';
   const checkedTime = formatCheckTime(status?.checkedAtMs || 0);
   const effectiveCheckStatus = checking || status?.checking
