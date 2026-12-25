@@ -23,6 +23,10 @@ import {
   updateLibrarySettings,
 } from '../../services/library';
 import type {
+  ModelProviderConfig,
+  ModelProviderKind,
+  ModelProviderModelItem,
+  ModelReasoningMetadata,
   QaModelPreset,
   ReaderConfigFile,
   ReaderSecrets,
@@ -42,17 +46,23 @@ import {
   buildLegacyConfigPath,
   buildLegacyModelPresets,
   CONFIG_WRITE_DEBOUNCE_MS,
+  createModelProvider,
+  createModelProviderModelItem,
   createQaPreset,
   DEFAULT_QA_PRESET,
   DEFAULT_QA_PRESET_ID,
   DEFAULT_SECRETS,
+  flattenModelProvidersToPresets,
+  isModelPresetConfigured,
   loadSecrets,
   loadSettings,
   mergeReaderConfigWithDefaults,
+  migrateLegacyPresetsToProviders,
+  MODEL_PRESETS_UPDATED_EVENT,
+  normalizeModelProviders,
   normalizeReaderSettings,
   pickLocaleText,
   READER_CONFIG_VERSION,
-  isModelPresetConfigured,
   resolveModelPreset,
   SECRETS_STORAGE_KEY,
   SETTINGS_STORAGE_KEY,
@@ -84,7 +94,14 @@ export function useReaderSettings({
     [settings.uiLanguage],
   );
 
-  const qaModelPresets = readerSecrets.qaModelPresets;
+  const modelProviders = useMemo(
+    () => normalizeModelProviders(readerSecrets.modelProviders, readerSecrets.qaModelPresets),
+    [readerSecrets.modelProviders, readerSecrets.qaModelPresets],
+  );
+  const qaModelPresets = useMemo(
+    () => flattenModelProvidersToPresets(modelProviders),
+    [modelProviders],
+  );
 
   const translationModelPreset = useMemo(
     () => resolveModelPreset(qaModelPresets, settings.translationModelPresetId),
@@ -194,99 +211,252 @@ export function useReaderSettings({
     }));
   }, []);
 
+  const reconcileRoleBindingsForPresets = useCallback((nextPresets: QaModelPreset[]) => {
+    const validIds = new Set(nextPresets.map((preset) => preset.id));
+    const fallbackPresetId = nextPresets[0]?.id ?? DEFAULT_QA_PRESET_ID;
+
+    setSettings((current) => {
+      const nextQa = validIds.has(current.qaActivePresetId) ? current.qaActivePresetId : fallbackPresetId;
+      const nextTranslation = validIds.has(current.translationModelPresetId)
+        ? current.translationModelPresetId
+        : fallbackPresetId;
+      const nextSelection = validIds.has(current.selectionTranslationModelPresetId)
+        ? current.selectionTranslationModelPresetId
+        : nextTranslation;
+      const nextSummary = validIds.has(current.summaryModelPresetId)
+        ? current.summaryModelPresetId
+        : fallbackPresetId;
+      const nextReview = validIds.has(current.reviewModelPresetId)
+        ? current.reviewModelPresetId
+        : nextSummary;
+      const nextAgent = validIds.has(current.agentModelPresetId)
+        ? current.agentModelPresetId
+        : fallbackPresetId;
+      const nextHey =
+        current.heyModelPresetId && !validIds.has(current.heyModelPresetId)
+          ? ''
+          : current.heyModelPresetId;
+
+      if (
+        nextQa === current.qaActivePresetId &&
+        nextTranslation === current.translationModelPresetId &&
+        nextSelection === current.selectionTranslationModelPresetId &&
+        nextSummary === current.summaryModelPresetId &&
+        nextReview === current.reviewModelPresetId &&
+        nextAgent === current.agentModelPresetId &&
+        nextHey === current.heyModelPresetId
+      ) {
+        return current;
+      }
+
+      return {
+        ...current,
+        qaActivePresetId: nextQa,
+        translationModelPresetId: nextTranslation,
+        selectionTranslationModelPresetId: nextSelection,
+        summaryModelPresetId: nextSummary,
+        reviewModelPresetId: nextReview,
+        agentModelPresetId: nextAgent,
+        heyModelPresetId: nextHey,
+      };
+    });
+  }, []);
+
+  const applyModelProvidersUpdate = useCallback(
+    (updater: (currentProviders: ModelProviderConfig[]) => ModelProviderConfig[]) => {
+      let nextFlattened: QaModelPreset[] | null = null;
+      setReaderSecrets((current) => {
+        const baseProviders = normalizeModelProviders(
+          current.modelProviders,
+          current.qaModelPresets,
+        );
+        const updatedProviders = updater(baseProviders);
+        const normalizedProviders = updatedProviders.map((provider) =>
+          createModelProvider(provider),
+        );
+        const flattened = flattenModelProvidersToPresets(normalizedProviders);
+        nextFlattened = flattened;
+        return {
+          ...current,
+          modelProviders: normalizedProviders,
+          qaModelPresets: flattened,
+        };
+      });
+      if (nextFlattened) {
+        reconcileRoleBindingsForPresets(nextFlattened);
+      }
+    },
+    [reconcileRoleBindingsForPresets],
+  );
+
+  const addModelProvider = useCallback(
+    (kind: ModelProviderKind = 'api') => {
+      const nextProvider = createModelProvider(
+        kind === 'local_cli'
+          ? {
+              kind: 'local_cli',
+              apiMode: 'local_cli',
+              cliKind: 'agy',
+              name: 'agy',
+              models: [createModelProviderModelItem({ model: '' })],
+            }
+          : {
+              kind: 'api',
+              apiMode: 'chat_completions',
+              name: '',
+              baseUrl: '',
+              apiKey: '',
+              models: [],
+            },
+      );
+      applyModelProvidersUpdate((providers) => [...providers, nextProvider]);
+    },
+    [applyModelProvidersUpdate],
+  );
+
+  const updateModelProvider = useCallback(
+    (providerId: string, patch: Partial<ModelProviderConfig>) => {
+      applyModelProvidersUpdate((providers) =>
+        providers.map((provider) => {
+          if (provider.id !== providerId) {
+            return provider;
+          }
+          return createModelProvider({
+            ...provider,
+            ...patch,
+          });
+        }),
+      );
+    },
+    [applyModelProvidersUpdate],
+  );
+
+  const removeModelProvider = useCallback(
+    (providerId: string) => {
+      applyModelProvidersUpdate((providers) => {
+        const next = providers.filter((provider) => provider.id !== providerId);
+        return next.length > 0 ? next : providers;
+      });
+    },
+    [applyModelProvidersUpdate],
+  );
+
+  const addProviderModel = useCallback(
+    (providerId: string, modelName: string) => {
+      const trimmed = modelName.trim();
+      applyModelProvidersUpdate((providers) =>
+        providers.map((provider) => {
+          if (provider.id !== providerId) {
+            return provider;
+          }
+          if (provider.kind === 'api' && !trimmed) {
+            return provider;
+          }
+          const key = trimmed.toLowerCase();
+          if (provider.models.some((item) => item.model.trim().toLowerCase() === key)) {
+            return provider;
+          }
+          return createModelProvider({
+            ...provider,
+            models: [...provider.models, createModelProviderModelItem({ model: trimmed })],
+          });
+        }),
+      );
+    },
+    [applyModelProvidersUpdate],
+  );
+
+  const removeProviderModel = useCallback(
+    (providerId: string, modelItemId: string) => {
+      applyModelProvidersUpdate((providers) =>
+        providers.map((provider) => {
+          if (provider.id !== providerId) {
+            return provider;
+          }
+          return createModelProvider({
+            ...provider,
+            models: provider.models.filter((item) => item.id !== modelItemId),
+          });
+        }),
+      );
+    },
+    [applyModelProvidersUpdate],
+  );
+
+  const toggleProviderModel = useCallback(
+    (providerId: string, modelName: string, reasoningMeta?: ModelReasoningMetadata) => {
+      const trimmed = modelName.trim();
+      applyModelProvidersUpdate((providers) =>
+        providers.map((provider) => {
+          if (provider.id !== providerId) {
+            return provider;
+          }
+          if (provider.kind === 'api' && !trimmed) {
+            return provider;
+          }
+          const key = trimmed.toLowerCase();
+          const existing = provider.models.find((item) => item.model.trim().toLowerCase() === key);
+          const nextModels = existing
+            ? provider.models.filter((item) => item.id !== existing.id)
+            : [
+                ...provider.models,
+                createModelProviderModelItem({ model: trimmed, reasoningMeta }),
+              ];
+          return createModelProvider({
+            ...provider,
+            models: nextModels,
+          });
+        }),
+      );
+    },
+    [applyModelProvidersUpdate],
+  );
+
+  const updateProviderModel = useCallback(
+    (providerId: string, modelItemId: string, patch: Partial<ModelProviderModelItem>) => {
+      applyModelProvidersUpdate((providers) =>
+        providers.map((provider) => {
+          if (provider.id !== providerId) {
+            return provider;
+          }
+          return createModelProvider({
+            ...provider,
+            models: provider.models.map((item) =>
+              item.id === modelItemId
+                ? createModelProviderModelItem({ ...item, ...patch, id: item.id })
+                : item,
+            ),
+          });
+        }),
+      );
+    },
+    [applyModelProvidersUpdate],
+  );
+
   const updateQaModelPreset = useCallback((presetId: string, patch: Partial<QaModelPreset>) => {
     setReaderSecrets((current) => ({
       ...current,
-      qaModelPresets: current.qaModelPresets.map((preset) => {
-        if (preset.id !== presetId) {
-          return preset;
-        }
-
-        const nextModel = Object.prototype.hasOwnProperty.call(patch, 'model')
-          ? patch.model ?? ''
-          : preset.model;
-        const hasExplicitLabel = Object.prototype.hasOwnProperty.call(patch, 'label');
-        const nextLabelSource = hasExplicitLabel ? patch.label ?? '' : preset.label;
-        const currentLabelCustomized = preset.labelCustomized ?? false;
-        const nextLabelCustomized =
-          patch.labelCustomized ??
-          (hasExplicitLabel
-            ? nextLabelSource.trim() !== '' && nextLabelSource.trim() !== nextModel.trim()
-            : currentLabelCustomized);
-        const nextLabel =
-          hasExplicitLabel
-            ? nextLabelSource || (!nextLabelCustomized ? nextModel : '')
-            : Object.prototype.hasOwnProperty.call(patch, 'model') &&
-                (!currentLabelCustomized || preset.label.trim() === preset.model.trim())
-              ? nextModel
-              : preset.label;
-
-        return createQaPreset({
-          ...preset,
-          ...patch,
-          model: nextModel,
-          label: nextLabel,
-          labelCustomized: nextLabelCustomized,
-        });
-      }),
+      qaModelPresets: current.qaModelPresets.map((preset) =>
+        preset.id === presetId ? createQaPreset({ ...preset, ...patch }) : preset,
+      ),
     }));
   }, []);
 
   const addQaModelPreset = useCallback(() => {
-    const nextPreset: QaModelPreset = createQaPreset({
-      baseUrl: '',
-      model: '',
-      label: '',
-      apiKey: '',
-      labelCustomized: false,
-    });
+    addModelProvider('api');
+  }, [addModelProvider]);
 
-    setReaderSecrets((current) => ({
-      ...current,
-      qaModelPresets: [...current.qaModelPresets, nextPreset],
-    }));
-  }, []);
-
-  const removeQaModelPreset = useCallback((presetId: string) => {
-    const nextPresets = qaModelPresets.filter((preset) => preset.id !== presetId);
-
-    if (nextPresets.length === 0 || nextPresets.length === qaModelPresets.length) {
-      return;
-    }
-
-    setReaderSecrets((current) => ({
-      ...current,
-      qaModelPresets: nextPresets,
-    }));
-
-    const fallbackPresetId = nextPresets[0]?.id ?? DEFAULT_QA_PRESET_ID;
-
-    setSettings((current) => ({
-      ...current,
-      qaActivePresetId:
-        current.qaActivePresetId === presetId ? fallbackPresetId : current.qaActivePresetId,
-      translationModelPresetId:
-        current.translationModelPresetId === presetId
-          ? fallbackPresetId
-          : current.translationModelPresetId,
-      selectionTranslationModelPresetId:
-        current.selectionTranslationModelPresetId === presetId
-          ? fallbackPresetId
-          : current.selectionTranslationModelPresetId,
-      summaryModelPresetId:
-        current.summaryModelPresetId === presetId
-          ? fallbackPresetId
-          : current.summaryModelPresetId,
-      reviewModelPresetId:
-        current.reviewModelPresetId === presetId
-          ? fallbackPresetId
-          : current.reviewModelPresetId,
-      agentModelPresetId:
-        current.agentModelPresetId === presetId
-          ? fallbackPresetId
-          : current.agentModelPresetId,
-    }));
-  }, [qaModelPresets]);
+  const removeQaModelPreset = useCallback(
+    (presetId: string) => {
+      const owner = modelProviders.find((provider) =>
+        provider.models.some((item) => item.id === presetId),
+      );
+      if (owner) {
+        removeProviderModel(owner.id, presetId);
+      }
+    },
+    [modelProviders, removeProviderModel],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -419,6 +589,13 @@ export function useReaderSettings({
   }, [configHydrated, settings.mineruCacheDir]);
 
   useEffect(() => {
+    if (!configHydrated) {
+      return;
+    }
+    window.dispatchEvent(new CustomEvent(MODEL_PRESETS_UPDATED_EVENT, { detail: qaModelPresets }));
+  }, [configHydrated, qaModelPresets]);
+
+  useEffect(() => {
     if (qaModelPresets.some((preset) => preset.id === settings.qaActivePresetId)) {
       return;
     }
@@ -482,41 +659,52 @@ export function useReaderSettings({
   ]);
 
   useEffect(() => {
-    if (legacyModelPresetMigrationDoneRef.current) {
+    if (!configHydrated || legacyModelPresetMigrationDoneRef.current) {
       return;
     }
 
     legacyModelPresetMigrationDoneRef.current = true;
 
-    const nextPresets = buildLegacyModelPresets(settings, readerSecrets);
+    const hasConfiguredProviders =
+      Array.isArray(readerSecrets.modelProviders) && readerSecrets.modelProviders.length > 0;
+    const nextPresets = hasConfiguredProviders
+      ? qaModelPresets
+      : buildLegacyModelPresets(settings, readerSecrets);
+    const nextProviders = hasConfiguredProviders
+      ? modelProviders
+      : migrateLegacyPresetsToProviders(nextPresets);
+    const flattenedFromProviders = flattenModelProvidersToPresets(nextProviders);
+    const effectivePresets = flattenedFromProviders.length > 0 ? flattenedFromProviders : nextPresets;
     const hasPresetMismatch =
-      nextPresets.length !== qaModelPresets.length ||
-      nextPresets.some((preset, index) => qaModelPresets[index]?.id !== preset.id);
-    const fallbackPresetId = nextPresets[0]?.id ?? DEFAULT_QA_PRESET_ID;
+      !hasConfiguredProviders ||
+      effectivePresets.length !== readerSecrets.qaModelPresets.length ||
+      effectivePresets.some((preset, index) => readerSecrets.qaModelPresets[index]?.id !== preset.id);
+    const fallbackPresetId = effectivePresets[0]?.id ?? DEFAULT_QA_PRESET_ID;
     const nextTranslationPresetId =
-      resolveModelPreset(nextPresets, settings.translationModelPresetId)?.id ?? fallbackPresetId;
+      resolveModelPreset(effectivePresets, settings.translationModelPresetId)?.id ?? fallbackPresetId;
     const nextSelectionTranslationPresetId =
-      resolveModelPreset(nextPresets, settings.selectionTranslationModelPresetId)?.id ??
+      resolveModelPreset(effectivePresets, settings.selectionTranslationModelPresetId)?.id ??
       nextTranslationPresetId;
     const nextSummaryPresetId =
-      resolveModelPreset(nextPresets, settings.summaryModelPresetId)?.id ?? fallbackPresetId;
+      resolveModelPreset(effectivePresets, settings.summaryModelPresetId)?.id ?? fallbackPresetId;
     const nextReviewPresetId =
-      resolveModelPreset(nextPresets, settings.reviewModelPresetId)?.id ?? nextSummaryPresetId;
+      resolveModelPreset(effectivePresets, settings.reviewModelPresetId)?.id ?? nextSummaryPresetId;
     const nextAgentPresetId =
-      resolveModelPreset(nextPresets, settings.agentModelPresetId)?.id ?? fallbackPresetId;
+      resolveModelPreset(effectivePresets, settings.agentModelPresetId)?.id ?? fallbackPresetId;
     const nextQaPresetId =
-      resolveModelPreset(nextPresets, settings.qaActivePresetId)?.id ?? fallbackPresetId;
+      resolveModelPreset(effectivePresets, settings.qaActivePresetId)?.id ?? fallbackPresetId;
     const nextTranslationPreset =
-      resolveModelPreset(nextPresets, nextTranslationPresetId) ?? DEFAULT_QA_PRESET;
+      resolveModelPreset(effectivePresets, nextTranslationPresetId) ?? DEFAULT_QA_PRESET;
     const nextSummaryPreset =
-      resolveModelPreset(nextPresets, nextSummaryPresetId) ?? DEFAULT_QA_PRESET;
+      resolveModelPreset(effectivePresets, nextSummaryPresetId) ?? DEFAULT_QA_PRESET;
     const nextEmbeddingPreset =
-      resolveModelPreset(nextPresets, settings.ragEmbeddingModelPresetId) ?? DEFAULT_QA_PRESET;
+      resolveModelPreset(effectivePresets, settings.ragEmbeddingModelPresetId) ?? DEFAULT_QA_PRESET;
 
     if (hasPresetMismatch) {
       setReaderSecrets((current) => ({
         ...current,
-        qaModelPresets: nextPresets,
+        modelProviders: nextProviders,
+        qaModelPresets: effectivePresets,
         translationApiKey: nextTranslationPreset.apiKey,
         summaryApiKey: nextSummaryPreset.apiKey,
         embeddingApiKey: current.embeddingApiKey || nextEmbeddingPreset.apiKey,
@@ -565,6 +753,8 @@ export function useReaderSettings({
       }));
     }
   }, [
+    configHydrated,
+    modelProviders,
     qaModelPresets,
     readerSecrets,
     settings,
@@ -647,6 +837,7 @@ export function useReaderSettings({
     appDefaultPaths,
     configHydrated,
     l,
+    modelProviders,
     qaModelPresets,
     readerSecrets,
     selectionTranslationModelPreset,
@@ -660,6 +851,13 @@ export function useReaderSettings({
     syncNativeLibraryZoteroDir,
     translationModelPreset,
     updateNativeLibrarySettings,
+    addModelProvider,
+    updateModelProvider,
+    removeModelProvider,
+    addProviderModel,
+    removeProviderModel,
+    toggleProviderModel,
+    updateProviderModel,
     updateQaModelPreset,
     updateReaderSecret,
     updateSetting,

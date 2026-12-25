@@ -1,4 +1,4 @@
-import { Component, useEffect, useMemo, useState, type CSSProperties, type ErrorInfo, type ReactNode } from 'react';
+import { Component, Suspense, lazy, useEffect, useMemo, useState, type CSSProperties, type ErrorInfo, type ReactNode } from 'react';
 import { startSqliteUiMetaSync } from '../utils/sqliteUiMetaSync';
 import {
   Bot,
@@ -9,6 +9,7 @@ import {
   Monitor,
   Moon,
   NotebookText,
+  Search,
   Settings2,
   Square,
   Sun,
@@ -16,11 +17,11 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import Reader from '../features/reader/Reader';
-import AgentWorkspace from '../features/agent/AgentWorkspace';
-import NotesWorkspace from '../features/notes/NotesWorkspace';
-import KnowledgeGraphWorkspace from '../features/graph/KnowledgeGraphWorkspace';
 import TabBar from '../components/tabs/TabBar';
+import { CommandPaletteModal } from '../components/CommandPaletteModal';
 import {
+  emitOpenLibraryPaper,
+  emitOpenNote,
   emitOpenPreferences,
   emitOpenStandalonePdf,
   emitToggleLibraryInspector,
@@ -33,6 +34,10 @@ import {
   UI_LANGUAGE_CHANGED_EVENT,
   type LibraryLayoutStateDetail,
 } from './appEvents';
+
+const AgentWorkspace = lazy(() => import('../features/agent/AgentWorkspace'));
+const NotesWorkspace = lazy(() => import('../features/notes/NotesWorkspace'));
+const KnowledgeGraphWorkspace = lazy(() => import('../features/graph/KnowledgeGraphWorkspace'));
 import { PAPERQUAY_ICON_URL } from './appIcon';
 import { AppLocaleProvider } from '../i18n/uiLanguage';
 import { getCurrentWindow } from '../platform/electron/window';
@@ -145,9 +150,11 @@ function App() {
   const isMac = isMacPlatform();
   const tabs = useTabsStore((state) => state.tabs);
   const activeTabId = useTabsStore((state) => state.activeTabId);
+  const splitTabId = useTabsStore((state) => state.splitTabId);
   const closeTab = useTabsStore((state) => state.closeTab);
   const reorderTab = useTabsStore((state) => state.reorderTab);
   const setActiveTab = useTabsStore((state) => state.setActiveTab);
+  const setSplitTab = useTabsStore((state) => state.setSplitTab);
   const openAgentTab = useTabsStore((state) => state.openAgentTab);
   const openNotesTab = useTabsStore((state) => state.openNotesTab);
   const openReviewTab = useTabsStore((state) => state.openReviewTab);
@@ -158,6 +165,7 @@ function App() {
     sidebarOpen: true,
     inspectorOpen: true,
   });
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const { mode: themeMode, setMode: setThemeMode } = useThemeStore();
   const isEnglish = uiLanguage === 'en-US';
   const activeTab = useMemo(
@@ -174,6 +182,9 @@ function App() {
           : activeTab?.type === 'notes' || activeTab?.type === 'note'
             ? 'notes'
             : 'library';
+  const [visitedWorkspaces, setVisitedWorkspaces] = useState<Set<AppWorkspaceKey>>(
+    () => new Set<AppWorkspaceKey>(['library', activeWorkspace]),
+  );
   const visibleTopTabs = useMemo(
     () => tabs.filter((tab) => tab.type !== 'agent' && tab.type !== 'graph' && tab.type !== 'notes'),
     [tabs],
@@ -182,7 +193,55 @@ function App() {
 
   useEffect(() => {
     window.localStorage.setItem(ACTIVE_WORKSPACE_STORAGE_KEY, activeWorkspace);
+    setVisitedWorkspaces((prev) => {
+      if (prev.has(activeWorkspace)) return prev;
+      const next = new Set(prev);
+      next.add(activeWorkspace);
+      return next;
+    });
   }, [activeWorkspace]);
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod || event.altKey) return;
+
+      const key = event.key.toLowerCase();
+
+      if (key === 'k' && !event.shiftKey) {
+        event.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+        return;
+      }
+
+      if (event.key === ',' && !event.shiftKey) {
+        event.preventDefault();
+        emitOpenPreferences();
+        return;
+      }
+
+      if (key === 'w' && !event.shiftKey) {
+        if (activeTab && (activeTab.type === 'reader' || activeTab.type === 'note')) {
+          event.preventDefault();
+          closeTab(activeTab.id);
+        }
+        return;
+      }
+
+      if (event.key === 'Tab' && visibleTopTabs.length > 1) {
+        event.preventDefault();
+        const currentIdx = visibleTopTabs.findIndex((tab) => tab.id === activeTabId);
+        const delta = event.shiftKey ? -1 : 1;
+        const nextIdx = currentIdx < 0
+          ? 0
+          : (currentIdx + delta + visibleTopTabs.length) % visibleTopTabs.length;
+        setActiveTab(visibleTopTabs[nextIdx].id);
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [activeTab, activeTabId, closeTab, setActiveTab, visibleTopTabs]);
 
   useEffect(() => startSqliteUiMetaSync(), []);
 
@@ -439,9 +498,11 @@ function App() {
               <TabBar
                 tabs={visibleTopTabs.filter((t) => t.id !== HOME_TAB_ID)}
                 activeTabId={activeTabId}
+                splitTabId={splitTabId}
                 onSelect={setActiveTab}
                 onClose={closeTab}
                 onReorder={reorderTab}
+                onSplitTab={setSplitTab}
               />
             </div>
             <div className="min-w-4 flex-1 self-stretch" data-window-drag-region />
@@ -514,6 +575,16 @@ function App() {
                 </button>
               </>
             ) : null}
+
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              className="pq-icon-button h-7 w-7 cursor-default"
+              title={isEnglish ? 'Command Palette (Ctrl+K)' : '命令面板 (Ctrl+K)'}
+              aria-label={isEnglish ? 'Command Palette' : '命令面板'}
+            >
+              <Search className="h-[15px] w-[15px]" strokeWidth={1.8} />
+            </button>
 
             <button
               type="button"
@@ -630,24 +701,69 @@ function App() {
             </div>
 
             <div className="pq-view-in h-full min-h-0 overflow-hidden" hidden={activeWorkspace !== 'agent'}>
-              <WorkspaceErrorBoundary name="Agent" resetKey={activeWorkspace}>
-                <AgentWorkspace />
-              </WorkspaceErrorBoundary>
+              {visitedWorkspaces.has('agent') ? (
+                <WorkspaceErrorBoundary name="Agent" resetKey={activeWorkspace}>
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full items-center justify-center text-xs text-[var(--pq-text-muted)]">
+                        {isEnglish ? 'Loading Buddy…' : '正在加载 Buddy…'}
+                      </div>
+                    }
+                  >
+                    <AgentWorkspace />
+                  </Suspense>
+                </WorkspaceErrorBoundary>
+              ) : null}
             </div>
 
             <div className="pq-view-in h-full min-h-0 overflow-hidden" hidden={activeWorkspace !== 'notes'}>
-              <WorkspaceErrorBoundary name="Notes" resetKey={activeWorkspace}>
-                <NotesWorkspace />
-              </WorkspaceErrorBoundary>
+              {visitedWorkspaces.has('notes') ? (
+                <WorkspaceErrorBoundary name="Notes" resetKey={activeWorkspace}>
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full items-center justify-center text-xs text-[var(--pq-text-muted)]">
+                        {isEnglish ? 'Loading Notes…' : '正在加载笔记…'}
+                      </div>
+                    }
+                  >
+                    <NotesWorkspace />
+                  </Suspense>
+                </WorkspaceErrorBoundary>
+              ) : null}
             </div>
 
             <div className="pq-view-in h-full min-h-0 overflow-hidden" hidden={activeWorkspace !== 'graph'}>
-              <WorkspaceErrorBoundary name="Graph" resetKey={activeWorkspace}>
-                <KnowledgeGraphWorkspace />
-              </WorkspaceErrorBoundary>
+              {visitedWorkspaces.has('graph') ? (
+                <WorkspaceErrorBoundary name="Graph" resetKey={activeWorkspace}>
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full items-center justify-center text-xs text-[var(--pq-text-muted)]">
+                        {isEnglish ? 'Loading Knowledge Graph…' : '正在加载知识图谱…'}
+                      </div>
+                    }
+                  >
+                    <KnowledgeGraphWorkspace />
+                  </Suspense>
+                </WorkspaceErrorBoundary>
+              ) : null}
             </div>
           </main>
         </div>
+
+        <CommandPaletteModal
+          open={commandPaletteOpen}
+          isEnglish={isEnglish}
+          tabs={tabs}
+          themeMode={themeMode}
+          onClose={() => setCommandPaletteOpen(false)}
+          onSelectTab={(tabId) => setActiveTab(tabId)}
+          onOpenPaper={(paperId) => emitOpenLibraryPaper(paperId)}
+          onOpenNote={(noteId) => emitOpenNote(noteId)}
+          onOpenWorkspace={(workspace) => handleOpenWorkspace(workspace)}
+          onOpenPreferences={handleOpenPreferences}
+          onOpenStandalonePdf={handleOpenStandalonePdf}
+          onToggleTheme={handleCycleThemeMode}
+        />
       </div>
     </AppLocaleProvider>
   );

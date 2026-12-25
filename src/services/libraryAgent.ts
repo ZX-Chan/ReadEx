@@ -13,7 +13,11 @@ import {
   uniqueTags,
 } from './libraryAgentPlanHelpers';
 import { readReaderConfigFile } from './readerConfig';
-import { DEFAULT_BUDDY_SYSTEM_PROMPT, loadSettings } from '../features/reader/readerShared';
+import {
+  DEFAULT_BUDDY_SYSTEM_PROMPT,
+  loadSettings,
+  resolveSecretsModelProvidersAndPresets,
+} from '../features/reader/readerShared';
 import {
   buildMineruMarkdownDocument,
   extractPdfTextByPdfJs,
@@ -139,6 +143,8 @@ interface OpenAICompatibleLibraryAgentOptions {
   cliPath?: string;
   temperature?: number;
   reasoningEffort?: ModelReasoningEffort;
+  reasoningMode?: QaModelPreset['reasoningMode'];
+  reasoningMeta?: QaModelPreset['reasoningMeta'];
   responseLanguage?: string;
   allowContextRequest?: boolean;
   tool: LibraryAgentToolChoice;
@@ -437,6 +443,9 @@ function normalizeAgentRuntimeConfig(settings: Partial<ReaderSettings>): ModelRu
       ? Math.min(2, Math.max(0, config.temperature))
       : undefined;
   const reasoningEffort =
+    config.reasoningEffort === 'off' ||
+    config.reasoningEffort === 'on' ||
+    config.reasoningEffort === 'minimal' ||
     config.reasoningEffort === 'low' ||
     config.reasoningEffort === 'medium' ||
     config.reasoningEffort === 'high' ||
@@ -538,9 +547,9 @@ export async function loadLibraryAgentModelPresetById(
     ...(persistedConfig?.secrets ?? {}),
     ...storedSecrets,
   };
-  const presets = Array.isArray(secrets.qaModelPresets)
-    ? secrets.qaModelPresets.map(normalizeLibraryAgentModelPreset)
-    : [];
+  const presets = resolveSecretsModelProvidersAndPresets(secrets).qaModelPresets.map(
+    normalizeLibraryAgentModelPreset,
+  );
   const preferredId =
     preferredPresetId ||
     settings.agentModelPresetId ||
@@ -572,9 +581,9 @@ export async function loadLibraryAgentAvailableModelPresets(): Promise<QaModelPr
     ...storedSecrets,
   };
 
-  return Array.isArray(secrets.qaModelPresets)
-    ? secrets.qaModelPresets.map(normalizeLibraryAgentModelPreset)
-    : [];
+  return resolveSecretsModelProvidersAndPresets(secrets).qaModelPresets.map(
+    normalizeLibraryAgentModelPreset,
+  );
 }
 
 function normalizeAgentContext(value: string): string {
@@ -1993,6 +2002,8 @@ async function retryWithoutUserChoice({
       cliPath: preset.cliPath,
       temperature: preset.temperature,
       reasoningEffort: preset.reasoningEffort,
+      reasoningMode: preset.reasoningMode,
+      reasoningMeta: preset.reasoningMeta,
       responseLanguage,
       allowContextRequest: false,
       tool: 'auto',
@@ -2077,6 +2088,8 @@ async function requestDynamicUserChoices({
       cliPath: preset.cliPath,
       temperature: preset.temperature,
       reasoningEffort: preset.reasoningEffort,
+      reasoningMode: preset.reasoningMode,
+      reasoningMeta: preset.reasoningMeta,
       responseLanguage,
       allowContextRequest: true,
       tool: 'auto',
@@ -2167,6 +2180,8 @@ export async function buildToolUseLibraryAgentPlan({
     cliPath: preset.cliPath,
     temperature: preset.temperature,
     reasoningEffort: preset.reasoningEffort,
+    reasoningMode: preset.reasoningMode,
+    reasoningMeta: preset.reasoningMeta,
     tool,
     instruction,
     categories: categoryPayload.categories,
@@ -2231,6 +2246,8 @@ export async function runConversationalLibraryAgent({
       cliPath: preset.cliPath,
       temperature: preset.temperature,
       reasoningEffort: preset.reasoningEffort,
+      reasoningMode: preset.reasoningMode,
+      reasoningMeta: preset.reasoningMeta,
       responseLanguage,
       allowContextRequest: true,
       tool: 'auto',
@@ -2277,6 +2294,8 @@ export async function runConversationalLibraryAgent({
       cliPath: preset.cliPath,
       temperature: preset.temperature,
       reasoningEffort: preset.reasoningEffort,
+      reasoningMode: preset.reasoningMode,
+      reasoningMeta: preset.reasoningMeta,
       responseLanguage,
       allowContextRequest: true,
       tool: 'auto',
@@ -2385,8 +2404,12 @@ export async function runConversationalLibraryAgent({
           apiKey: preset.apiKey.trim(),
           model: preset.model,
           apiMode: preset.apiMode,
+          cliKind: preset.cliKind,
+          cliPath: preset.cliPath,
           temperature: preset.temperature,
           reasoningEffort: preset.reasoningEffort,
+          reasoningMode: preset.reasoningMode,
+          reasoningMeta: preset.reasoningMeta,
           responseLanguage,
           allowContextRequest: false,
           tool: 'auto',

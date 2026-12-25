@@ -1,6 +1,13 @@
 import type { AppDefaultPaths } from '../../services/desktop';
 import type {
+  LocalCliKind,
+  ModelProviderConfig,
+  ModelProviderKind,
+  ModelProviderModelItem,
   ModelReasoningEffort,
+  ModelReasoningLevel,
+  ModelReasoningMetadata,
+  ModelReasoningMode,
   ModelRuntimeConfig,
   ModelRuntimeRole,
   OpenAICompatibleApiMode,
@@ -9,6 +16,7 @@ import type {
   QaModelPreset,
   RagSourceMode,
   ReaderConfigFile,
+  ResolvedModelReasoningCapability,
   ReaderSecrets,
   ReaderSettings,
   SummarySourceMode,
@@ -22,6 +30,7 @@ import { getFileNameFromPath } from '../../utils/text';
 
 export const SETTINGS_STORAGE_KEY = 'paper-reader-settings-v3';
 export const SETTINGS_UPDATED_EVENT = 'readit-settings-updated';
+export const MODEL_PRESETS_UPDATED_EVENT = 'readit-model-presets-updated';
 export const SECRETS_STORAGE_KEY = 'paper-reader-secrets-v1';
 export const CONFIG_WRITE_DEBOUNCE_MS = 350;
 
@@ -302,6 +311,18 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   qaActivePresetId: 'default',
 };
 
+export const DEFAULT_MODEL_PROVIDER_ID = 'provider-default';
+
+export const DEFAULT_MODEL_PROVIDER: ModelProviderConfig = {
+  id: DEFAULT_MODEL_PROVIDER_ID,
+  name: '',
+  kind: 'api',
+  apiMode: 'chat_completions',
+  baseUrl: '',
+  apiKey: '',
+  models: [],
+};
+
 export const DEFAULT_QA_PRESET: QaModelPreset = {
   id: DEFAULT_QA_PRESET_ID,
   label: '',
@@ -310,6 +331,8 @@ export const DEFAULT_QA_PRESET: QaModelPreset = {
   model: '',
   apiMode: 'chat_completions',
   labelCustomized: false,
+  providerId: DEFAULT_MODEL_PROVIDER_ID,
+  providerName: '',
 };
 
 export const DEFAULT_SECRETS: ReaderSecrets = {
@@ -320,6 +343,7 @@ export const DEFAULT_SECRETS: ReaderSecrets = {
   zoteroApiKey: '',
   zoteroUserId: '',
   qaModelPresets: [DEFAULT_QA_PRESET],
+  modelProviders: [DEFAULT_MODEL_PROVIDER],
 };
 
 export const MODEL_REASONING_OPTIONS: Array<{
@@ -333,8 +357,29 @@ export const MODEL_REASONING_OPTIONS: Array<{
     value: 'auto',
     labelZh: '自动',
     labelEn: 'Auto',
-    descriptionZh: '不额外发送 reasoning_effort，保持模型或服务商默认行为。',
-    descriptionEn: 'Do not send reasoning_effort; keep the model or provider default.',
+    descriptionZh: '不额外发送推理参数，保持模型或服务商默认行为。',
+    descriptionEn: 'Do not send reasoning parameters; keep the model or provider default.',
+  },
+  {
+    value: 'off',
+    labelZh: '关闭',
+    labelEn: 'Off',
+    descriptionZh: '关闭思考模式（如 GLM / DeepSeek 思考开关）。',
+    descriptionEn: 'Disable thinking mode (for toggle-based models such as GLM / DeepSeek).',
+  },
+  {
+    value: 'on',
+    labelZh: '开启',
+    labelEn: 'On',
+    descriptionZh: '开启思考模式（如 GLM / DeepSeek 思考开关）。',
+    descriptionEn: 'Enable thinking mode (for toggle-based models such as GLM / DeepSeek).',
+  },
+  {
+    value: 'minimal',
+    labelZh: '极低',
+    labelEn: 'Minimal',
+    descriptionZh: '极少量思考，延迟最低。',
+    descriptionEn: 'Minimal reasoning with lowest latency.',
   },
   {
     value: 'low',
@@ -361,9 +406,27 @@ export const MODEL_REASONING_OPTIONS: Array<{
     value: 'xhigh',
     labelZh: '极高',
     labelEn: 'XHigh',
-    descriptionZh: '用于最复杂的长上下文推理，速度和成本会更高。',
-    descriptionEn: 'For the hardest long-context reasoning; slower and more expensive.',
+    descriptionZh: '用于复杂长上下文与多步推理，速度和成本会更高。',
+    descriptionEn: 'For hard long-context and multi-step reasoning; slower and more expensive.',
   },
+  {
+    value: 'max',
+    labelZh: '最高',
+    labelEn: 'Max',
+    descriptionZh: '最高深度思考档位（如 GLM-5.3/5.4、DeepSeek、Kimi K3、Claude 4.6+）。',
+    descriptionEn: 'Maximum reasoning depth (e.g., GLM-5.3/5.4, DeepSeek, Kimi K3, Claude 4.6+).',
+  },
+];
+
+export const MODEL_REASONING_MODE_OPTIONS: Array<{
+  value: ModelReasoningMode;
+  labelZh: string;
+  labelEn: string;
+}> = [
+  { value: 'auto', labelZh: '自动识别', labelEn: 'Auto' },
+  { value: 'none', labelZh: '无推理', labelEn: 'None' },
+  { value: 'toggle', labelZh: '思考开关', labelEn: 'Toggle' },
+  { value: 'levels', labelZh: '多档位', labelEn: 'Levels' },
 ];
 
 export const MODEL_API_MODE_OPTIONS: Array<{
@@ -410,10 +473,57 @@ export function normalizeModelTemperature(value: unknown): number | undefined {
   return Math.min(2, Math.max(0, Number(parsed.toFixed(2))));
 }
 
+const VALID_REASONING_LEVELS: readonly ModelReasoningLevel[] = [
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+];
+
 export function normalizeModelReasoningEffort(value: unknown): ModelReasoningEffort {
   return MODEL_REASONING_OPTIONS.some((option) => option.value === value)
     ? (value as ModelReasoningEffort)
     : 'auto';
+}
+
+export function normalizeModelReasoningMode(value: unknown): ModelReasoningMode {
+  if (value === 'none' || value === 'toggle' || value === 'levels') {
+    return value;
+  }
+  return 'auto';
+}
+
+export function normalizeModelReasoningMetadata(
+  value: unknown,
+): ModelReasoningMetadata | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Partial<ModelReasoningMetadata>;
+  const supportedEfforts = Array.isArray(raw.supportedEfforts)
+    ? VALID_REASONING_LEVELS.filter((level) => raw.supportedEfforts?.includes(level))
+    : undefined;
+  const supportsReasoning =
+    typeof raw.supportsReasoning === 'boolean' ? raw.supportsReasoning : undefined;
+  const protocol =
+    raw.protocol === 'openai_effort' ||
+    raw.protocol === 'thinking_toggle' ||
+    raw.protocol === 'thinking_and_effort' ||
+    raw.protocol === 'enable_thinking'
+      ? raw.protocol
+      : undefined;
+  if (
+    supportsReasoning === undefined &&
+    (!supportedEfforts || supportedEfforts.length === 0) &&
+    !protocol
+  ) {
+    return undefined;
+  }
+  return {
+    ...(supportsReasoning !== undefined ? { supportsReasoning } : {}),
+    ...(supportedEfforts && supportedEfforts.length > 0 ? { supportedEfforts } : {}),
+    ...(protocol ? { protocol } : {}),
+  };
 }
 
 export function normalizeModelApiMode(value: unknown): OpenAICompatibleApiMode {
@@ -509,6 +619,12 @@ export function createQaPreset(partial?: Partial<QaModelPreset>): QaModelPreset 
     cliKind,
     cliPath: typeof partial?.cliPath === 'string' ? partial.cliPath : '',
     labelCustomized,
+    providerId: typeof partial?.providerId === 'string' && partial.providerId.trim() ? partial.providerId.trim() : undefined,
+    providerName: typeof partial?.providerName === 'string' ? partial.providerName.trim() : undefined,
+    reasoningMode: normalizeModelReasoningMode(partial?.reasoningMode) === 'auto'
+      ? undefined
+      : normalizeModelReasoningMode(partial?.reasoningMode),
+    reasoningMeta: normalizeModelReasoningMetadata(partial?.reasoningMeta),
   };
 }
 
@@ -567,10 +683,484 @@ function isDefaultQaPresetPlaceholder(preset: QaModelPreset) {
 export function modelHasBuiltInEffort(model: string | null | undefined): boolean {
   const value = (model ?? '').trim().toLowerCase();
   if (!value) return false;
-  return (
-    /(?:^|[-_(\s])(minimal|low|medium|high|xhigh|max)(?:$|[)\s])/.test(value) ||
-    /(?:低|中|高|极高)(?:$|[)\s])/.test(value)
+  if (/(?:^|[-_(\s])(minimal|low|medium|high|xhigh)(?:$|[)\s])/.test(value)) {
+    return true;
+  }
+  if (/(?:低|中|高|极高|最高)(?:$|[)\s])/.test(value)) {
+    return true;
+  }
+  const baseName = extractModelBaseNameForReasoning(value);
+  if (
+    /(?:^|[-_(\s])max(?:$|[)\s])/.test(value) &&
+    !/^(?:qwen|ernie|step|doubao|yi|spark|hunyuan|abab|baichuan|glm)/.test(baseName)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function extractModelBaseNameForReasoning(model: string | null | undefined): string {
+  const lower = (model ?? '').trim().toLowerCase();
+  if (!lower) return '';
+  const slashIdx = lower.lastIndexOf('/');
+  const afterSlash = slashIdx >= 0 ? lower.slice(slashIdx + 1) : lower;
+  const colonIdx = afterSlash.indexOf(':');
+  return colonIdx >= 0 ? afterSlash.slice(0, colonIdx) : afterSlash;
+}
+
+function extractHostForReasoning(baseUrl: string | null | undefined): string {
+  const trimmed = (baseUrl ?? '').trim();
+  if (!trimmed) return '';
+  try {
+    return new URL(trimmed).hostname.toLowerCase();
+  } catch {
+    return trimmed.toLowerCase();
+  }
+}
+
+function inferVendorModelReasoningRule(
+  model: string | null | undefined,
+  baseUrl: string | null | undefined,
+  apiMode: OpenAICompatibleApiMode | undefined,
+  cliKind: LocalCliKind | undefined,
+): ResolvedModelReasoningCapability {
+  const name = extractModelBaseNameForReasoning(model);
+  const host = extractHostForReasoning(baseUrl);
+
+  if (!name) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high', 'xhigh'],
+      protocol: 'openai_effort',
+      source: apiMode === 'local_cli' ? 'rule' : 'fallback',
+    };
+  }
+
+  // Zhipu GLM
+  if (/^glm[-_]/.test(name) || host.includes('bigmodel.cn') || host.endsWith('z.ai')) {
+    if (/^glm-(?:5\.[3-9]|[6-9](?:\b|[-.]))/.test(name)) {
+      return {
+        mode: 'levels',
+        levels: ['low', 'high', 'max'],
+        protocol: 'thinking_and_effort',
+        source: 'rule',
+      };
+    }
+    if (/^glm-5\.2(?:\b|[-.])/.test(name)) {
+      return {
+        mode: 'levels',
+        levels: ['off', 'high', 'max'],
+        protocol: 'thinking_and_effort',
+        source: 'rule',
+      };
+    }
+    if (
+      /^glm-(?:4\.[5-9]|5(?:$|[-_](?:turbo|air|flash|plus|v)|\.0|\.1)|z1\b)/.test(name) ||
+      /^glm-4\.[5-9]v/.test(name) ||
+      /^glm-5v/.test(name)
+    ) {
+      return {
+        mode: 'toggle',
+        levels: ['off', 'on'],
+        protocol: 'thinking_toggle',
+        source: 'rule',
+      };
+    }
+    if (/^glm-(?:3|4(?:$|[-_](?:flash|air|long|plus|0520|alltools|v)))/.test(name)) {
+      return { mode: 'none', levels: [], protocol: 'none', source: 'rule' };
+    }
+  }
+
+  // DeepSeek
+  if (/^deepseek[-_]/.test(name) || host.includes('deepseek.com')) {
+    if (/^deepseek-(?:reasoner|r1)/.test(name)) {
+      return { mode: 'none', levels: [], protocol: 'none', source: 'rule', fixedReasoning: true };
+    }
+    if (/^deepseek-(?:v4|flash|chat|v3)/.test(name)) {
+      return {
+        mode: 'levels',
+        levels: ['off', 'low', 'high', 'max'],
+        protocol: 'thinking_and_effort',
+        source: 'rule',
+      };
+    }
+    if (/^deepseek-coder/.test(name)) {
+      return { mode: 'none', levels: [], protocol: 'none', source: 'rule' };
+    }
+  }
+
+  // Moonshot / Kimi
+  if (/^(?:kimi|moonshot)[-_]/.test(name) || host.includes('moonshot.') || host.includes('kimi.')) {
+    if (/^kimi-k[3-9](?:\b|[-.])/.test(name)) {
+      return {
+        mode: 'levels',
+        levels: ['low', 'high', 'max'],
+        protocol: 'openai_effort',
+        source: 'rule',
+      };
+    }
+    if (/^kimi-k2\.[56]/.test(name)) {
+      return {
+        mode: 'toggle',
+        levels: ['off', 'on'],
+        protocol: 'thinking_toggle',
+        source: 'rule',
+      };
+    }
+    if (/^kimi-k2-(?:thinking|7-code)|^kimi-k2\.7-code/.test(name)) {
+      return { mode: 'none', levels: [], protocol: 'none', source: 'rule', fixedReasoning: true };
+    }
+    if (/^(?:moonshot-v1|kimi-k2(?:$|[-_](?:instruct|turbo|preview)))/.test(name)) {
+      return { mode: 'none', levels: [], protocol: 'none', source: 'rule' };
+    }
+  }
+
+  // ByteDance Doubao / Volcengine Ark
+  if (/^doubao[-_]/.test(name) || host.includes('volces.com') || host.includes('volcengine.com')) {
+    if (/^doubao-seed/.test(name)) {
+      return {
+        mode: 'levels',
+        levels: ['off', 'minimal', 'low', 'medium', 'high'],
+        protocol: 'thinking_and_effort',
+        source: 'rule',
+      };
+    }
+    if (/^doubao-1[.-]5-thinking/.test(name)) {
+      return { mode: 'none', levels: [], protocol: 'none', source: 'rule', fixedReasoning: true };
+    }
+    if (/^doubao-(?:1[.-]5|pro|lite)/.test(name)) {
+      return { mode: 'none', levels: [], protocol: 'none', source: 'rule' };
+    }
+  }
+
+  // OpenAI / Codex
+  if (/^gpt-5(?:\.[2-9]|-codex|\.1-codex)/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high', 'xhigh'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^gpt-5(?:\b|[-.])/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['minimal', 'low', 'medium', 'high'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^o[134](?:\b|[-.])/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^gpt-(?:4o|4\.1|4-turbo|4$|4-\d|3\.5)/.test(name)) {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'rule' };
+  }
+
+  // Anthropic Claude
+  if (/^claude-(?:(?:opus|sonnet)-4[.-][7-9]|5(?:\b|[-.]))/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high', 'xhigh', 'max'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^claude-(?:opus|sonnet)-4[.-]6/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high', 'max'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (
+    /^claude-(?:3-7-sonnet|3\.7-sonnet|sonnet-4|opus-4|haiku-4-5|haiku-4\.5)/.test(name) ||
+    (apiMode === 'local_cli' && cliKind === 'claude' && (name === 'sonnet' || name === 'opus'))
+  ) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (
+    /^claude-(?:3-5|3\.5|3-opus|3-sonnet|3-haiku)/.test(name) ||
+    (apiMode === 'local_cli' && cliKind === 'claude' && (name === 'haiku' || name === 'fable'))
+  ) {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'rule' };
+  }
+
+  // Google Gemini
+  if (/^gemini-helium/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^gemini-4-(?:neon|hydrogen)/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high', 'xhigh'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^gemini-4(?:\b|[-.])/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^gemini-3(?:\.[0-9]+)?-flash/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['minimal', 'low', 'medium', 'high'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^gemini-3(?:\b|[-.])/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^gemini-2\.5/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['off', 'minimal', 'low', 'medium', 'high'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^gemini-2\.0-flash-thinking/.test(name)) {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'rule', fixedReasoning: true };
+  }
+  if (/^gemini-(?:1\.5|2\.0)/.test(name)) {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'rule' };
+  }
+
+  // Alibaba Qwen / DashScope
+  if (/^qwq(?:\b|[-.])|^qwen3\.8-2\.4t/.test(name)) {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'rule', fixedReasoning: true };
+  }
+  if (/^qwen(?:4(?:\b|[-.])|3\.[89](?:\b|[-.]))/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['off', 'low', 'medium', 'high'],
+      protocol: 'enable_thinking',
+      source: 'rule',
+    };
+  }
+  if (/^qwen(?:3(?:\b|[-.])|-plus(?:\b|[-.])|-flash(?:\b|[-.]))/.test(name)) {
+    return {
+      mode: 'toggle',
+      levels: ['off', 'on'],
+      protocol: 'enable_thinking',
+      source: 'rule',
+    };
+  }
+  if (/^qwen-?(?:2\.5|2|1\.5|turbo|max|long)/.test(name)) {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'rule' };
+  }
+
+  // xAI Grok
+  if (/^grok-3-mini/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'high'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^grok-4/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^grok-(?:2|3$)/.test(name)) {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'rule' };
+  }
+
+  // MiniMax
+  if (/^minimax-m[3-9]/.test(name)) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high', 'xhigh', 'max'],
+      protocol: 'openai_effort',
+      source: 'rule',
+    };
+  }
+  if (/^minimax-m[12]/.test(name)) {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'rule', fixedReasoning: true };
+  }
+
+  // Tencent Hunyuan / Baidu ERNIE / StepFun / Mistral / Meta Llama
+  if (/^(?:magistral|hunyuan-t1|ernie-x1|step-r1)/.test(name)) {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'rule', fixedReasoning: true };
+  }
+  if (/^hunyuan-(?:turbos|a13b)/.test(name)) {
+    return {
+      mode: 'toggle',
+      levels: ['off', 'on'],
+      protocol: 'enable_thinking',
+      source: 'rule',
+    };
+  }
+  if (/^(?:mistral|ministral|codestral|pixtral|llama-[34])/.test(name)) {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'rule' };
+  }
+
+  return {
+    mode: 'levels',
+    levels: ['low', 'medium', 'high', 'xhigh'],
+    protocol: 'openai_effort',
+    source: 'fallback',
+  };
+}
+
+export function resolveModelReasoningCapability(
+  preset:
+    | Pick<
+        QaModelPreset,
+        'model' | 'baseUrl' | 'apiMode' | 'cliKind' | 'reasoningMode' | 'reasoningMeta'
+      >
+    | null
+    | undefined,
+): ResolvedModelReasoningCapability {
+  if (!preset) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high', 'xhigh'],
+      protocol: 'openai_effort',
+      source: 'fallback',
+    };
+  }
+
+  const modeOverride = normalizeModelReasoningMode(preset.reasoningMode);
+  const meta = normalizeModelReasoningMetadata(preset.reasoningMeta);
+  const detectedLevels = meta?.supportedEfforts ?? [];
+
+  if (modeOverride === 'none') {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'override' };
+  }
+  if (modeOverride === 'toggle') {
+    return {
+      mode: 'toggle',
+      levels: ['off', 'on'],
+      protocol: 'thinking_toggle',
+      source: 'override',
+    };
+  }
+  if (modeOverride === 'levels') {
+    return {
+      mode: 'levels',
+      levels: detectedLevels.length > 0 ? detectedLevels : ['low', 'medium', 'high', 'xhigh'],
+      protocol: 'openai_effort',
+      source: 'override',
+    };
+  }
+
+  if (modelHasBuiltInEffort(preset.model)) {
+    return { mode: 'builtin', levels: [], protocol: 'none', source: 'builtin' };
+  }
+
+  if (detectedLevels.length > 0) {
+    return {
+      mode: 'levels',
+      levels: detectedLevels,
+      protocol: meta?.protocol === 'thinking_toggle' ? 'thinking_toggle' : 'openai_effort',
+      source: 'detected',
+    };
+  }
+
+  if (meta?.supportsReasoning === false) {
+    return { mode: 'none', levels: [], protocol: 'none', source: 'detected' };
+  }
+
+  if (meta?.supportsReasoning === true && meta.protocol === 'thinking_toggle') {
+    return {
+      mode: 'toggle',
+      levels: ['off', 'on'],
+      protocol: 'thinking_toggle',
+      source: 'detected',
+    };
+  }
+
+  const rule = inferVendorModelReasoningRule(
+    preset.model,
+    preset.baseUrl,
+    preset.apiMode,
+    preset.cliKind,
   );
+
+  if (meta?.supportsReasoning === true && rule.mode === 'none' && !rule.fixedReasoning) {
+    return {
+      mode: 'levels',
+      levels: ['low', 'medium', 'high'],
+      protocol: 'openai_effort',
+      source: 'detected',
+    };
+  }
+
+  return rule;
+}
+
+export function getReasoningOptionsForCapability(
+  capability: ResolvedModelReasoningCapability,
+): Array<{ value: ModelReasoningEffort; labelZh: string; labelEn: string }> {
+  if (capability.mode === 'none' || capability.mode === 'builtin') {
+    return [];
+  }
+  const allowedValues: ModelReasoningEffort[] = ['auto', ...capability.levels];
+  return allowedValues
+    .map((val) => MODEL_REASONING_OPTIONS.find((opt) => opt.value === val))
+    .filter((opt): opt is (typeof MODEL_REASONING_OPTIONS)[number] => Boolean(opt))
+    .map(({ value, labelZh, labelEn }) => ({ value, labelZh, labelEn }));
+}
+
+export function coerceReasoningEffortForCapability(
+  value: ModelReasoningEffort | undefined,
+  capability: ResolvedModelReasoningCapability,
+): ModelReasoningEffort {
+  if (!value || value === 'auto' || capability.mode === 'none' || capability.mode === 'builtin') {
+    return 'auto';
+  }
+  if (capability.mode === 'toggle') {
+    return value === 'off' || value === 'on' ? value : 'auto';
+  }
+  const levels = capability.levels as string[];
+  if (levels.includes(value)) {
+    return value;
+  }
+  if (value === 'max') {
+    if (levels.includes('xhigh')) return 'xhigh';
+    if (levels.includes('high')) return 'high';
+  }
+  if (value === 'xhigh') {
+    if (levels.includes('max')) return 'max';
+    if (levels.includes('high')) return 'high';
+  }
+  if (value === 'minimal' && levels.includes('low')) {
+    return 'low';
+  }
+  return 'auto';
 }
 
 export function normalizeQaModelPresets(presets: unknown): QaModelPreset[] {
@@ -673,6 +1263,352 @@ export function resolveModelPreset(
   presetId: string | undefined,
 ): QaModelPreset | null {
   return presets.find((preset) => preset.id === presetId) ?? presets[0] ?? null;
+}
+
+const KNOWN_PROVIDER_HOST_NAMES: Array<[RegExp, string]> = [
+  [/^api\.openai\.com$/i, 'OpenAI'],
+  [/^api\.deepseek\.com$/i, 'DeepSeek'],
+  [/^openrouter\.ai$/i, 'OpenRouter'],
+  [/^generativelanguage\.googleapis\.com$/i, 'Google Gemini'],
+  [/^api\.anthropic\.com$/i, 'Anthropic'],
+  [/^api\.siliconflow\.(cn|com)$/i, 'SiliconFlow'],
+  [/^dashscope\.aliyuncs\.com$/i, 'DashScope'],
+  [/^api\.moonshot\.(cn|ai)$/i, 'Moonshot'],
+  [/^api\.x\.ai$/i, 'xAI'],
+  [/^api\.groq\.com$/i, 'Groq'],
+  [/^api\.mistral\.ai$/i, 'Mistral'],
+  [/^api\.together\.xyz$/i, 'Together'],
+  [/^ark\.cn-beijing\.volces\.com$/i, 'Volcengine'],
+  [/^open\.bigmodel\.cn$/i, 'Zhipu AI'],
+];
+
+export function inferProviderNameFromUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.host;
+    for (const [pattern, name] of KNOWN_PROVIDER_HOST_NAMES) {
+      if (pattern.test(parsed.hostname)) {
+        return name;
+      }
+    }
+    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+      return host;
+    }
+    return host.replace(/^api\./i, '');
+  } catch {
+    return trimmed;
+  }
+}
+
+function normalizeCliKind(value: unknown): LocalCliKind {
+  if (
+    value === 'claude' ||
+    value === 'codex' ||
+    value === 'pi' ||
+    value === 'opencode' ||
+    value === 'hermes' ||
+    value === 'agy'
+  ) {
+    return value;
+  }
+  return 'agy';
+}
+
+function normalizeProviderUrlKey(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+export function createModelProviderModelItem(
+  partial?: Partial<ModelProviderModelItem>,
+): ModelProviderModelItem {
+  const mode = normalizeModelReasoningMode(partial?.reasoningMode);
+  const meta = normalizeModelReasoningMetadata(partial?.reasoningMeta);
+  return {
+    id: partial?.id?.trim() || `preset-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+    model: typeof partial?.model === 'string' ? partial.model.trim() : '',
+    label: typeof partial?.label === 'string' && partial.label.trim() ? partial.label.trim() : undefined,
+    ...(mode !== 'auto' ? { reasoningMode: mode } : {}),
+    ...(meta ? { reasoningMeta: meta } : {}),
+  };
+}
+
+export function createModelProvider(
+  partial?: Partial<ModelProviderConfig>,
+): ModelProviderConfig {
+  const kind: ModelProviderKind =
+    partial?.kind === 'local_cli' || partial?.apiMode === 'local_cli'
+      ? 'local_cli'
+      : 'api';
+  const apiMode: OpenAICompatibleApiMode =
+    kind === 'local_cli'
+      ? 'local_cli'
+      : partial?.apiMode === 'responses'
+        ? 'responses'
+        : 'chat_completions';
+  const cliKind = kind === 'local_cli' ? normalizeCliKind(partial?.cliKind) : undefined;
+  const baseUrl = kind === 'api' && typeof partial?.baseUrl === 'string' ? partial.baseUrl : '';
+  const apiKey = kind === 'api' && typeof partial?.apiKey === 'string' ? partial.apiKey : '';
+  const cliPath = kind === 'local_cli' && typeof partial?.cliPath === 'string' ? partial.cliPath : '';
+  const rawModels = Array.isArray(partial?.models) ? partial.models : [];
+  const seenModelKeys = new Set<string>();
+  const models: ModelProviderModelItem[] = [];
+
+  for (const item of rawModels) {
+    if (!item || typeof item !== 'object') continue;
+    const normalizedItem = createModelProviderModelItem(item);
+    const key = normalizedItem.model.toLowerCase();
+    if (seenModelKeys.has(key)) continue;
+    seenModelKeys.add(key);
+    models.push(normalizedItem);
+  }
+
+  return {
+    id: partial?.id?.trim() || `provider-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+    name: typeof partial?.name === 'string' ? partial.name : '',
+    kind,
+    apiMode,
+    baseUrl,
+    apiKey,
+    cliKind,
+    cliPath,
+    models,
+  };
+}
+
+export function isModelProviderConfigured(
+  provider: ModelProviderConfig | null | undefined,
+): boolean {
+  if (!provider) return false;
+  if (provider.kind === 'local_cli') {
+    return true;
+  }
+  return Boolean(provider.baseUrl.trim() && provider.apiKey.trim());
+}
+
+export function getModelProviderDisplayName(
+  provider: Pick<ModelProviderConfig, 'name' | 'kind' | 'baseUrl' | 'cliKind'>,
+  l?: (zh: string, en: string) => string,
+): string {
+  if (provider.name.trim()) {
+    return provider.name.trim();
+  }
+  if (provider.kind === 'local_cli') {
+    return provider.cliKind ?? 'agy';
+  }
+  return inferProviderNameFromUrl(provider.baseUrl) || (l ? l('未命名平台', 'Unnamed Provider') : 'API');
+}
+
+export function migrateLegacyPresetsToProviders(
+  presets: QaModelPreset[],
+): ModelProviderConfig[] {
+  const normalized = normalizeQaModelPresets(presets);
+  const grouped = new Map<string, ModelProviderConfig>();
+  let index = 0;
+
+  for (const preset of normalized) {
+    if (isDefaultQaPresetPlaceholder(preset) && normalized.length === 1) {
+      return [createModelProvider({ ...DEFAULT_MODEL_PROVIDER, models: [] })];
+    }
+    const isCli = preset.apiMode === 'local_cli';
+    const cliKind = isCli ? normalizeCliKind(preset.cliKind) : undefined;
+    const cliPath = isCli ? (preset.cliPath ?? '').trim() : '';
+    const baseUrl = isCli ? '' : preset.baseUrl.trim();
+    const apiKey = isCli ? '' : preset.apiKey.trim();
+    const groupKey = isCli
+      ? `local_cli::${cliKind}::${cliPath.toLowerCase()}`
+      : `api::${preset.apiMode}::${normalizeProviderUrlKey(baseUrl)}::${apiKey}`;
+
+    let provider = grouped.get(groupKey);
+    if (!provider) {
+      index += 1;
+      const inferredName = isCli
+        ? (preset.providerName?.trim() || cliKind || 'agy')
+        : (preset.providerName?.trim() || inferProviderNameFromUrl(baseUrl) || `API ${index}`);
+      provider = createModelProvider({
+        id: preset.providerId?.trim() || `provider-migrated-${index}`,
+        name: inferredName,
+        kind: isCli ? 'local_cli' : 'api',
+        apiMode: preset.apiMode,
+        baseUrl,
+        apiKey,
+        cliKind,
+        cliPath,
+        models: [],
+      });
+      grouped.set(groupKey, provider);
+    }
+
+    const modelName = preset.model.trim();
+    const modelKey = modelName.toLowerCase();
+    if (!provider.models.some((item) => item.model.toLowerCase() === modelKey)) {
+      const mode = normalizeModelReasoningMode(preset.reasoningMode);
+      const meta = normalizeModelReasoningMetadata(preset.reasoningMeta);
+      provider.models.push({
+        id: preset.id,
+        model: modelName,
+        label:
+          preset.labelCustomized &&
+          preset.label.trim() &&
+          preset.label.trim() !== modelName
+            ? preset.label.trim()
+            : undefined,
+        ...(mode !== 'auto' ? { reasoningMode: mode } : {}),
+        ...(meta ? { reasoningMeta: meta } : {}),
+      });
+    }
+  }
+
+  const result = Array.from(grouped.values());
+  return result.length > 0 ? result : [createModelProvider({ ...DEFAULT_MODEL_PROVIDER, models: [] })];
+}
+
+export function normalizeModelProviders(
+  providers: unknown,
+  fallbackPresets?: unknown,
+): ModelProviderConfig[] {
+  if (Array.isArray(providers) && providers.length > 0) {
+    const seenIds = new Set<string>();
+    const normalized: ModelProviderConfig[] = [];
+
+    for (const item of providers) {
+      if (!item || typeof item !== 'object') continue;
+      const provider = createModelProvider(item as Partial<ModelProviderConfig>);
+      if (seenIds.has(provider.id)) continue;
+      seenIds.add(provider.id);
+      normalized.push(provider);
+    }
+
+    if (normalized.length > 0) {
+      return normalized;
+    }
+  }
+
+  if (Array.isArray(fallbackPresets) && fallbackPresets.length > 0) {
+    return migrateLegacyPresetsToProviders(normalizeQaModelPresets(fallbackPresets));
+  }
+
+  return [createModelProvider({ ...DEFAULT_MODEL_PROVIDER, models: [] })];
+}
+
+export function flattenModelProvidersToPresets(
+  providers: ModelProviderConfig[],
+): QaModelPreset[] {
+  const presets: QaModelPreset[] = [];
+  const seenIds = new Set<string>();
+
+  for (const provider of providers) {
+    const providerName = getModelProviderDisplayName(provider);
+    const isCli = provider.kind === 'local_cli';
+
+    for (const item of provider.models) {
+      const id = item.id.trim();
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
+      const modelName = item.model.trim();
+      const mode = normalizeModelReasoningMode(item.reasoningMode);
+      const meta = normalizeModelReasoningMetadata(item.reasoningMeta);
+      presets.push({
+        id,
+        label: modelName || item.label?.trim() || (isCli ? `${provider.cliKind ?? 'agy'} default` : ''),
+        baseUrl: isCli ? '' : provider.baseUrl,
+        apiKey: isCli ? '' : provider.apiKey,
+        model: modelName,
+        apiMode: isCli ? 'local_cli' : (provider.apiMode === 'responses' ? 'responses' : 'chat_completions'),
+        cliKind: isCli ? normalizeCliKind(provider.cliKind) : undefined,
+        cliPath: isCli ? (provider.cliPath ?? '') : '',
+        labelCustomized: Boolean(item.label && item.label.trim() && item.label.trim() !== modelName),
+        providerId: provider.id,
+        providerName,
+        ...(mode !== 'auto' ? { reasoningMode: mode } : {}),
+        ...(meta ? { reasoningMeta: meta } : {}),
+      });
+    }
+  }
+
+  return presets;
+}
+
+export function resolveSecretsModelProvidersAndPresets(
+  secrets: Partial<ReaderSecrets> | null | undefined,
+): { modelProviders: ModelProviderConfig[]; qaModelPresets: QaModelPreset[] } {
+  const hasExplicitProviders =
+    Array.isArray(secrets?.modelProviders) && secrets.modelProviders.length > 0;
+  const modelProviders = hasExplicitProviders
+    ? normalizeModelProviders(secrets?.modelProviders)
+    : normalizeModelProviders(undefined, secrets?.qaModelPresets);
+  const qaModelPresets = flattenModelProvidersToPresets(modelProviders);
+  return { modelProviders, qaModelPresets };
+}
+
+export function getPresetModelDisplayName(
+  preset: QaModelPreset | null | undefined,
+  l?: (zh: string, en: string) => string,
+): string {
+  if (!preset) {
+    return l ? l('选择模型', 'Select model') : 'Select model';
+  }
+  const modelName = preset.model.trim();
+  if (modelName) {
+    return modelName;
+  }
+  if (preset.apiMode === 'local_cli') {
+    const cli = preset.cliKind ?? 'agy';
+    return l ? l(`${cli} 默认`, `${cli} default`) : `${cli} default`;
+  }
+  const rawLabel = preset.label.trim();
+  if (rawLabel) {
+    const dotParts = rawLabel.split('·').map((part) => part.trim()).filter(Boolean);
+    return dotParts.length > 1 ? dotParts[dotParts.length - 1] : rawLabel;
+  }
+  return l ? l('未命名', 'Unnamed') : 'Unnamed';
+}
+
+export function getPresetProviderName(
+  preset: QaModelPreset,
+  l?: (zh: string, en: string) => string,
+): string {
+  if (preset.providerName?.trim()) {
+    return preset.providerName.trim();
+  }
+  if (preset.apiMode === 'local_cli') {
+    return preset.cliKind ?? 'agy';
+  }
+  return inferProviderNameFromUrl(preset.baseUrl) || (l ? l('默认平台', 'Default') : 'Default');
+}
+
+export interface GroupedModelPresets {
+  id: string;
+  name: string;
+  kind: ModelProviderKind;
+  presets: QaModelPreset[];
+}
+
+export function groupPresetsByProvider(
+  presets: QaModelPreset[],
+  l?: (zh: string, en: string) => string,
+): GroupedModelPresets[] {
+  const groups = new Map<string, GroupedModelPresets>();
+
+  for (const preset of presets) {
+    const kind: ModelProviderKind = preset.apiMode === 'local_cli' ? 'local_cli' : 'api';
+    const name = getPresetProviderName(preset, l);
+    const groupId =
+      preset.providerId?.trim() ||
+      (kind === 'local_cli'
+        ? `local_cli::${preset.cliKind ?? 'agy'}::${(preset.cliPath ?? '').trim().toLowerCase()}`
+        : `api::${preset.apiMode}::${normalizeProviderUrlKey(preset.baseUrl)}::${name.toLowerCase()}`);
+
+    let group = groups.get(groupId);
+    if (!group) {
+      group = { id: groupId, name, kind, presets: [] };
+      groups.set(groupId, group);
+    }
+    group.presets.push(preset);
+  }
+
+  return Array.from(groups.values());
 }
 
 export interface LibraryPreviewState {
@@ -1031,12 +1967,14 @@ export function loadSecrets(): ReaderSecrets {
     }
 
     const parsed = JSON.parse(storedSecrets) as Partial<ReaderSecrets>;
+    const resolvedModels = resolveSecretsModelProvidersAndPresets(parsed);
 
     return {
       ...DEFAULT_SECRETS,
       ...parsed,
       embeddingApiKey: parsed.embeddingApiKey?.trim() ?? '',
-      qaModelPresets: normalizeQaModelPresets(parsed.qaModelPresets),
+      modelProviders: resolvedModels.modelProviders,
+      qaModelPresets: resolvedModels.qaModelPresets,
     };
   } catch {
     return DEFAULT_SECRETS;
@@ -1053,14 +1991,26 @@ export function mergeReaderConfigWithDefaults(
     ...fallbackSettings,
     ...(value?.settings ?? {}),
   });
+  const incomingSecrets = value?.secrets;
+  const effectiveModelProviders =
+    Array.isArray(incomingSecrets?.modelProviders) && incomingSecrets.modelProviders.length > 0
+      ? incomingSecrets.modelProviders
+      : incomingSecrets &&
+          Array.isArray(incomingSecrets.qaModelPresets) &&
+          incomingSecrets.qaModelPresets.length > 0
+        ? undefined
+        : fallbackSecrets.modelProviders;
+  const resolvedModels = resolveSecretsModelProvidersAndPresets({
+    modelProviders: effectiveModelProviders,
+    qaModelPresets: incomingSecrets?.qaModelPresets ?? fallbackSecrets.qaModelPresets,
+  });
   const nextSecrets: ReaderSecrets = {
     ...DEFAULT_SECRETS,
     ...fallbackSecrets,
     ...(value?.secrets ?? {}),
     embeddingApiKey: value?.secrets?.embeddingApiKey ?? fallbackSecrets.embeddingApiKey ?? '',
-    qaModelPresets: normalizeQaModelPresets(
-      value?.secrets?.qaModelPresets ?? fallbackSecrets.qaModelPresets,
-    ),
+    modelProviders: resolvedModels.modelProviders,
+    qaModelPresets: resolvedModels.qaModelPresets,
   };
 
   if (

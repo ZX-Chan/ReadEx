@@ -49,6 +49,7 @@ export type AppTab = LibraryTab | ReaderTab | AgentTab | NotesTab | NoteTab | Re
 interface TabsState {
   tabs: AppTab[];
   activeTabId: string;
+  splitTabId: string | null;
   openTab: (documentId: string, title: string) => string;
   openAgentTab: () => string;
   openNotesTab: () => string;
@@ -60,6 +61,9 @@ interface TabsState {
   reorderTab: (sourceTabId: string, targetTabId: string, position: 'before' | 'after') => void;
   closeTab: (tabId: string) => void;
   setActiveTab: (tabId: string) => void;
+  setSplitTab: (tabId: string | null) => void;
+  clearSplitTab: () => void;
+  swapSplitTabs: () => void;
   setHomeTabTitle: (title: string) => void;
 }
 
@@ -124,6 +128,7 @@ function createGraphTab(): GraphTab {
 export const useTabsStore = create<TabsState>()((set, get) => ({
   tabs: [createHomeTab()],
   activeTabId: HOME_TAB_ID,
+  splitTabId: null,
   openTab: (documentId, title) => {
     const nextTabId = createReaderTabId(documentId);
     const existingTab = get().tabs.find((tab) => tab.id === nextTabId);
@@ -310,10 +315,17 @@ export const useTabsStore = create<TabsState>()((set, get) => ({
 
     const nextTabs = tabs.filter((tab) => tab.id !== tabId);
     const fallbackTab = nextTabs[Math.max(closingIndex - 1, 0)] ?? createHomeTab();
+    const nextActiveTabId = activeTabId === tabId ? fallbackTab.id : activeTabId;
+    const currentSplitTabId = get().splitTabId;
+    const nextSplitTabId =
+      currentSplitTabId === tabId || currentSplitTabId === nextActiveTabId
+        ? null
+        : currentSplitTabId;
 
     set({
       tabs: nextTabs.length > 0 ? nextTabs : [createHomeTab()],
-      activeTabId: activeTabId === tabId ? fallbackTab.id : activeTabId,
+      activeTabId: nextActiveTabId,
+      splitTabId: nextSplitTabId,
     });
   },
   setActiveTab: (tabId) => {
@@ -321,7 +333,42 @@ export const useTabsStore = create<TabsState>()((set, get) => ({
       return;
     }
 
-    set({ activeTabId: tabId });
+    set((state) => ({
+      activeTabId: tabId,
+      splitTabId: state.splitTabId === tabId ? null : state.splitTabId,
+    }));
+  },
+  setSplitTab: (tabId) => {
+    if (!tabId) {
+      set({ splitTabId: null });
+      return;
+    }
+    const state = get();
+    const target = state.tabs.find((tab) => tab.id === tabId && tab.type === 'reader');
+    if (!target) return;
+    if (state.activeTabId === tabId) {
+      const otherReader = state.tabs.find((tab) => tab.type === 'reader' && tab.id !== tabId);
+      if (!otherReader) return;
+      set({ activeTabId: otherReader.id, splitTabId: tabId });
+      return;
+    }
+    const activeTab = state.tabs.find((tab) => tab.id === state.activeTabId);
+    if (!activeTab || activeTab.type !== 'reader') {
+      const firstOtherReader = state.tabs.find((tab) => tab.type === 'reader' && tab.id !== tabId);
+      if (firstOtherReader) {
+        set({ activeTabId: firstOtherReader.id, splitTabId: tabId });
+      }
+      return;
+    }
+    set({ splitTabId: tabId });
+  },
+  clearSplitTab: () => {
+    set({ splitTabId: null });
+  },
+  swapSplitTabs: () => {
+    const { activeTabId, splitTabId } = get();
+    if (!splitTabId || splitTabId === activeTabId) return;
+    set({ activeTabId: splitTabId, splitTabId: activeTabId });
   },
   setHomeTabTitle: (title) => {
     set((state) => {

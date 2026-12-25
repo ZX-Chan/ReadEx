@@ -1,11 +1,27 @@
 import clsx from 'clsx';
-import { ChevronDown, ChevronRight, Plus, RefreshCw, SlidersHorizontal, TestTube2, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronRight,
+  Plus,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Terminal,
+  TestTube2,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { detectLocalCliTools, type DetectedLocalCliTool } from '../../services/desktop';
 import type {
   LocalCliKind,
+  ModelProviderConfig,
+  ModelProviderKind,
+  ModelProviderModelItem,
   ModelReasoningEffort,
+  ModelReasoningMetadata,
+  ModelReasoningMode,
   ModelRuntimeConfig,
   ModelRuntimeRole,
   OpenAICompatibleApiMode,
@@ -15,13 +31,18 @@ import type {
   ReaderSettings,
 } from '../../types/reader';
 import {
+  coerceReasoningEffortForCapability,
+  getModelProviderDisplayName,
   getModelRuntimeConfig,
-  isModelPresetConfigured,
-  MODEL_API_MODE_OPTIONS,
-  MODEL_REASONING_OPTIONS,
+  getPresetModelDisplayName,
+  getReasoningOptionsForCapability,
+  groupPresetsByProvider,
+  isModelProviderConfigured,
+  MODEL_REASONING_MODE_OPTIONS,
   normalizeModelRuntimeConfig,
   normalizeModelTemperature,
   resolveModelPreset,
+  resolveModelReasoningCapability,
 } from './readerShared';
 import { SettingsInput, SettingsSelect } from './readerPreferencesPrimitives';
 import type {
@@ -50,14 +71,28 @@ interface ReaderPreferencesModelsSectionProps {
   l: ReaderPreferencesLocalizer;
   uiLanguage: ReaderSettings['uiLanguage'];
   settings: ReaderSettings;
+  modelProviders: ModelProviderConfig[];
   qaModelPresets: QaModelPreset[];
   onSettingChange: ReaderSettingsChangeHandler;
   onListLlmModels: (preset: QaModelPreset) => Promise<OpenAICompatibleModelListResult>;
   onTestLlmConnection: (preset?: QaModelPreset) => Promise<OpenAICompatibleTestResult>;
-  onQaModelPresetAdd: () => void;
-  onQaModelPresetRemove: (presetId: string) => void;
-  onQaModelPresetChange: (presetId: string, patch: Partial<QaModelPreset>) => void;
+  onModelProviderAdd: (kind: ModelProviderKind) => void;
+  onModelProviderRemove: (providerId: string) => void;
+  onModelProviderChange: (providerId: string, patch: Partial<ModelProviderConfig>) => void;
+  onProviderModelAdd: (providerId: string, model: string) => void;
+  onProviderModelRemove: (providerId: string, modelItemId: string) => void;
+  onProviderModelToggle: (providerId: string, model: string, reasoningMeta?: ModelReasoningMetadata) => void;
+  onProviderModelUpdate: (providerId: string, modelItemId: string, patch: Partial<ModelProviderModelItem>) => void;
 }
+
+const LOCAL_CLI_KINDS: readonly LocalCliKind[] = [
+  'agy',
+  'pi',
+  'hermes',
+  'claude',
+  'codex',
+  'opencode',
+];
 
 function buildModelRoleBindings(l: ReaderPreferencesLocalizer): ModelRoleBinding[] {
   return [
@@ -80,180 +115,61 @@ function shortHost(url: string): string {
   }
 }
 
-function normalizeModelToken(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, '');
-}
-
-function formatModelOptionSubLabel(id: string, ownedBy?: string): string {
-  const meta = ownedBy?.trim() ?? '';
-  if (!meta) return '';
-  const idNorm = normalizeModelToken(id);
-  const metaNorm = normalizeModelToken(meta);
-  if (!metaNorm || idNorm === metaNorm || metaNorm.includes(idNorm) || idNorm.includes(metaNorm)) {
-    return '';
-  }
-  return meta;
-}
-
-interface ModelComboboxProps {
-  value: string;
-  onChange: (nextValue: string) => void;
-  models: Array<{ id: string; ownedBy?: string }>;
-  placeholder: string;
-  emptyOptionLabel?: string;
-}
-
-function ModelCombobox({
-  value,
-  onChange,
-  models,
-  placeholder,
-  emptyOptionLabel,
-}: ModelComboboxProps) {
-  const [open, setOpen] = useState(false);
-  const [filterActive, setFilterActive] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleOutside = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
-        setFilterActive(false);
-      }
-    };
-    window.addEventListener('mousedown', handleOutside);
-    return () => window.removeEventListener('mousedown', handleOutside);
-  }, [open]);
-
-  const query = filterActive ? value.trim().toLowerCase() : '';
-  const visibleModels = query
-    ? models.filter(
-        (m) =>
-          m.id.toLowerCase().includes(query) ||
-          (m.ownedBy?.toLowerCase().includes(query) ?? false),
-      )
-    : models;
-
-  return (
-    <div ref={containerRef} className="relative">
-      <SettingsInput
-        value={value}
-        onFocus={() => {
-          if (models.length > 0) {
-            setOpen(true);
-            setFilterActive(false);
-          }
-        }}
-        onChange={(event) => {
-          onChange(event.target.value);
-          if (models.length > 0) {
-            setOpen(true);
-            setFilterActive(true);
-          }
-        }}
-        placeholder={placeholder}
-        className={models.length > 0 ? 'pr-7' : undefined}
-      />
-      {models.length > 0 ? (
-        <button
-          type="button"
-          tabIndex={-1}
-          onMouseDown={(event) => {
-            event.preventDefault();
-            setFilterActive(false);
-            setOpen((prev) => !prev);
-          }}
-          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
-          aria-label="Toggle model list"
-        >
-          <ChevronDown
-            className={clsx('h-3.5 w-3.5 transition-transform duration-150', open && 'rotate-180')}
-            strokeWidth={2}
-          />
-        </button>
-      ) : null}
-      {open && models.length > 0 ? (
-        <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 max-h-56 overflow-y-auto rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] py-1 shadow-lg">
-          {emptyOptionLabel ? (
-            <button
-              type="button"
-              onMouseDown={(event) => {
-                event.preventDefault();
-                onChange('');
-                setOpen(false);
-                setFilterActive(false);
-              }}
-              className={clsx(
-                'flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--pq-hover)]',
-                !value.trim() ? 'bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]' : 'text-[var(--pq-text-muted)]',
-              )}
-            >
-              <span className="truncate">{emptyOptionLabel}</span>
-            </button>
-          ) : null}
-          {visibleModels.map((model) => {
-            const subLabel = formatModelOptionSubLabel(model.id, model.ownedBy);
-            const active = value === model.id;
-            return (
-              <button
-                key={model.id}
-                type="button"
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  onChange(model.id);
-                  setOpen(false);
-                  setFilterActive(false);
-                }}
-                className={clsx(
-                  'flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--pq-hover)]',
-                  active ? 'bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]' : 'text-[var(--pq-text)]',
-                )}
-              >
-                <span className="truncate font-mono text-[11.5px]">{model.id}</span>
-                {subLabel ? (
-                  <span className="shrink-0 truncate text-[10.5px] text-[var(--pq-text-faint)]">
-                    {subLabel}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-          {visibleModels.length === 0 ? (
-            <div className="px-2.5 py-2 text-[11.5px] text-[var(--pq-text-faint)]">No matching models</div>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
+function buildProbePresetFromProvider(provider: ModelProviderConfig): QaModelPreset {
+  const firstModel = provider.models[0]?.model ?? '';
+  const isCli = provider.kind === 'local_cli';
+  return {
+    id: `probe-${provider.id}`,
+    label: firstModel || getModelProviderDisplayName(provider),
+    baseUrl: isCli ? '' : provider.baseUrl,
+    apiKey: isCli ? '' : provider.apiKey,
+    model: firstModel,
+    apiMode: isCli ? 'local_cli' : (provider.apiMode === 'responses' ? 'responses' : 'chat_completions'),
+    cliKind: isCli ? (provider.cliKind ?? 'agy') : undefined,
+    cliPath: isCli ? (provider.cliPath ?? '') : '',
+    providerId: provider.id,
+    providerName: getModelProviderDisplayName(provider),
+  };
 }
 
 export function ReaderPreferencesModelsSection({
   active,
   l,
   settings,
+  modelProviders,
   qaModelPresets,
   onSettingChange,
   onListLlmModels,
   onTestLlmConnection,
-  onQaModelPresetAdd,
-  onQaModelPresetRemove,
-  onQaModelPresetChange,
+  onModelProviderAdd,
+  onModelProviderRemove,
+  onModelProviderChange,
+  onProviderModelAdd,
+  onProviderModelRemove,
+  onProviderModelToggle,
+  onProviderModelUpdate,
 }: ReaderPreferencesModelsSectionProps) {
-  const [expandedPresetIds, setExpandedPresetIds] = useState<Set<string>>(() => new Set());
-  const prevPresetIdsRef = useRef<Set<string>>(new Set(qaModelPresets.map((p) => p.id)));
-  const [presetModelListLoadingMap, setPresetModelListLoadingMap] = useState<Record<string, boolean>>({});
-  const [presetModelListResultMap, setPresetModelListResultMap] = useState<
+  const [expandedProviderIds, setExpandedProviderIds] = useState<Set<string>>(() => new Set());
+  const prevProviderIdsRef = useRef<Set<string>>(new Set(modelProviders.map((p) => p.id)));
+  const [modelInputMap, setModelInputMap] = useState<Record<string, string>>({});
+  const [fetchedFilterMap, setFetchedFilterMap] = useState<Record<string, string>>({});
+  const [modelListLoadingMap, setModelListLoadingMap] = useState<Record<string, boolean>>({});
+  const [modelListResultMap, setModelListResultMap] = useState<
     Record<string, OpenAICompatibleModelListResult | null>
   >({});
-  const [presetModelListErrorMap, setPresetModelListErrorMap] = useState<Record<string, string>>({});
-  const [presetTestLoadingMap, setPresetTestLoadingMap] = useState<Record<string, boolean>>({});
-  const [presetTestResultMap, setPresetTestResultMap] = useState<
+  const [modelListErrorMap, setModelListErrorMap] = useState<Record<string, string>>({});
+  const [testLoadingMap, setTestLoadingMap] = useState<Record<string, boolean>>({});
+  const [testResultMap, setTestResultMap] = useState<
     Record<string, OpenAICompatibleTestResult | null>
   >({});
   const [expandedModelConfigKey, setExpandedModelConfigKey] = useState<string | null>(null);
   const [cliTools, setCliTools] = useState<DetectedLocalCliTool[]>([]);
   const modelRoleBindings = buildModelRoleBindings(l);
+
+  const groupedRolePresets = useMemo(
+    () => groupPresetsByProvider(qaModelPresets, l),
+    [qaModelPresets, l],
+  );
 
   useEffect(() => {
     if (!active) return;
@@ -261,17 +177,17 @@ export function ReaderPreferencesModelsSection({
   }, [active]);
 
   useEffect(() => {
-    const currentIds = new Set(qaModelPresets.map((p) => p.id));
-    for (const preset of qaModelPresets) {
-      if (!prevPresetIdsRef.current.has(preset.id)) {
-        setExpandedPresetIds((prev) => new Set(prev).add(preset.id));
+    const currentIds = new Set(modelProviders.map((p) => p.id));
+    for (const provider of modelProviders) {
+      if (!prevProviderIdsRef.current.has(provider.id)) {
+        setExpandedProviderIds((prev) => new Set(prev).add(provider.id));
       }
     }
-    prevPresetIdsRef.current = currentIds;
-  }, [qaModelPresets]);
+    prevProviderIdsRef.current = currentIds;
+  }, [modelProviders]);
 
-  const togglePresetExpanded = (id: string) => {
-    setExpandedPresetIds((prev) => {
+  const toggleProviderExpanded = (id: string) => {
+    setExpandedProviderIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -279,42 +195,63 @@ export function ReaderPreferencesModelsSection({
     });
   };
 
-  const handleListModelPresetModels = async (preset: QaModelPreset) => {
-    setPresetModelListLoadingMap((current) => ({ ...current, [preset.id]: true }));
-    setPresetModelListErrorMap((current) => ({ ...current, [preset.id]: '' }));
+  const handleListProviderModels = async (provider: ModelProviderConfig) => {
+    setModelListLoadingMap((current) => ({ ...current, [provider.id]: true }));
+    setModelListErrorMap((current) => ({ ...current, [provider.id]: '' }));
     try {
-      const result = await onListLlmModels(preset);
-      setPresetModelListResultMap((current) => ({ ...current, [preset.id]: result }));
+      const result = await onListLlmModels(buildProbePresetFromProvider(provider));
+      setModelListResultMap((current) => ({ ...current, [provider.id]: result }));
+      const metaById = new Map(
+        result.models
+          .filter((item) => item.reasoning)
+          .map((item) => [item.id.trim().toLowerCase(), item.reasoning!]),
+      );
+      if (metaById.size > 0) {
+        for (const enabledItem of provider.models) {
+          const detected = metaById.get(enabledItem.model.trim().toLowerCase());
+          if (detected) {
+            onProviderModelUpdate(provider.id, enabledItem.id, { reasoningMeta: detected });
+          }
+        }
+      }
     } catch (nextError) {
-      setPresetModelListErrorMap((current) => ({
+      setModelListErrorMap((current) => ({
         ...current,
-        [preset.id]: nextError instanceof Error ? nextError.message : l('读取模型列表失败', 'Failed to load models'),
+        [provider.id]: nextError instanceof Error ? nextError.message : l('读取模型列表失败', 'Failed to load models'),
       }));
     } finally {
-      setPresetModelListLoadingMap((current) => ({ ...current, [preset.id]: false }));
+      setModelListLoadingMap((current) => ({ ...current, [provider.id]: false }));
     }
   };
 
-  const handleTestModelPreset = async (preset: QaModelPreset) => {
-    setPresetTestLoadingMap((current) => ({ ...current, [preset.id]: true }));
-    setPresetTestResultMap((current) => ({ ...current, [preset.id]: null }));
+  const handleTestProvider = async (provider: ModelProviderConfig) => {
+    setTestLoadingMap((current) => ({ ...current, [provider.id]: true }));
+    setTestResultMap((current) => ({ ...current, [provider.id]: null }));
+    const probe = buildProbePresetFromProvider(provider);
     try {
-      const result = await onTestLlmConnection(preset);
-      setPresetTestResultMap((current) => ({ ...current, [preset.id]: result }));
+      const result = await onTestLlmConnection(probe);
+      setTestResultMap((current) => ({ ...current, [provider.id]: result }));
     } catch (nextError) {
-      setPresetTestResultMap((current) => ({
+      setTestResultMap((current) => ({
         ...current,
-        [preset.id]: {
+        [provider.id]: {
           ok: false,
-          endpoint: preset.baseUrl.trim(),
-          model: preset.model.trim(),
+          endpoint: probe.baseUrl.trim(),
+          model: probe.model.trim(),
           latencyMs: 0,
           message: nextError instanceof Error ? nextError.message : l('测试失败', 'Test failed'),
         },
       }));
     } finally {
-      setPresetTestLoadingMap((current) => ({ ...current, [preset.id]: false }));
+      setTestLoadingMap((current) => ({ ...current, [provider.id]: false }));
     }
+  };
+
+  const handleManualModelAdd = (providerId: string) => {
+    const raw = (modelInputMap[providerId] ?? '').trim();
+    if (!raw) return;
+    onProviderModelAdd(providerId, raw);
+    setModelInputMap((current) => ({ ...current, [providerId]: '' }));
   };
 
   const handleModelRuntimeConfigChange = (
@@ -335,41 +272,70 @@ export function ReaderPreferencesModelsSection({
   return (
     <div className="space-y-6">
       <section>
-        <div className="mb-2 flex items-center justify-between">
+        <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="text-[12px] font-semibold text-[var(--pq-text-muted)]">
-            {l('模型预设', 'Model Presets')}
+            {l('模型厂商与平台', 'Model Providers & Platforms')}
           </h3>
-          <button
-            type="button"
-            onClick={onQaModelPresetAdd}
-            className="pq-button h-7 gap-1 px-2 text-[12px]"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-            <span>{l('添加', 'Add')}</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onModelProviderAdd('api')}
+              className="pq-button h-7 gap-1 px-2 text-[12px]"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>{l('API 平台', 'API Provider')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onModelProviderAdd('local_cli')}
+              className="pq-button h-7 gap-1 px-2 text-[12px]"
+            >
+              <Terminal className="h-3 w-3" strokeWidth={2} />
+              <span>{l('本地 CLI', 'Local CLI')}</span>
+            </button>
+          </div>
         </div>
 
         <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
-          {qaModelPresets.map((preset) => {
-            const expanded = expandedPresetIds.has(preset.id);
-            const isLocalCli = preset.apiMode === 'local_cli';
-            const cliKind: LocalCliKind = preset.cliKind ?? 'agy';
+          {modelProviders.map((provider) => {
+            const expanded = expandedProviderIds.has(provider.id);
+            const isLocalCli = provider.kind === 'local_cli';
+            const cliKind: LocalCliKind = provider.cliKind ?? 'agy';
             const detectedCli = cliTools.find((item) => item.kind === cliKind) ?? null;
-            const cliReady = Boolean(preset.cliPath?.trim() || detectedCli?.available);
-            const configured = isLocalCli ? cliReady : isModelPresetConfigured(preset);
-            const modelListResult = presetModelListResultMap[preset.id];
+            const cliReady = Boolean(provider.cliPath?.trim() || detectedCli?.available);
+            const connectionReady = isLocalCli ? cliReady : isModelProviderConfigured(provider);
+            const configured = connectionReady && provider.models.length > 0;
+            const modelListResult = modelListResultMap[provider.id];
             const loadedModels = modelListResult?.models ?? [];
-            const modelListError = presetModelListErrorMap[preset.id];
-            const testResult = presetTestResultMap[preset.id];
+            const modelListError = modelListErrorMap[provider.id];
+            const testResult = testResultMap[provider.id];
+            const displayName = getModelProviderDisplayName(provider, l);
+            const enabledModelKeys = new Set(
+              provider.models.map((item) => item.model.trim().toLowerCase()),
+            );
+            const hasCliDefaultModel = isLocalCli && enabledModelKeys.has('');
+            const fetchedFilter = (fetchedFilterMap[provider.id] ?? '').trim().toLowerCase();
+            const filteredFetchedModels = fetchedFilter
+              ? loadedModels.filter(
+                  (m) =>
+                    m.id.toLowerCase().includes(fetchedFilter) ||
+                    (m.ownedBy?.toLowerCase().includes(fetchedFilter) ?? false),
+                )
+              : loadedModels;
+
+            const modelCountLabel = l(
+              `${provider.models.length} 个模型`,
+              `${provider.models.length} ${provider.models.length === 1 ? 'model' : 'models'}`,
+            );
             const subtitle = isLocalCli
-              ? [`CLI · ${cliKind}`, preset.model.trim()].filter(Boolean).join(' · ')
-              : [preset.model.trim(), shortHost(preset.baseUrl)].filter(Boolean).join(' · ');
+              ? [modelCountLabel, cliKind].filter(Boolean).join(' · ')
+              : [modelCountLabel, shortHost(provider.baseUrl)].filter(Boolean).join(' · ');
 
             return (
-              <div key={preset.id} className="py-1">
+              <div key={provider.id} className="py-1">
                 <button
                   type="button"
-                  onClick={() => togglePresetExpanded(preset.id)}
+                  onClick={() => toggleProviderExpanded(provider.id)}
                   aria-expanded={expanded}
                   className="flex h-10 w-full items-center justify-between gap-3 rounded-[6px] px-1.5 text-left transition-colors hover:bg-[var(--pq-hover)]"
                 >
@@ -388,7 +354,14 @@ export function ReaderPreferencesModelsSection({
                       )}
                     />
                     <span className="truncate text-[13px] font-medium text-[var(--pq-text)]">
-                      {preset.label || preset.model || (isLocalCli ? cliKind : l('未命名模型', 'Unnamed Preset'))}
+                      {displayName}
+                    </span>
+                    <span className="shrink-0 rounded bg-[var(--pq-surface-3)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--pq-text-muted)]">
+                      {isLocalCli
+                        ? 'CLI'
+                        : provider.apiMode === 'responses'
+                          ? 'Responses'
+                          : 'API'}
                     </span>
                     {subtitle ? (
                       <span className="hidden min-w-0 truncate text-[11.5px] text-[var(--pq-text-faint)] sm:inline">
@@ -397,7 +370,7 @@ export function ReaderPreferencesModelsSection({
                     ) : null}
                   </div>
                   <span className="shrink-0 text-[11.5px] text-[var(--pq-text-faint)]">
-                    {configured ? (expanded ? l('收起', 'Hide') : l('展开', 'Edit')) : l('待配置', 'Setup')}
+                    {configured ? (expanded ? l('收起', 'Hide') : l('管理', 'Edit')) : l('待配置', 'Setup')}
                   </span>
                 </button>
 
@@ -405,123 +378,121 @@ export function ReaderPreferencesModelsSection({
                   <div className="pq-fade-in mb-2 ml-6 mr-1 mt-1 space-y-3 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-3">
                     <div className="grid gap-2.5 sm:grid-cols-2">
                       <label className="space-y-1">
-                        <div className="text-[11px] text-[var(--pq-text-muted)]">{l('显示名称', 'Label')}</div>
+                        <div className="text-[11px] text-[var(--pq-text-muted)]">
+                          {l('厂商 / 平台名称', 'Provider / Platform Name')}
+                        </div>
                         <SettingsInput
-                          value={preset.label}
-                          onChange={(event) => onQaModelPresetChange(preset.id, { label: event.target.value })}
-                          placeholder={isLocalCli ? l('自定义名称（可选）', 'Custom label (optional)') : 'DeepSeek / GPT / Gemini'}
+                          value={provider.name}
+                          onChange={(event) =>
+                            onModelProviderChange(provider.id, { name: event.target.value })
+                          }
+                          placeholder={isLocalCli ? cliKind : 'OpenAI / DeepSeek / OpenRouter'}
                         />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[11px] text-[var(--pq-text-muted)]">{l('接口格式', 'Format')}</div>
-                        <SettingsSelect
-                          value={preset.apiMode}
-                          onChange={(event) => {
-                            const nextMode = event.target.value as OpenAICompatibleApiMode;
-                            onQaModelPresetChange(preset.id, {
-                              apiMode: nextMode,
-                              cliKind: nextMode === 'local_cli' ? preset.cliKind ?? 'agy' : preset.cliKind,
-                            });
-                          }}
-                        >
-                          {MODEL_API_MODE_OPTIONS.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {l(option.labelZh, option.labelEn)}
-                            </option>
-                          ))}
-                        </SettingsSelect>
                       </label>
 
                       {isLocalCli ? (
-                        <>
-                          <label className="space-y-1">
-                            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--pq-text-muted)]">
-                              <span>{l('CLI 工具', 'CLI Tool')}</span>
-                              <span
-                                className={clsx(
-                                  'text-[10.5px]',
-                                  cliReady ? 'text-[var(--pq-success)]' : 'text-[var(--pq-warning)]',
-                                )}
-                                title={detectedCli?.path || ''}
-                              >
-                                {preset.cliPath?.trim()
-                                  ? l('使用自定义路径', 'Custom path')
-                                  : detectedCli?.available
-                                    ? l('已检测到', 'Detected')
-                                    : l('未检测到', 'Not found')}
-                              </span>
-                            </div>
-                            <SettingsSelect
-                              value={cliKind}
-                              onChange={(event) =>
-                                onQaModelPresetChange(preset.id, { cliKind: event.target.value as LocalCliKind })
-                              }
+                        <label className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--pq-text-muted)]">
+                            <span>{l('CLI 工具', 'CLI Tool')}</span>
+                            <span
+                              className={clsx(
+                                'text-[10.5px]',
+                                cliReady ? 'text-[var(--pq-success)]' : 'text-[var(--pq-warning)]',
+                              )}
+                              title={detectedCli?.path || ''}
                             >
-                              {(['agy', 'pi', 'hermes', 'claude', 'codex', 'opencode'] as const).map((kind) => {
-                                const info = cliTools.find((item) => item.kind === kind);
-                                return (
-                                  <option key={kind} value={kind}>
-                                    {kind} {info?.available ? l('（已安装）', '(installed)') : l('（未检测到）', '(not found)')}
-                                  </option>
-                                );
-                              })}
-                            </SettingsSelect>
-                          </label>
-                          <div className="space-y-1">
-                            <div className="text-[11px] text-[var(--pq-text-muted)]">
-                              {l('模型（可选）', 'Model (optional)')}
-                            </div>
-                            <ModelCombobox
-                              value={preset.model}
-                              onChange={(nextModel) => onQaModelPresetChange(preset.id, { model: nextModel })}
-                              models={loadedModels}
-                              placeholder={l('留空跟随 CLI 默认，可输入或下拉选择', 'Blank for CLI default, type or select')}
-                              emptyOptionLabel={l('跟随 CLI 默认', 'CLI default')}
-                            />
+                              {provider.cliPath?.trim()
+                                ? l('使用自定义路径', 'Custom path')
+                                : detectedCli?.available
+                                  ? l('已检测到', 'Detected')
+                                  : l('未检测到', 'Not found')}
+                            </span>
                           </div>
-                          <label className="space-y-1 sm:col-span-2">
-                            <div className="text-[11px] text-[var(--pq-text-muted)]">
-                              {l('可执行文件路径（可选，留空自动探测）', 'Executable path (optional)')}
+                          <SettingsSelect
+                            value={cliKind}
+                            onChange={(event) => {
+                              const nextKind = event.target.value as LocalCliKind;
+                              const shouldUpdateName =
+                                !provider.name.trim() ||
+                                LOCAL_CLI_KINDS.includes(provider.name.trim() as LocalCliKind);
+                              onModelProviderChange(provider.id, {
+                                cliKind: nextKind,
+                                ...(shouldUpdateName ? { name: nextKind } : {}),
+                              });
+                            }}
+                          >
+                            {LOCAL_CLI_KINDS.map((kind) => {
+                              const info = cliTools.find((item) => item.kind === kind);
+                              return (
+                                <option key={kind} value={kind}>
+                                  {kind}{' '}
+                                  {info?.available
+                                    ? l('（已安装）', '(installed)')
+                                    : l('（未检测到）', '(not found)')}
+                                </option>
+                              );
+                            })}
+                          </SettingsSelect>
+                        </label>
+                      ) : (
+                        <label className="space-y-1">
+                          <div className="text-[11px] text-[var(--pq-text-muted)]">
+                            {l('接口格式', 'API Format')}
+                          </div>
+                          <SettingsSelect
+                            value={provider.apiMode === 'responses' ? 'responses' : 'chat_completions'}
+                            onChange={(event) =>
+                              onModelProviderChange(provider.id, {
+                                apiMode: event.target.value as OpenAICompatibleApiMode,
+                              })
+                            }
+                          >
+                            <option value="chat_completions">Chat Completions</option>
+                            <option value="responses">Responses API</option>
+                          </SettingsSelect>
+                        </label>
+                      )}
+
+                      {isLocalCli ? (
+                        <label className="space-y-1 sm:col-span-2">
+                          <div className="text-[11px] text-[var(--pq-text-muted)]">
+                            {l('可执行文件路径（可选，留空自动探测）', 'Executable path (optional)')}
+                          </div>
+                          <SettingsInput
+                            value={provider.cliPath ?? ''}
+                            onChange={(event) =>
+                              onModelProviderChange(provider.id, { cliPath: event.target.value })
+                            }
+                            placeholder={detectedCli?.path || l('自动探测 PATH', 'Auto-detect from PATH')}
+                          />
+                          {cliKind === 'agy' || cliKind === 'claude' || cliKind === 'codex' ? (
+                            <div className="text-[11px] text-[var(--pq-text-faint)]">
+                              {l(
+                                '已启用长驻会话模式：同一篇论文的连续追问直接复用会话，避免重复冷启动与重复发送全文。',
+                                'Persistent session enabled: follow-up turns on the same paper reuse the active session without cold starts.',
+                              )}
                             </div>
-                            <SettingsInput
-                              value={preset.cliPath ?? ''}
-                              onChange={(event) => onQaModelPresetChange(preset.id, { cliPath: event.target.value })}
-                              placeholder={detectedCli?.path || l('自动探测 PATH', 'Auto-detect from PATH')}
-                            />
-                            {cliKind === 'agy' || cliKind === 'claude' ? (
-                              <div className="text-[11px] text-[var(--pq-text-faint)]">
-                                {l(
-                                  '已启用后台预热进程池：首次对话后会自动在后台预热下一次会话，避免每次提问重复冷启动。',
-                                  'Background warm-pool enabled: pre-warms the next session after each turn to avoid repeated cold starts.',
-                                )}
-                              </div>
-                            ) : null}
-                          </label>
-                        </>
+                          ) : null}
+                        </label>
                       ) : (
                         <>
                           <label className="space-y-1 sm:col-span-2">
                             <div className="text-[11px] text-[var(--pq-text-muted)]">Base URL</div>
                             <SettingsInput
-                              value={preset.baseUrl}
-                              onChange={(event) => onQaModelPresetChange(preset.id, { baseUrl: event.target.value })}
+                              value={provider.baseUrl}
+                              onChange={(event) =>
+                                onModelProviderChange(provider.id, { baseUrl: event.target.value })
+                              }
                               placeholder="https://api.openai.com"
                             />
                           </label>
-                          <div className="space-y-1">
-                            <div className="text-[11px] text-[var(--pq-text-muted)]">{l('模型名称', 'Model')}</div>
-                            <ModelCombobox
-                              value={preset.model}
-                              onChange={(nextModel) => onQaModelPresetChange(preset.id, { model: nextModel })}
-                              models={loadedModels}
-                              placeholder="deepseek-chat"
-                            />
-                          </div>
-                          <label className="space-y-1">
+                          <label className="space-y-1 sm:col-span-2">
                             <div className="text-[11px] text-[var(--pq-text-muted)]">API Key</div>
                             <SettingsInput
-                              value={preset.apiKey}
-                              onChange={(event) => onQaModelPresetChange(preset.id, { apiKey: event.target.value })}
+                              value={provider.apiKey}
+                              onChange={(event) =>
+                                onModelProviderChange(provider.id, { apiKey: event.target.value })
+                              }
                               type="password"
                               placeholder="sk-..."
                             />
@@ -533,46 +504,53 @@ export function ReaderPreferencesModelsSection({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => void handleListModelPresetModels(preset)}
+                        onClick={() => void handleListProviderModels(provider)}
                         disabled={
-                          (isLocalCli ? !configured : !preset.baseUrl.trim()) ||
-                          Boolean(presetModelListLoadingMap[preset.id])
+                          (isLocalCli ? !connectionReady : !provider.baseUrl.trim()) ||
+                          Boolean(modelListLoadingMap[provider.id])
                         }
                         className="pq-button h-7 gap-1 px-2.5 text-[11.5px] disabled:opacity-50"
                       >
                         <RefreshCw
-                          className={clsx('h-3 w-3', presetModelListLoadingMap[preset.id] && 'animate-spin')}
+                          className={clsx('h-3 w-3', modelListLoadingMap[provider.id] && 'animate-spin')}
                           strokeWidth={1.9}
                         />
-                        <span>{presetModelListLoadingMap[preset.id] ? l('读取中', 'Loading') : l('拉取列表', 'Fetch Models')}</span>
+                        <span>
+                          {modelListLoadingMap[provider.id]
+                            ? l('拉取中', 'Loading')
+                            : l('拉取模型', 'Fetch Models')}
+                        </span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleTestModelPreset(preset)}
-                        disabled={!configured || Boolean(presetTestLoadingMap[preset.id])}
+                        onClick={() => void handleTestProvider(provider)}
+                        disabled={
+                          (isLocalCli ? !connectionReady : !configured) ||
+                          Boolean(testLoadingMap[provider.id])
+                        }
                         className="pq-button h-7 gap-1 px-2.5 text-[11.5px] disabled:opacity-50"
                       >
                         <TestTube2 className="h-3 w-3" strokeWidth={1.9} />
-                        <span>{presetTestLoadingMap[preset.id] ? l('测试中', 'Testing') : l('测试连接', 'Test')}</span>
+                        <span>
+                          {testLoadingMap[provider.id]
+                            ? l('测试中', 'Testing')
+                            : l('测试连接', 'Test')}
+                        </span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => onQaModelPresetRemove(preset.id)}
-                        disabled={qaModelPresets.length <= 1}
+                        onClick={() => onModelProviderRemove(provider.id)}
+                        disabled={modelProviders.length <= 1}
                         className="ml-auto inline-flex h-7 items-center gap-1 rounded-[5px] px-2 text-[11.5px] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-error-bg)] hover:text-[var(--pq-danger)] disabled:opacity-40"
                       >
                         <Trash2 className="h-3 w-3" strokeWidth={1.9} />
-                        <span>{l('删除', 'Delete')}</span>
+                        <span>{l('删除平台', 'Delete')}</span>
                       </button>
                     </div>
 
                     {modelListError ? (
                       <div className="rounded-[5px] bg-[var(--pq-error-bg)] px-2.5 py-1.5 text-[11.5px] text-[var(--pq-error)]">
                         {modelListError}
-                      </div>
-                    ) : modelListResult ? (
-                      <div className="rounded-[5px] bg-[var(--pq-accent-soft)] px-2.5 py-1.5 text-[11.5px] text-[var(--pq-accent)]">
-                        {l(`已读取 ${loadedModels.length} 个模型`, `Loaded ${loadedModels.length} models`)}
                       </div>
                     ) : null}
 
@@ -590,6 +568,212 @@ export function ReaderPreferencesModelsSection({
                         {testResult.message ? ` · ${testResult.message}` : ''}
                       </div>
                     ) : null}
+
+                    {/* Enabled Models List */}
+                    <div className="space-y-2 border-t border-[var(--pq-border-subtle)] pt-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-[var(--pq-text-muted)]">
+                          {l('已启用模型', 'Enabled Models')} ({provider.models.length})
+                        </span>
+                        {isLocalCli && !hasCliDefaultModel ? (
+                          <button
+                            type="button"
+                            onClick={() => onProviderModelAdd(provider.id, '')}
+                            className="text-[11px] font-medium text-[var(--pq-accent)] hover:underline"
+                          >
+                            + {l('添加 CLI 默认模型', 'Add CLI default')}
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {provider.models.length === 0 ? (
+                        <div className="rounded-[6px] border border-dashed border-[var(--pq-border)] px-2.5 py-2 text-[11.5px] text-[var(--pq-text-faint)]">
+                          {l(
+                            '尚未启用任何模型。可点击上方「拉取模型」勾选，或在下方手动输入模型 ID。',
+                            'No models enabled yet. Click "Fetch Models" to pick, or type a model ID below.',
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          {provider.models.map((item) => {
+                            const label = item.model.trim() || l(`${cliKind} 默认`, `${cliKind} default`);
+                            const autoCap = resolveModelReasoningCapability({
+                              model: item.model,
+                              baseUrl: provider.baseUrl,
+                              apiMode: provider.kind === 'local_cli' ? 'local_cli' : provider.apiMode,
+                              cliKind: provider.cliKind,
+                              reasoningMode: 'auto',
+                              reasoningMeta: item.reasoningMeta,
+                            });
+                            const autoHint =
+                              autoCap.mode === 'builtin'
+                                ? l('自带', 'built-in')
+                                : autoCap.mode === 'none'
+                                  ? autoCap.fixedReasoning
+                                    ? l('固定', 'fixed')
+                                    : l('无', 'none')
+                                  : autoCap.mode === 'toggle'
+                                    ? l('开关', 'toggle')
+                                    : l(`${autoCap.levels.length}档`, `${autoCap.levels.length} lvls`);
+                            const currentMode: ModelReasoningMode = item.reasoningMode ?? 'auto';
+                            return (
+                              <div
+                                key={item.id}
+                                className="flex items-center justify-between gap-2 rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] py-1 pl-2.5 pr-1.5 text-[11.5px] text-[var(--pq-text)]"
+                              >
+                                <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{label}</span>
+                                <select
+                                  value={currentMode}
+                                  onChange={(event) => {
+                                    const nextMode = event.target.value as ModelReasoningMode;
+                                    onProviderModelUpdate(provider.id, item.id, {
+                                      reasoningMode: nextMode === 'auto' ? undefined : nextMode,
+                                    });
+                                  }}
+                                  title={l('思考强度模式（自动识别或手动覆写）', 'Reasoning mode (auto or manual override)')}
+                                  className="h-6 shrink-0 rounded-[4px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-1.5 text-[10.5px] text-[var(--pq-text-muted)] outline-none focus:border-[var(--pq-accent)]"
+                                >
+                                  {MODEL_REASONING_MODE_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.value === 'auto'
+                                        ? `${l('自动', 'Auto')} (${autoHint})`
+                                        : l(opt.labelZh, opt.labelEn)}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => onProviderModelRemove(provider.id, item.id)}
+                                  title={l('移除模型', 'Remove model')}
+                                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-danger)]"
+                                >
+                                  <X className="h-3 w-3" strokeWidth={2} />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-1.5">
+                        <SettingsInput
+                          value={modelInputMap[provider.id] ?? ''}
+                          onChange={(event) =>
+                            setModelInputMap((current) => ({
+                              ...current,
+                              [provider.id]: event.target.value,
+                            }))
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault();
+                              handleManualModelAdd(provider.id);
+                            }
+                          }}
+                          placeholder={
+                            isLocalCli
+                              ? l('手动添加模型 ID（如 claude-sonnet-4-6）', 'Add model ID manually')
+                              : l('手动添加模型 ID（如 gpt-5.4 / deepseek-chat）', 'Add model ID manually')
+                          }
+                          className="flex-1"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleManualModelAdd(provider.id)}
+                          disabled={!(modelInputMap[provider.id] ?? '').trim()}
+                          className="pq-button h-8 shrink-0 gap-1 px-2.5 text-[11.5px] disabled:opacity-40"
+                        >
+                          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                          <span>{l('添加', 'Add')}</span>
+                        </button>
+                      </div>
+
+                      {loadedModels.length > 0 ? (
+                        <div className="space-y-1.5 rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-medium text-[var(--pq-text-muted)]">
+                              {l(
+                                `远端可用模型 (${loadedModels.length}) · 点击勾选启用`,
+                                `Available models (${loadedModels.length}) · click to toggle`,
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setModelListResultMap((current) => ({ ...current, [provider.id]: null }))
+                              }
+                              className="text-[10.5px] text-[var(--pq-text-faint)] hover:text-[var(--pq-text)]"
+                            >
+                              {l('收起列表', 'Hide')}
+                            </button>
+                          </div>
+                          {loadedModels.length > 6 ? (
+                            <div className="relative">
+                              <Search
+                                className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--pq-text-faint)]"
+                                strokeWidth={2}
+                              />
+                              <input
+                                type="text"
+                                value={fetchedFilterMap[provider.id] ?? ''}
+                                onChange={(event) =>
+                                  setFetchedFilterMap((current) => ({
+                                    ...current,
+                                    [provider.id]: event.target.value,
+                                  }))
+                                }
+                                placeholder={l('筛选模型...', 'Filter models...')}
+                                className="h-7 w-full rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] pl-7 pr-2 text-[11.5px] text-[var(--pq-text)] outline-none focus:border-[var(--pq-accent)]"
+                              />
+                            </div>
+                          ) : null}
+                          <div className="max-h-44 space-y-0.5 overflow-y-auto pr-0.5">
+                            {filteredFetchedModels.map((model) => {
+                              const enabled = enabledModelKeys.has(model.id.trim().toLowerCase());
+                              const detectedBadge = model.reasoning?.supportedEfforts?.length
+                                ? l(`${model.reasoning.supportedEfforts.length}档`, `${model.reasoning.supportedEfforts.length} lvls`)
+                                : model.reasoning?.supportsReasoning === false
+                                  ? l('无推理', 'no reasoning')
+                                  : model.reasoning?.supportsReasoning === true
+                                    ? l('支持思考', 'reasoning')
+                                    : '';
+                              return (
+                                <button
+                                  key={model.id}
+                                  type="button"
+                                  onClick={() => onProviderModelToggle(provider.id, model.id, model.reasoning)}
+                                  className={clsx(
+                                    'flex w-full items-center justify-between gap-2 rounded-[5px] px-2 py-1 text-left text-[11.5px] transition-colors',
+                                    enabled
+                                      ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                                      : 'text-[var(--pq-text)] hover:bg-[var(--pq-hover)]',
+                                  )}
+                                >
+                                  <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
+                                    {model.id}
+                                  </span>
+                                  {detectedBadge ? (
+                                    <span className="shrink-0 rounded bg-[var(--pq-surface-3)] px-1 py-0.5 text-[10px] text-[var(--pq-text-faint)]">
+                                      {detectedBadge}
+                                    </span>
+                                  ) : null}
+                                  {enabled ? (
+                                    <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                                  ) : (
+                                    <Plus className="h-3 w-3 shrink-0 opacity-45" strokeWidth={2} />
+                                  )}
+                                </button>
+                              );
+                            })}
+                            {filteredFetchedModels.length === 0 ? (
+                              <div className="px-2 py-1.5 text-[11px] text-[var(--pq-text-faint)]">
+                                {l('无匹配模型', 'No matching models')}
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 ) : null}
               </div>
@@ -608,6 +792,12 @@ export function ReaderPreferencesModelsSection({
             const selectedPreset = resolveModelPreset(qaModelPresets, selectedPresetId);
             const runtimeConfig = getModelRuntimeConfig(settings, binding.runtimeRole);
             const expanded = expandedModelConfigKey === binding.key;
+            const reasoningCapability = resolveModelReasoningCapability(selectedPreset);
+            const reasoningOptions = getReasoningOptionsForCapability(reasoningCapability);
+            const effectiveReasoningEffort = coerceReasoningEffortForCapability(
+              runtimeConfig.reasoningEffort,
+              reasoningCapability,
+            );
 
             return (
               <div key={binding.key} className="py-2.5">
@@ -619,13 +809,22 @@ export function ReaderPreferencesModelsSection({
                     <SettingsSelect
                       value={selectedPresetId}
                       onChange={(event) => onSettingChange(binding.settingKey, event.target.value)}
-                      className="w-44"
+                      className="w-52"
+                      disabled={qaModelPresets.length === 0}
                     >
-                      {qaModelPresets.map((preset) => (
-                        <option key={preset.id} value={preset.id}>
-                          {preset.label || preset.model || (preset.apiMode === 'local_cli' ? `CLI · ${preset.cliKind ?? 'agy'}` : l('未命名', 'Unnamed'))}
-                        </option>
-                      ))}
+                      {qaModelPresets.length === 0 ? (
+                        <option value="">{l('请先在上方启用模型', 'Enable a model above')}</option>
+                      ) : (
+                        groupedRolePresets.map((group) => (
+                          <optgroup key={group.id} label={group.name}>
+                            {group.presets.map((preset) => (
+                              <option key={preset.id} value={preset.id}>
+                                {getPresetModelDisplayName(preset, l)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))
+                      )}
                     </SettingsSelect>
                     <button
                       type="button"
@@ -662,25 +861,42 @@ export function ReaderPreferencesModelsSection({
                         placeholder={l('默认', 'Default')}
                       />
                     </label>
-                    <label className="space-y-1">
-                      <div className="text-[11px] text-[var(--pq-text-muted)]">
-                        {l('默认思考强度（聊天时可随时切换）', 'Default Reasoning (overridable in chat)')}
+                    {reasoningOptions.length === 0 ? (
+                      <div className="flex flex-col justify-end space-y-1">
+                        <div className="text-[11px] text-[var(--pq-text-muted)]">
+                          {l('思考强度', 'Reasoning Effort')}
+                        </div>
+                        <div className="flex h-8 items-center rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)]/60 px-2.5 text-[11.5px] text-[var(--pq-text-faint)]">
+                          {reasoningCapability.mode === 'builtin'
+                            ? l('该模型已自带思考强度', 'Built into model name')
+                            : reasoningCapability.fixedReasoning
+                              ? l('该模型为固定推理模式', 'Fixed reasoning model')
+                              : l('该模型不支持推理强度调节', 'Reasoning effort not supported')}
+                        </div>
                       </div>
-                      <SettingsSelect
-                        value={runtimeConfig.reasoningEffort ?? 'auto'}
-                        onChange={(event) =>
-                          handleModelRuntimeConfigChange(binding.runtimeRole, {
-                            reasoningEffort: event.target.value as ModelReasoningEffort,
-                          })
-                        }
-                      >
-                        {MODEL_REASONING_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {l(option.labelZh, option.labelEn)}
-                          </option>
-                        ))}
-                      </SettingsSelect>
-                    </label>
+                    ) : (
+                      <label className="space-y-1">
+                        <div className="text-[11px] text-[var(--pq-text-muted)]">
+                          {reasoningCapability.mode === 'toggle'
+                            ? l('默认思考模式（聊天时可随时切换）', 'Default Thinking Mode (overridable in chat)')
+                            : l('默认思考强度（聊天时可随时切换）', 'Default Reasoning (overridable in chat)')}
+                        </div>
+                        <SettingsSelect
+                          value={effectiveReasoningEffort}
+                          onChange={(event) =>
+                            handleModelRuntimeConfigChange(binding.runtimeRole, {
+                              reasoningEffort: event.target.value as ModelReasoningEffort,
+                            })
+                          }
+                        >
+                          {reasoningOptions.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {l(option.labelZh, option.labelEn)}
+                            </option>
+                          ))}
+                        </SettingsSelect>
+                      </label>
+                    )}
                   </div>
                 ) : null}
               </div>

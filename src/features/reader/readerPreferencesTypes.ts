@@ -1,6 +1,10 @@
 import type { ReactNode } from 'react';
 
 import type {
+  ModelProviderConfig,
+  ModelProviderKind,
+  ModelProviderModelItem,
+  ModelReasoningMetadata,
   OpenAICompatibleModelListResult,
   OpenAICompatibleTestResult,
   QaModelPreset,
@@ -34,6 +38,7 @@ export interface ReaderPreferencesWindowProps {
   translationApiKey: string;
   summaryApiKey: string;
   embeddingApiKey: string;
+  modelProviders: ModelProviderConfig[];
   qaModelPresets: QaModelPreset[];
   zoteroApiKey: string;
   zoteroUserId: string;
@@ -59,6 +64,13 @@ export interface ReaderPreferencesWindowProps {
   onSelectRemotePdfDownloadDir: () => void;
   onListLlmModels: (preset: QaModelPreset) => Promise<OpenAICompatibleModelListResult>;
   onTestLlmConnection: (preset?: QaModelPreset) => Promise<OpenAICompatibleTestResult>;
+  onModelProviderAdd: (kind: ModelProviderKind) => void;
+  onModelProviderRemove: (providerId: string) => void;
+  onModelProviderChange: (providerId: string, patch: Partial<ModelProviderConfig>) => void;
+  onProviderModelAdd: (providerId: string, model: string) => void;
+  onProviderModelRemove: (providerId: string, modelItemId: string) => void;
+  onProviderModelToggle: (providerId: string, model: string, reasoningMeta?: ModelReasoningMetadata) => void;
+  onProviderModelUpdate: (providerId: string, modelItemId: string, patch: Partial<ModelProviderModelItem>) => void;
   onQaModelPresetAdd: () => void;
   onQaModelPresetRemove: (presetId: string) => void;
   onQaModelPresetChange: (presetId: string, patch: Partial<QaModelPreset>) => void;

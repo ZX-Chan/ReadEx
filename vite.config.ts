@@ -44,6 +44,39 @@ function manualChunks(id: string) {
   }
 
   if (
+    normalized.includes('/node_modules/@tiptap/') ||
+    normalized.includes('/node_modules/prosemirror-')
+  ) {
+    return 'vendor-tiptap';
+  }
+
+  if (normalized.includes('/node_modules/cytoscape/')) {
+    return 'vendor-cytoscape';
+  }
+
+  if (
+    normalized.includes('/node_modules/docxtemplater/') ||
+    normalized.includes('/node_modules/pizzip/') ||
+    normalized.includes('/node_modules/adm-zip/') ||
+    normalized.includes('/node_modules/temml/') ||
+    normalized.includes('/node_modules/mathml2omml/') ||
+    normalized.includes('/node_modules/@xmldom/')
+  ) {
+    return 'vendor-docx';
+  }
+
+  if (
+    normalized.includes('/node_modules/lowlight/') ||
+    normalized.includes('/node_modules/highlight.js/')
+  ) {
+    return 'vendor-highlight';
+  }
+
+  if (normalized.includes('/node_modules/sql.js/')) {
+    return 'vendor-sql';
+  }
+
+  if (
     normalized.includes('/node_modules/react/') ||
     normalized.includes('/node_modules/react-dom/') ||
     normalized.includes('/node_modules/scheduler/') ||

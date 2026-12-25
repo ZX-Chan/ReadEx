@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import cytoscape, { type Core, type ElementDefinition, type StylesheetJson } from 'cytoscape';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
+  BookOpen,
+  CalendarRange,
+  Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  Columns2,
+  Copy,
   Crosshair,
   Download,
   FileText,
@@ -12,18 +19,26 @@ import {
   Link2,
   Loader2,
   Maximize2,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
   RotateCcw,
   Search,
+  Sparkles,
+  Square,
   StickyNote,
+  Table2,
   Trash2,
   X,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
-import { emitOpenLibraryPaper, FOCUS_GRAPH_SEARCH_EVENT } from '../../app/appEvents';
+import {
+  emitOpenLibraryPaper,
+  emitOpenPreferences,
+  FOCUS_GRAPH_SEARCH_EVENT,
+} from '../../app/appEvents';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { useAppLocale, useLocaleText } from '../../i18n/uiLanguage';
 import {
@@ -49,53 +64,52 @@ import type {
 } from '../../types/knowledgeGraph';
 import type { LiteratureCategory, LiteraturePaper, LibraryReferenceProgress } from '../../types/library';
 import { cn } from '../../utils/cn';
+import { isModelPresetConfigured } from '../reader/readerShared';
+import {
+  cancelDocumentQaStream,
+  resolveGraphAiPreset,
+  streamRelatedWorkOutline,
+} from './graphAi';
+import {
+  buildCardNodeLabel,
+  buildFallbackRelatedWorkOutline,
+  buildRelatedWorkPrompt,
+  computeEgoNeighborhood,
+  describeEdgeReason,
+  formatVenueBadge,
+  LANE_COLORS_DARK,
+  LANE_COLORS_LIGHT,
+  resolveTopLevelCategoryId,
+  shortenText,
+  type WorkspaceViewMode,
+} from './graphUtils';
+import { MatrixView } from './MatrixView';
+import { TimelineView } from './TimelineView';
 
 type LayoutMode = 'global' | 'local';
 type ColorMode = 'folder' | 'ccf' | 'year';
 type GraphPerspective = 'mixed' | 'paper' | 'note' | 'reference';
 type GraphContextMenuState = { x: number; y: number; node: KnowledgeGraphNode } | null;
 
-const CLUSTER_COLORS_LIGHT = [
-  '#4a78a8', // dusty steel blue
-  '#4c8b6f', // sage green
-  '#c46b53', // muted terracotta
-  '#b5883b', // warm ochre
-  '#7e6199', // muted plum
-  '#3e858c', // slate teal
-  '#b5657d', // dusty rose
-  '#7b8a4b', // olive
-];
-
-const CLUSTER_COLORS_DARK = [
-  '#6ea0d4',
-  '#64b08e',
-  '#dc866e',
-  '#d6aa57',
-  '#a687c2',
-  '#5aaab2',
-  '#d4859d',
-  '#9eb068',
-];
-
 const EDGE_HIGHLIGHT_LIGHT: Record<KnowledgeGraphEdgeType, string> = {
   topic_similarity: '#3b6ea5',
-  related_by_embedding: '#3e858c',
-  note_paper: '#3d855c',
-  note_link: '#2f9461',
+  related_by_embedding: '#2c7880',
+  note_paper: '#2f7d57',
+  note_link: '#2a8c5c',
   paper_tag: '#8a867e',
   note_tag: '#b5883b',
   paper_category: '#7b8085',
   paper_cites_paper: '#c2414b',
   paper_reference: '#8a867e',
-  co_author: '#c27b27',
-  custom_relation: '#7e6199',
-  ai_suggested: '#b5657d',
+  co_author: '#b9721e',
+  custom_relation: '#6c528c',
+  ai_suggested: '#a64d6d',
 };
 
 const EDGE_HIGHLIGHT_DARK: Record<KnowledgeGraphEdgeType, string> = {
   topic_similarity: '#74a8df',
   related_by_embedding: '#5cb8c0',
-  note_paper: '#64c295',
+  note_paper: '#5cb88a',
   note_link: '#5fd497',
   paper_tag: '#9a9890',
   note_tag: '#dfb05d',
@@ -107,9 +121,9 @@ const EDGE_HIGHLIGHT_DARK: Record<KnowledgeGraphEdgeType, string> = {
   ai_suggested: '#d989a2',
 };
 
-const CCF_COLORS_LIGHT = { A: '#c2414b', B: '#3b6ea5', C: '#3d855c', none: '#96938b' };
-const CCF_COLORS_DARK = { A: '#e06b74', B: '#6ea0d4', C: '#64b08e', none: '#6d6b64' };
-const YEAR_RAMP_LIGHT = ['#8592a2', '#5b8a9b', '#4e9183', '#b89448', '#c46b53'];
+const CCF_COLORS_LIGHT = { A: '#c2414b', B: '#275780', C: '#2f7d57', none: '#8c8980' };
+const CCF_COLORS_DARK = { A: '#e06b74', B: '#6ea1ce', C: '#5cb88a', none: '#75736c' };
+const YEAR_RAMP_LIGHT = ['#7d8a99', '#4d7e8f', '#3d8678', '#b08b3e', '#bd614a'];
 const YEAR_RAMP_DARK = ['#6c7b8d', '#619cb0', '#5eb39f', '#d4ae5c', '#dc866e'];
 
 const VISIBLE_NODE_TYPES: Array<{ type: KnowledgeGraphNodeType; zh: string; en: string; icon: typeof FileText }> = [
@@ -180,79 +194,94 @@ function perspectiveEdgeTypes(perspective: GraphPerspective): Record<KnowledgeGr
   return base;
 }
 
-function shortenNodeLabel(label: string, maxLen = 22): string {
-  const cleaned = label.replace(/\s+/g, ' ').trim();
-  if (cleaned.length <= maxLen) return cleaned;
-  const sliced = cleaned.slice(0, maxLen);
-  const lastSpace = sliced.lastIndexOf(' ');
-  const cut = lastSpace >= maxLen * 0.6 ? sliced.slice(0, lastSpace) : sliced;
-  return `${cut.replace(/[,:;.\s-]+$/, '')}…`;
-}
-
-function resolveTopLevelCategoryId(
-  categoryId: string,
-  categoryById: Map<string, LiteratureCategory>,
-): string {
-  let current = categoryById.get(categoryId);
-  const seen = new Set<string>();
-  while (current?.parentId && !seen.has(current.parentId)) {
-    seen.add(current.id);
-    const parent = categoryById.get(current.parentId);
-    if (!parent || parent.isSystem) break;
-    current = parent;
-  }
-  return current?.id ?? categoryId;
-}
-
 function buildGraphStyles(isDark: boolean): StylesheetJson {
   const edgePalette = isDark ? EDGE_HIGHLIGHT_DARK : EDGE_HIGHLIGHT_LIGHT;
   const canvasBg = isDark ? '#141413' : '#f8f8f5';
-  const labelColor = isDark ? '#dcdad2' : '#2a2926';
-  const mutedLabel = isDark ? '#9c9a92' : '#6c6a63';
-  const selectBorder = isDark ? '#f0efe9' : '#1b1a17';
-  const edgeRest = isDark ? '#5d5c56' : '#a8a59d';
+  const cardBg = isDark ? '#20201e' : '#ffffff';
+  const noteBg = isDark ? '#1a2a22' : '#eff7f2';
+  const pillBg = isDark ? '#262623' : '#f1f1ed';
+  const labelColor = isDark ? '#e6e4dc' : '#1f1e1b';
+  const mutedLabel = isDark ? '#a6a39a' : '#636058';
+  const selectBorder = isDark ? '#f0efe9' : '#1c1b18';
+  const edgeRest = isDark ? '#66645d' : '#a8a59c';
 
   return [
     {
       selector: 'node',
       style: {
-        width: 'data(size)',
-        height: 'data(size)',
-        label: 'data(shortLabel)',
+        shape: 'round-rectangle',
+        width: 'label',
+        height: 'label',
+        padding: '9px',
+        label: 'data(cardLabel)',
         'font-family': 'var(--pq-font-family), system-ui, "Microsoft YaHei", sans-serif',
-        'font-size': 11,
+        'font-size': 10.5,
         'font-weight': 500,
+        'line-height': 1.35,
         color: labelColor,
-        'text-outline-color': canvasBg,
-        'text-outline-width': 3,
-        'text-outline-opacity': 0.96,
-        'text-valign': 'bottom',
+        'text-valign': 'center',
         'text-halign': 'center',
-        'text-margin-y': 4,
         'text-wrap': 'wrap',
-        'text-max-width': 102,
-        'background-color': 'data(nodeColor)',
-        'border-color': canvasBg,
-        'border-width': 1.5,
+        'text-max-width': 152,
+        'background-color': cardBg,
+        'border-color': 'data(nodeColor)',
+        'border-width': 1.6,
+        'corner-radius': 10,
         'overlay-opacity': 0,
-        'transition-property': 'opacity, border-color, border-width',
-        'transition-duration': 120,
+        'transition-property': 'opacity, border-color, border-width, background-color',
+        'transition-duration': 150,
       },
     },
-    { selector: 'node.label-hidden', style: { label: '' } },
-    { selector: 'node.hub', style: { 'font-weight': 600, 'font-size': 12 } },
+    {
+      selector: 'node[type = "paper"]',
+      style: {
+        padding: '10px',
+        'text-max-width': 162,
+        'corner-radius': 10,
+        'background-color': cardBg,
+        'border-color': 'data(nodeColor)',
+        'border-width': 1.75,
+      },
+    },
+    {
+      selector: 'node.hub',
+      style: {
+        'font-weight': 600,
+        'font-size': 11,
+        'border-width': 2.2,
+      },
+    },
+    {
+      selector: 'node.label-compact',
+      style: {
+        label: 'data(compactLabel)',
+        padding: '6px',
+        'font-size': 9.5,
+        'text-max-width': 98,
+      },
+    },
     {
       selector: 'node[type = "note"]',
       style: {
         shape: 'round-rectangle',
-        'background-color': isDark ? '#5fb88f' : '#3d855c',
+        'corner-radius': 14,
+        padding: '7px',
+        'background-color': noteBg,
+        'border-color': isDark ? '#5cb88a' : '#2f7d57',
+        'border-width': 1.4,
         'font-size': 10,
+        'text-max-width': 126,
       },
     },
     {
       selector: 'node[type = "tag"]',
       style: {
-        'background-color': isDark ? '#8c8880' : '#9c978d',
+        shape: 'round-rectangle',
+        'corner-radius': 14,
+        padding: '5px',
+        'background-color': pillBg,
+        'border-color': isDark ? '#585650' : '#c8c5bc',
+        'border-width': 1,
         color: mutedLabel,
         'font-size': 9.5,
       },
@@ -260,70 +289,104 @@ function buildGraphStyles(isDark: boolean): StylesheetJson {
     {
       selector: 'node[type = "category"]',
       style: {
+        shape: 'round-rectangle',
+        'corner-radius': 10,
+        padding: '6px',
         'background-color': canvasBg,
         'border-color': isDark ? '#706e67' : '#9b988e',
-        'border-width': 1.5,
+        'border-width': 1.4,
         'border-style': 'dashed',
-      },
-    },
-    {
-      selector: 'node:selected',
-      style: {
-        'border-width': 2.5,
-        'border-color': selectBorder,
-        'font-weight': 600,
-        label: 'data(shortLabel)',
-        'z-index': 25,
+        color: mutedLabel,
+        'font-size': 10,
       },
     },
     {
       selector: 'edge',
       style: {
-        width: 'mapData(weight, 0, 1, 0.9, 1.9)',
+        width: 'mapData(weight, 0, 1, 1.0, 2.0)',
         'line-color': edgeRest,
         'target-arrow-color': edgeRest,
         'curve-style': 'bezier',
-        'control-point-step-size': 22,
-        opacity: isDark ? 0.24 : 0.28,
+        'control-point-step-size': 30,
+        'line-cap': 'round',
+        opacity: isDark ? 0.2 : 0.24,
         'overlay-opacity': 0,
         'transition-property': 'opacity, line-color, width',
-        'transition-duration': 120,
+        'transition-duration': 150,
       },
     },
     {
       selector: 'edge[type = "paper_cites_paper"], edge[type = "note_link"], edge[type = "custom_relation"]',
-      style: { 'target-arrow-shape': 'triangle', 'arrow-scale': 0.72 },
+      style: { 'target-arrow-shape': 'vee', 'arrow-scale': 0.78 },
     },
     {
       selector: 'edge[type = "co_author"]',
-      style: { 'line-style': 'dashed', 'line-dash-pattern': [5, 4] },
+      style: { 'line-style': 'dashed', 'line-dash-pattern': [6, 4] },
     },
     {
       selector: 'edge[type = "paper_tag"], edge[type = "note_tag"], edge[type = "paper_category"]',
-      style: { 'line-style': 'dotted', opacity: isDark ? 0.16 : 0.2 },
+      style: { 'line-style': 'dotted', opacity: isDark ? 0.14 : 0.18 },
     },
-    { selector: '.faded', style: { opacity: 0.08 } },
-    { selector: 'node.focused', style: { opacity: 1, label: 'data(shortLabel)', 'z-index': 20, 'border-width': 2.2, 'border-color': selectBorder } },
+    // Soft fade for non-ego elements
+    { selector: '.faded', style: { opacity: 0.1 } },
+    // Ego 2-hop highlight (softer tier)
     {
-      selector: 'edge.focused',
+      selector: 'node.ego-hop2',
       style: {
-        opacity: 0.92,
+        opacity: 0.82,
+        label: 'data(cardLabel)',
+        'z-index': 16,
+      },
+    },
+    {
+      selector: 'edge.ego-hop2',
+      style: {
+        opacity: 0.56,
+        width: 1.6,
+        'z-index': 12,
+      },
+    },
+    // Ego 1-hop & center highlight
+    {
+      selector: 'node.ego-hop1',
+      style: {
+        opacity: 1,
+        label: 'data(cardLabel)',
+        'border-width': 2.2,
+        'z-index': 22,
+      },
+    },
+    {
+      selector: 'node.ego-center, node:selected',
+      style: {
+        opacity: 1,
+        label: 'data(cardLabel)',
+        'border-width': 2.8,
+        'border-color': selectBorder,
+        'font-weight': 600,
+        'z-index': 30,
+      },
+    },
+    {
+      selector: 'edge.ego-hop1',
+      style: {
+        opacity: 0.88,
         width: 2.2,
         label: 'data(label)',
         'font-size': 9.5,
         color: labelColor,
         'text-background-color': canvasBg,
-        'text-background-opacity': 0.92,
-        'text-background-padding': 2,
+        'text-background-opacity': 0.94,
+        'text-background-padding': 3,
         'text-rotation': 'autorotate',
-        'z-index': 15,
+        'z-index': 18,
       },
     },
-    { selector: 'edge.focused[type = "topic_similarity"]', style: { 'line-color': edgePalette.topic_similarity, 'target-arrow-color': edgePalette.topic_similarity } },
-    { selector: 'edge.focused[type = "co_author"]', style: { 'line-color': edgePalette.co_author, 'target-arrow-color': edgePalette.co_author } },
-    { selector: 'edge.focused[type = "paper_cites_paper"]', style: { 'line-color': edgePalette.paper_cites_paper, 'target-arrow-color': edgePalette.paper_cites_paper } },
-    { selector: 'edge.focused[type = "note_paper"], edge.focused[type = "note_link"]', style: { 'line-color': edgePalette.note_paper, 'target-arrow-color': edgePalette.note_paper } },
-    { selector: 'edge.focused[type = "custom_relation"]', style: { 'line-color': edgePalette.custom_relation, 'target-arrow-color': edgePalette.custom_relation } },
+    { selector: 'edge.ego-hop1[type = "topic_similarity"], edge.ego-hop2[type = "topic_similarity"]', style: { 'line-color': edgePalette.topic_similarity, 'target-arrow-color': edgePalette.topic_similarity } },
+    { selector: 'edge.ego-hop1[type = "co_author"], edge.ego-hop2[type = "co_author"]', style: { 'line-color': edgePalette.co_author, 'target-arrow-color': edgePalette.co_author } },
+    { selector: 'edge.ego-hop1[type = "paper_cites_paper"], edge.ego-hop2[type = "paper_cites_paper"]', style: { 'line-color': edgePalette.paper_cites_paper, 'target-arrow-color': edgePalette.paper_cites_paper } },
+    { selector: 'edge.ego-hop1[type = "note_paper"], edge.ego-hop1[type = "note_link"], edge.ego-hop2[type = "note_paper"], edge.ego-hop2[type = "note_link"]', style: { 'line-color': edgePalette.note_paper, 'target-arrow-color': edgePalette.note_paper } },
+    { selector: 'edge.ego-hop1[type = "custom_relation"], edge.ego-hop2[type = "custom_relation"]', style: { 'line-color': edgePalette.custom_relation, 'target-arrow-color': edgePalette.custom_relation } },
     { selector: 'edge:selected', style: { opacity: 1, width: 2.6, 'line-color': selectBorder, 'target-arrow-color': selectBorder } },
   ] as unknown as StylesheetJson;
 }
@@ -334,31 +397,31 @@ function runGraphLayout(cy: Core, mode: LayoutMode) {
       ? {
           name: 'concentric',
           animate: true,
-          animationDuration: 280,
+          animationDuration: 300,
           fit: true,
-          padding: 48,
+          padding: 56,
           concentric: (node) => node.degree(),
           levelWidth: () => 2,
-          minNodeSpacing: 52,
+          minNodeSpacing: 84,
         } as cytoscape.LayoutOptions
       : {
           name: 'cose',
           animate: true,
-          animationDuration: 300,
+          animationDuration: 320,
           fit: true,
-          padding: 34,
-          nodeRepulsion: 1800,
+          padding: 46,
+          nodeRepulsion: 9500,
           idealEdgeLength: (edge: cytoscape.EdgeSingular) => {
             const type = edge.data('type');
-            if (type === 'co_author') return 56;
-            if (type === 'topic_similarity') return 68;
-            return 74;
+            if (type === 'co_author') return 120;
+            if (type === 'topic_similarity') return 145;
+            return 155;
           },
-          componentSpacing: 18,
-          edgeElasticity: 120,
-          nodeDimensionsIncludeLabels: false,
-          gravity: 2.8,
-          numIter: 1000,
+          componentSpacing: 48,
+          edgeElasticity: 90,
+          nodeDimensionsIncludeLabels: true,
+          gravity: 0.9,
+          numIter: 900,
         } as cytoscape.LayoutOptions,
   );
   layout.run();
@@ -417,11 +480,17 @@ export default function KnowledgeGraphWorkspace() {
   const resolvedTheme = useThemeStore((state) => state.resolved);
   const isDarkGraph = resolvedTheme === 'dark';
 
+  // Top 3-view switcher state
+  const [activeView, setActiveView] = useState<WorkspaceViewMode>('graph');
+  const [matrixSelectedPaperIds, setMatrixSelectedPaperIds] = useState<string[]>([]);
+
+  // Graph data & selection state
   const [snapshot, setSnapshot] = useState<KnowledgeGraphSnapshot | null>(null);
   const [libraryPapers, setLibraryPapers] = useState<LiteraturePaper[]>([]);
   const [libraryCategories, setLibraryCategories] = useState<LiteratureCategory[]>([]);
   const [selectedNode, setSelectedNode] = useState<KnowledgeGraphNode | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<KnowledgeGraphEdge | null>(null);
+  const [egoHops, setEgoHops] = useState<1 | 2>(1);
   const [hoveredNode, setHoveredNode] = useState<{ node: KnowledgeGraphNode; degree: number } | null>(null);
   const [zoomPercent, setZoomPercent] = useState(100);
   const [hideIsolatedNodes, setHideIsolatedNodes] = useState(true);
@@ -450,6 +519,16 @@ export default function KnowledgeGraphWorkspace() {
   const [refreshToken, setRefreshToken] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  // Related Work outline modal state
+  const [relatedWorkOpen, setRelatedWorkOpen] = useState(false);
+  const [relatedWorkMarkdown, setRelatedWorkMarkdown] = useState('');
+  const [relatedWorkLoading, setRelatedWorkLoading] = useState(false);
+  const [relatedWorkError, setRelatedWorkError] = useState('');
+  const [relatedWorkMissingModel, setRelatedWorkMissingModel] = useState(false);
+  const [relatedWorkCopied, setRelatedWorkCopied] = useState(false);
+  const relatedWorkRequestIdRef = useRef<string>('');
+
   const containerWidth = useContainerWidth(workspaceRootRef, 1280);
   const isCompactGraph = containerWidth < 860;
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -462,6 +541,7 @@ export default function KnowledgeGraphWorkspace() {
 
   useEffect(() => {
     const onFocusGraphSearch = () => {
+      setActiveView('graph');
       setSidebarOpen(true);
       window.setTimeout(() => {
         searchInputRef.current?.focus();
@@ -473,9 +553,10 @@ export default function KnowledgeGraphWorkspace() {
   }, []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => cyRef.current?.resize(), 220);
+    if (activeView !== 'graph') return;
+    const timer = window.setTimeout(() => cyRef.current?.resize(), 180);
     return () => window.clearTimeout(timer);
-  }, [containerWidth, isCompactGraph, sidebarOpen]);
+  }, [activeView, containerWidth, isCompactGraph, sidebarOpen, selectedNode, selectedEdge]);
 
   useEffect(() => {
     let cancelled = false;
@@ -504,17 +585,17 @@ export default function KnowledgeGraphWorkspace() {
     [libraryCategories],
   );
 
-  // Build dynamic semantic color mapping + legend items
+  // Semantic color mapping + legend
   const colorMeta = useMemo(() => {
-    const clusterPalette = isDarkGraph ? CLUSTER_COLORS_DARK : CLUSTER_COLORS_LIGHT;
+    const clusterPalette = isDarkGraph ? LANE_COLORS_DARK : LANE_COLORS_LIGHT;
     const ccfPalette = isDarkGraph ? CCF_COLORS_DARK : CCF_COLORS_LIGHT;
     const yearRamp = isDarkGraph ? YEAR_RAMP_DARK : YEAR_RAMP_LIGHT;
-    const fallbackColor = isDarkGraph ? '#6d6b64' : '#96938b';
+    const fallbackColor = isDarkGraph ? '#75736c' : '#8c8980';
 
     if (colorMode === 'ccf') {
       return {
         getColor: (node: KnowledgeGraphNode) => {
-          if (node.type !== 'paper') return isDarkGraph ? '#5fb88f' : '#3d855c';
+          if (node.type !== 'paper') return isDarkGraph ? '#5cb88a' : '#2f7d57';
           const paper = node.paperId ? paperById.get(node.paperId) : null;
           const rank = lookupCcfRank(paper?.publication || node.subtitle);
           return rank ? ccfPalette[rank.tier] : ccfPalette.none;
@@ -537,7 +618,7 @@ export default function KnowledgeGraphWorkspace() {
       const span = Math.max(1, maxYear - minYear);
       return {
         getColor: (node: KnowledgeGraphNode) => {
-          if (node.type !== 'paper') return isDarkGraph ? '#5fb88f' : '#3d855c';
+          if (node.type !== 'paper') return isDarkGraph ? '#5cb88a' : '#2f7d57';
           const paper = node.paperId ? paperById.get(node.paperId) : null;
           const year = Number(paper?.year);
           if (!Number.isFinite(year)) return fallbackColor;
@@ -585,7 +666,7 @@ export default function KnowledgeGraphWorkspace() {
 
     return {
       getColor: (node: KnowledgeGraphNode) => {
-        if (node.type === 'note') return isDarkGraph ? '#5fb88f' : '#3d855c';
+        if (node.type === 'note') return isDarkGraph ? '#5cb88a' : '#2f7d57';
         if (node.type !== 'paper') return fallbackColor;
         const paper = node.paperId ? paperById.get(node.paperId) : null;
         const firstCat = paper?.categoryIds.find((id) => {
@@ -602,21 +683,14 @@ export default function KnowledgeGraphWorkspace() {
 
   const toElements = useCallback(
     (graph: KnowledgeGraphSnapshot): ElementDefinition[] => {
-      const degreeById = new Map<string, number>();
-      for (const edge of graph.edges) {
-        degreeById.set(edge.source, (degreeById.get(edge.source) ?? 0) + 1);
-        degreeById.set(edge.target, (degreeById.get(edge.target) ?? 0) + 1);
-      }
       return [
         ...graph.nodes.map((node) => {
-          const degree = degreeById.get(node.id) ?? 0;
-          const base = node.type === 'paper' ? 14 : node.type === 'note' ? 13 : 9;
-          const size = Math.min(30, base + Math.sqrt(degree) * 3.8);
+          const paper = node.paperId ? paperById.get(node.paperId) : null;
           return {
             data: {
               ...node,
-              shortLabel: shortenNodeLabel(node.label, node.type === 'paper' ? 18 : 14),
-              size,
+              cardLabel: buildCardNodeLabel(node, paper),
+              compactLabel: shortenText(node.label, 14),
               nodeColor: colorMeta.getColor(node),
             },
           };
@@ -624,18 +698,21 @@ export default function KnowledgeGraphWorkspace() {
         ...graph.edges.map((edge) => ({ data: edge })),
       ];
     },
-    [colorMeta],
+    [colorMeta, paperById],
   );
 
-  const openGraphNode = useCallback(async (node: KnowledgeGraphNode) => {
-    if (node.type === 'paper' && node.paperId) {
-      emitOpenLibraryPaper(node.paperId);
-      return;
-    }
-    if (node.type === 'note' && node.noteId) {
-      openNoteTab(node.noteId, node.label);
-    }
-  }, [openNoteTab]);
+  const openGraphNode = useCallback(
+    (node: KnowledgeGraphNode, options?: { splitMode?: boolean }) => {
+      if (node.type === 'paper' && node.paperId) {
+        emitOpenLibraryPaper(node.paperId, options);
+        return;
+      }
+      if (node.type === 'note' && node.noteId) {
+        openNoteTab(node.noteId, node.label);
+      }
+    },
+    [openNoteTab],
+  );
 
   const filteredSnapshot = useMemo<KnowledgeGraphSnapshot | null>(() => {
     if (!snapshot) return null;
@@ -654,16 +731,19 @@ export default function KnowledgeGraphWorkspace() {
       connectedIds.add(edge.target);
     }
     const baseNodes = snapshot.nodes.filter((node) => allowedNodeIds.has(node.id));
-    const nodes = hideIsolatedNodes && connectedIds.size > 0
-      ? baseNodes.filter((node) => connectedIds.has(node.id))
-      : baseNodes;
+    const nodes =
+      hideIsolatedNodes && connectedIds.size > 0
+        ? baseNodes.filter((node) => connectedIds.has(node.id))
+        : baseNodes;
     return { ...snapshot, nodes, edges: activeEdges };
   }, [enabledEdgeTypes, enabledNodeTypes, hideIsolatedNodes, snapshot]);
 
   const hiddenIsolatedCount = useMemo(() => {
     if (!snapshot || !hideIsolatedNodes) return 0;
     const allowed = new Set(snapshot.nodes.filter((n) => enabledNodeTypes[n.type]).map((n) => n.id));
-    const edges = snapshot.edges.filter((e) => enabledEdgeTypes[e.type] && allowed.has(e.source) && allowed.has(e.target));
+    const edges = snapshot.edges.filter(
+      (e) => enabledEdgeTypes[e.type] && allowed.has(e.source) && allowed.has(e.target),
+    );
     if (edges.length === 0) return 0;
     const connected = new Set<string>();
     for (const edge of edges) {
@@ -677,6 +757,29 @@ export default function KnowledgeGraphWorkspace() {
     () => new Map((snapshot?.nodes ?? []).map((node) => [node.id, node])),
     [snapshot],
   );
+
+  // Ego neighborhood (1~2 hops) for selected node
+  const egoNeighborhood = useMemo(
+    () =>
+      selectedNode
+        ? computeEgoNeighborhood(filteredSnapshot, selectedNode.id, egoHops, locale)
+        : null,
+    [egoHops, filteredSnapshot, locale, selectedNode],
+  );
+
+  const egoPaperIds = useMemo(() => {
+    if (!egoNeighborhood || !selectedNode) return [];
+    const ids: string[] = [];
+    if (selectedNode.type === 'paper' && selectedNode.paperId) {
+      ids.push(selectedNode.paperId);
+    }
+    for (const neighbor of egoNeighborhood.neighbors) {
+      if (neighbor.node.type === 'paper' && neighbor.node.paperId) {
+        ids.push(neighbor.node.paperId);
+      }
+    }
+    return Array.from(new Set(ids));
+  }, [egoNeighborhood, selectedNode]);
 
   const graphStats = useMemo(() => {
     if (!filteredSnapshot) return [];
@@ -692,47 +795,71 @@ export default function KnowledgeGraphWorkspace() {
       .slice(0, 8);
   }, [filteredSnapshot]);
 
-  const selectedCustomEdges = useMemo(() => {
-    if (!snapshot || !selectedNode) return [];
-    return snapshot.edges.filter(
-      (edge) =>
-        (edge.type === 'custom_relation' || edge.type === 'ai_suggested') &&
-        (edge.source === selectedNode.id || edge.target === selectedNode.id),
-    );
-  }, [selectedNode, snapshot]);
-
   useEffect(() => {
     quickRelationSourceRef.current = quickRelationSourceNode;
   }, [quickRelationSourceNode]);
 
-  const selectGraphNode = useCallback((node: KnowledgeGraphNode, target?: cytoscape.NodeSingular) => {
+  // Apply Ego Focus classes on Cytoscape whenever selectedNode, selectedEdge, or egoHops changes
+  const applyEgoClasses = useCallback(() => {
     const cy = cyRef.current;
+    if (!cy) return;
+    cy.elements().removeClass('faded ego-center ego-hop1 ego-hop2');
+
+    if (selectedNode && egoNeighborhood) {
+      cy.elements().addClass('faded');
+      const centerEl = cy.$id(selectedNode.id);
+      if (!centerEl.empty()) {
+        centerEl.removeClass('faded').addClass('ego-center').select();
+      }
+      for (const id of egoNeighborhood.hop1NodeIds) {
+        cy.$id(id).removeClass('faded').addClass('ego-hop1');
+      }
+      for (const id of egoNeighborhood.hop2NodeIds) {
+        cy.$id(id).removeClass('faded').addClass('ego-hop2');
+      }
+      for (const edgeId of egoNeighborhood.hop1EdgeIds) {
+        cy.$id(edgeId).removeClass('faded').addClass('ego-hop1');
+      }
+      for (const edgeId of egoNeighborhood.hop2EdgeIds) {
+        cy.$id(edgeId).removeClass('faded').addClass('ego-hop2');
+      }
+      return;
+    }
+
+    if (selectedEdge) {
+      const edgeEl = cy.$id(selectedEdge.id);
+      if (!edgeEl.empty()) {
+        cy.elements().addClass('faded');
+        edgeEl.removeClass('faded').addClass('ego-hop1').select();
+        edgeEl.connectedNodes().removeClass('faded').addClass('ego-hop1');
+      }
+    }
+  }, [egoNeighborhood, selectedEdge, selectedNode]);
+
+  useEffect(() => {
+    applyEgoClasses();
+  }, [applyEgoClasses]);
+
+  const selectGraphNode = useCallback((node: KnowledgeGraphNode) => {
     setSelectedNode(node);
     setSelectedEdge(null);
     setContextMenu(null);
-    if (!cy) return;
-    cy.elements().removeClass('faded focused').unselect();
-    const element = target ?? cy.$id(node.id);
-    if (element.empty()) return;
-    element.select();
-    cy.elements().addClass('faded');
-    element.removeClass('faded').addClass('focused');
-    element.neighborhood().removeClass('faded').addClass('focused');
   }, []);
 
-  const selectGraphEdge = useCallback((edge: KnowledgeGraphEdge, target?: cytoscape.EdgeSingular) => {
-    const cy = cyRef.current;
+  const selectGraphEdge = useCallback((edge: KnowledgeGraphEdge) => {
     setSelectedEdge(edge);
     setSelectedNode(null);
     setContextMenu(null);
-    if (!cy) return;
-    cy.elements().removeClass('faded focused').unselect();
-    const element = target ?? cy.$id(edge.id);
-    if (element.empty()) return;
-    element.select();
-    cy.elements().addClass('faded');
-    element.removeClass('faded').addClass('focused');
-    element.connectedNodes().removeClass('faded').addClass('focused');
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setSelectedNode(null);
+    setSelectedEdge(null);
+    setContextMenu(null);
+    const cy = cyRef.current;
+    if (cy) {
+      cy.elements().removeClass('faded ego-center ego-hop1 ego-hop2').unselect();
+    }
   }, []);
 
   useEffect(() => {
@@ -799,57 +926,60 @@ export default function KnowledgeGraphWorkspace() {
     refreshToken,
   ]);
 
-  const createRelation = useCallback(async (
-    source: KnowledgeGraphNode | null,
-    target: KnowledgeGraphNode | null,
-    label = relationLabel,
-    description = relationDescription,
-  ) => {
-    if (!source || !target || source.id === target.id) {
-      setError(l('请选择两个不同节点。', 'Select two different nodes.'));
-      return;
-    }
-    setRelationWorking(true);
-    setError('');
-    try {
-      const relation = await createKnowledgeGraphRelation({
-        source: source.id,
-        target: target.id,
-        label,
-        description,
-        type: 'custom_relation',
-      });
-      const edge: KnowledgeGraphEdge = {
-        id: relation.id,
-        source: relation.source,
-        target: relation.target,
-        type: relation.type,
-        label: relation.label,
-        description: relation.description,
-        weight: relation.weight ?? 0.6,
-        createdAt: relation.createdAt,
-        updatedAt: relation.updatedAt,
-      };
-      setSnapshot((cur) =>
-        cur
-          ? {
-              ...cur,
-              edges: cur.edges.some((e) => e.id === edge.id)
-                ? cur.edges.map((e) => (e.id === edge.id ? edge : e))
-                : [...cur.edges, edge],
-            }
-          : cur,
-      );
-      setSelectedEdge(edge);
-      setSelectedNode(null);
-      setRelationDescription('');
-      setRelationLabel('related');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setRelationWorking(false);
-    }
-  }, [l, relationDescription, relationLabel]);
+  const createRelation = useCallback(
+    async (
+      source: KnowledgeGraphNode | null,
+      target: KnowledgeGraphNode | null,
+      label = relationLabel,
+      description = relationDescription,
+    ) => {
+      if (!source || !target || source.id === target.id) {
+        setError(l('请选择两个不同节点。', 'Select two different nodes.'));
+        return;
+      }
+      setRelationWorking(true);
+      setError('');
+      try {
+        const relation = await createKnowledgeGraphRelation({
+          source: source.id,
+          target: target.id,
+          label,
+          description,
+          type: 'custom_relation',
+        });
+        const edge: KnowledgeGraphEdge = {
+          id: relation.id,
+          source: relation.source,
+          target: relation.target,
+          type: relation.type,
+          label: relation.label,
+          description: relation.description,
+          weight: relation.weight ?? 0.6,
+          createdAt: relation.createdAt,
+          updatedAt: relation.updatedAt,
+        };
+        setSnapshot((cur) =>
+          cur
+            ? {
+                ...cur,
+                edges: cur.edges.some((e) => e.id === edge.id)
+                  ? cur.edges.map((e) => (e.id === edge.id ? edge : e))
+                  : [...cur.edges, edge],
+              }
+            : cur,
+        );
+        setSelectedEdge(edge);
+        setSelectedNode(null);
+        setRelationDescription('');
+        setRelationLabel('related');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setRelationWorking(false);
+      }
+    },
+    [l, relationDescription, relationLabel],
+  );
 
   const createRelationRef = useRef(createRelation);
   createRelationRef.current = createRelation;
@@ -870,7 +1000,7 @@ export default function KnowledgeGraphWorkspace() {
     }
   };
 
-  // Mount Cytoscape ONCE (never tear down on keystrokes!)
+  // Mount Cytoscape ONCE
   useEffect(() => {
     if (!containerRef.current) return;
 
@@ -879,8 +1009,8 @@ export default function KnowledgeGraphWorkspace() {
       elements: [],
       style: buildGraphStyles(isDarkGraph),
       wheelSensitivity: 1.0,
-      minZoom: 0.18,
-      maxZoom: 3.5,
+      minZoom: 0.16,
+      maxZoom: 3.2,
     });
     cyRef.current = cy;
 
@@ -894,13 +1024,14 @@ export default function KnowledgeGraphWorkspace() {
       nodes.forEach((node) => {
         const isHub = node.degree() >= hubThreshold;
         node.toggleClass('hub', isHub);
-        const hideLabel =
-          nodes.length > 45 &&
-          zoom < 0.42 &&
+        const useCompact =
+          nodes.length > 35 &&
+          zoom < 0.48 &&
           !isHub &&
           !node.selected() &&
-          !node.hasClass('focused');
-        node.toggleClass('label-hidden', hideLabel);
+          !node.hasClass('ego-center') &&
+          !node.hasClass('ego-hop1');
+        node.toggleClass('label-compact', useCompact);
       });
     };
 
@@ -914,8 +1045,8 @@ export default function KnowledgeGraphWorkspace() {
       containerRef.current?.style.setProperty('cursor', 'pointer');
       if (!cy.elements(':selected').length) {
         cy.elements().addClass('faded');
-        target.removeClass('faded').addClass('focused');
-        target.neighborhood().removeClass('faded').addClass('focused');
+        target.removeClass('faded').addClass('ego-center');
+        target.neighborhood().removeClass('faded').addClass('ego-hop1');
       }
     });
 
@@ -923,7 +1054,7 @@ export default function KnowledgeGraphWorkspace() {
       setHoveredNode(null);
       containerRef.current?.style.removeProperty('cursor');
       if (!cy.elements(':selected').length) {
-        cy.elements().removeClass('faded focused');
+        cy.elements().removeClass('faded ego-center ego-hop1 ego-hop2');
         applySemanticLabels();
       }
     });
@@ -937,32 +1068,30 @@ export default function KnowledgeGraphWorkspace() {
         });
         return;
       }
-      selectGraphNode(data, event.target);
+      selectGraphNode(data);
     });
 
     cy.on('tap', 'edge', (event) => {
-      selectGraphEdge(event.target.data() as KnowledgeGraphEdge, event.target);
+      selectGraphEdge(event.target.data() as KnowledgeGraphEdge);
     });
 
     cy.on('tap', (event) => {
       if (event.target === cy) {
-        setSelectedNode(null);
-        setSelectedEdge(null);
-        setContextMenu(null);
-        cy.elements().removeClass('faded focused').unselect();
+        clearSelection();
         applySemanticLabels();
       }
     });
 
     cy.on('dbltap', 'node', (event) => {
       const data = event.target.data() as KnowledgeGraphNode;
-      setLocalNodeId(data.id);
-      setLayoutMode('local');
+      if (data.type === 'paper' || data.type === 'note') {
+        openGraphNode(data);
+      }
     });
 
     cy.on('cxttap', 'node', (event) => {
       const data = event.target.data() as KnowledgeGraphNode;
-      selectGraphNode(data, event.target);
+      selectGraphNode(data);
       const orig = event.originalEvent as MouseEvent | undefined;
       const rect = containerRef.current?.getBoundingClientRect();
       const x = orig?.clientX ?? (rect ? rect.left + event.renderedPosition.x : event.renderedPosition.x);
@@ -970,8 +1099,7 @@ export default function KnowledgeGraphWorkspace() {
       setContextMenu({ x, y, node: data });
     });
 
-    // Keep Cytoscape synced when the hidden graph tab becomes visible or window/sidebar resizes.
-    let hadSize = (containerRef.current.clientWidth > 0 && containerRef.current.clientHeight > 0);
+    let hadSize = containerRef.current.clientWidth > 0 && containerRef.current.clientHeight > 0;
     const resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0];
       const w = entry?.contentRect.width ?? containerRef.current?.clientWidth ?? 0;
@@ -990,7 +1118,7 @@ export default function KnowledgeGraphWorkspace() {
             layoutDirtyRef.current = false;
             runGraphLayout(cy, layoutModeRef.current);
           } else {
-            cy.fit(undefined, 48);
+            cy.fit(undefined, 54);
           }
         }
       }
@@ -1002,7 +1130,7 @@ export default function KnowledgeGraphWorkspace() {
       cy.destroy();
       cyRef.current = null;
     };
-  }, [selectGraphEdge, selectGraphNode]);
+  }, [clearSelection, openGraphNode, selectGraphEdge, selectGraphNode]);
 
   useEffect(() => {
     layoutModeRef.current = layoutMode;
@@ -1012,7 +1140,7 @@ export default function KnowledgeGraphWorkspace() {
     cyRef.current?.style(buildGraphStyles(isDarkGraph));
   }, [isDarkGraph]);
 
-  // Update elements / recolor smoothly without rerunning layout when only colors change
+  // Sync elements smoothly
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy || !filteredSnapshot) return;
@@ -1030,7 +1158,6 @@ export default function KnowledgeGraphWorkspace() {
       renderedLayoutModeRef.current = layoutMode;
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect || rect.width <= 0 || rect.height <= 0) {
-        // Tab is hidden (display: none). Defer layout until ResizeObserver sees real pixel bounds.
         layoutDirtyRef.current = true;
       } else {
         cy.resize();
@@ -1050,42 +1177,42 @@ export default function KnowledgeGraphWorkspace() {
     for (const node of filteredSnapshot.nodes) {
       const existing = cy.$id(node.id);
       if (!existing.empty()) {
+        const paper = node.paperId ? paperById.get(node.paperId) : null;
         existing.data({
           nodeColor: colorMeta.getColor(node),
-          shortLabel: shortenNodeLabel(node.label, node.type === 'paper' ? 18 : 14),
+          cardLabel: buildCardNodeLabel(node, paper),
+          compactLabel: shortenText(node.label, 14),
         });
       }
     }
     renderedEdgeIdsRef.current = nextEdgeIds;
-  }, [colorMeta, filteredSnapshot, layoutMode, toElements]);
+  }, [colorMeta, filteredSnapshot, layoutMode, paperById, toElements]);
 
   const fitGraph = () => {
     const cy = cyRef.current;
     if (!cy) return;
     cy.resize();
     if (cy.nodes().length > 0) {
-      cy.fit(undefined, 48);
+      cy.fit(undefined, 54);
     }
   };
+
   const resetGraphView = () => {
     const cy = cyRef.current;
-    setSelectedNode(null);
-    setSelectedEdge(null);
+    clearSelection();
     setHoveredNode(null);
     setQuickRelationSourceNode(null);
-    setContextMenu(null);
     if (layoutMode !== 'global') {
       setLayoutMode('global');
     }
     if (!cy) return;
-    cy.elements().removeClass('dimmed focused hover-dimmed hover-focused');
-    cy.elements().unselect();
     cy.resize();
     if (cy.nodes().length > 0) {
       layoutDirtyRef.current = false;
       runGraphLayout(cy, 'global');
     }
   };
+
   const rerunLayout = () => {
     const cy = cyRef.current;
     if (!cy) return;
@@ -1093,19 +1220,159 @@ export default function KnowledgeGraphWorkspace() {
     layoutDirtyRef.current = false;
     runGraphLayout(cy, layoutMode);
   };
-  const focusSelectedAsLocal = () => {
-    if (!selectedNode) return;
-    setLocalNodeId(selectedNode.id);
-    setLayoutMode('local');
+
+  const focusGraphNode = useCallback(
+    (node: KnowledgeGraphNode) => {
+      const cy = cyRef.current;
+      selectGraphNode(node);
+      if (!cy) return;
+      const target = cy.$id(node.id);
+      if (target.empty()) return;
+      cy.animate({ center: { eles: target }, zoom: Math.max(cy.zoom(), 1.0), duration: 240 });
+    },
+    [selectGraphNode],
+  );
+
+  const handleLocatePaperInGraph = useCallback(
+    (paperId: string) => {
+      setActiveView('graph');
+      const targetNode =
+        filteredSnapshot?.nodes.find((n) => n.paperId === paperId) ??
+        snapshot?.nodes.find((n) => n.paperId === paperId);
+      if (!targetNode) return;
+      if (hideIsolatedNodes && !filteredSnapshot?.nodes.some((n) => n.id === targetNode.id)) {
+        setHideIsolatedNodes(false);
+      }
+      window.setTimeout(() => {
+        focusGraphNode(targetNode);
+      }, 120);
+    },
+    [filteredSnapshot, focusGraphNode, hideIsolatedNodes, snapshot],
+  );
+
+  const handleAddPaperToMatrix = useCallback((paperId: string) => {
+    setMatrixSelectedPaperIds((prev) =>
+      prev.includes(paperId) ? prev : [...prev, paperId],
+    );
+    setActiveView('matrix');
+  }, []);
+
+  const handleSendEgoToMatrix = useCallback(() => {
+    if (egoPaperIds.length === 0) return;
+    setMatrixSelectedPaperIds((prev) =>
+      Array.from(new Set([...prev, ...egoPaperIds])).slice(0, 12),
+    );
+    setActiveView('matrix');
+  }, [egoPaperIds]);
+
+  const handleGenerateRelatedWork = useCallback(
+    async (targetNode?: KnowledgeGraphNode | null) => {
+      const node = targetNode ?? selectedNode;
+      if (!node || !filteredSnapshot) return;
+      const ego = computeEgoNeighborhood(filteredSnapshot, node.id, egoHops, locale);
+      if (!ego) return;
+
+      const centerPaper = node.paperId ? paperById.get(node.paperId) ?? null : null;
+      setRelatedWorkOpen(true);
+      setRelatedWorkError('');
+      setRelatedWorkMissingModel(false);
+      setRelatedWorkCopied(false);
+
+      const { preset } = await resolveGraphAiPreset();
+      if (!preset || !isModelPresetConfigured(preset)) {
+        setRelatedWorkMissingModel(true);
+        setRelatedWorkLoading(false);
+        setRelatedWorkMarkdown(
+          buildFallbackRelatedWorkOutline({
+            centerNode: node,
+            centerPaper,
+            ego,
+            paperById,
+            locale,
+          }),
+        );
+        return;
+      }
+
+      setRelatedWorkLoading(true);
+      setRelatedWorkMarkdown('');
+      const { systemContext, userPrompt } = buildRelatedWorkPrompt({
+        centerNode: node,
+        centerPaper,
+        ego,
+        paperById,
+        locale,
+      });
+
+      try {
+        const finalText = await streamRelatedWorkOutline({
+          preset,
+          title: node.label,
+          systemContext,
+          userPrompt,
+          locale,
+          onRequestId: (id) => {
+            relatedWorkRequestIdRef.current = id;
+          },
+          onDelta: (fullText) => {
+            setRelatedWorkMarkdown(fullText);
+          },
+        });
+        if (finalText) {
+          setRelatedWorkMarkdown(finalText);
+        }
+      } catch (err) {
+        setRelatedWorkError(err instanceof Error ? err.message : String(err));
+        setRelatedWorkMarkdown((cur) =>
+          cur ||
+          buildFallbackRelatedWorkOutline({
+            centerNode: node,
+            centerPaper,
+            ego,
+            paperById,
+            locale,
+          }),
+        );
+      } finally {
+        setRelatedWorkLoading(false);
+        relatedWorkRequestIdRef.current = '';
+      }
+    },
+    [egoHops, filteredSnapshot, locale, paperById, selectedNode],
+  );
+
+  const stopRelatedWorkStream = () => {
+    if (relatedWorkRequestIdRef.current) {
+      void cancelDocumentQaStream(relatedWorkRequestIdRef.current);
+      relatedWorkRequestIdRef.current = '';
+      setRelatedWorkLoading(false);
+    }
   };
-  const focusGraphNode = (node: KnowledgeGraphNode) => {
-    const cy = cyRef.current;
-    if (!cy) return;
-    const target = cy.$id(node.id);
-    if (target.empty()) return;
-    selectGraphNode(node, target);
-    cy.animate({ center: { eles: target }, zoom: Math.max(cy.zoom(), 1.05), duration: 240 });
+
+  const copyRelatedWorkMarkdown = async () => {
+    if (!relatedWorkMarkdown) return;
+    try {
+      await navigator.clipboard.writeText(relatedWorkMarkdown);
+      setRelatedWorkCopied(true);
+      window.setTimeout(() => setRelatedWorkCopied(false), 1800);
+    } catch {
+      // ignore
+    }
   };
+
+  const downloadRelatedWorkMarkdown = () => {
+    if (!relatedWorkMarkdown) return;
+    const blob = new Blob([relatedWorkMarkdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `related-work-outline-${Date.now()}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const exportGraphPng = () => {
     const cy = cyRef.current;
     if (!cy) return;
@@ -1124,6 +1391,7 @@ export default function KnowledgeGraphWorkspace() {
     a.remove();
     URL.revokeObjectURL(url);
   };
+
   const syncReferences = async () => {
     setReferenceSyncWorking(true);
     setError('');
@@ -1136,11 +1404,13 @@ export default function KnowledgeGraphWorkspace() {
       setReferenceSyncWorking(false);
     }
   };
+
   const applyPerspective = (next: GraphPerspective) => {
     setPerspective(next);
     setEnabledNodeTypes(perspectiveNodeTypes(next));
     setEnabledEdgeTypes(perspectiveEdgeTypes(next));
   };
+
   const startQuickRelation = (node: KnowledgeGraphNode) => {
     setQuickRelationSourceNode(node);
     setRelationSourceNode(node);
@@ -1151,6 +1421,10 @@ export default function KnowledgeGraphWorkspace() {
 
   const nodeCount = filteredSnapshot?.nodes.length ?? 0;
   const edgeCount = filteredSnapshot?.edges.length ?? 0;
+  const selectedPaper = selectedNode?.paperId ? paperById.get(selectedNode.paperId) ?? null : null;
+  const selectedPaperBadge = selectedNode?.type === 'paper'
+    ? formatVenueBadge(selectedPaper, selectedNode.subtitle)
+    : null;
   const canOpenSelectedNode =
     (selectedNode?.type === 'paper' && Boolean(selectedNode.paperId)) ||
     (selectedNode?.type === 'note' && Boolean(selectedNode.noteId));
@@ -1161,629 +1435,1225 @@ export default function KnowledgeGraphWorkspace() {
   const normalizedTargetSearch = relationTargetSearch.trim().toLowerCase();
   const relationTargetOptions = (filteredSnapshot?.nodes ?? [])
     .filter((n) => n.id !== relationSourceNode?.id && (n.type === 'paper' || n.type === 'note'))
-    .filter((n) => !normalizedTargetSearch || `${n.label} ${n.subtitle ?? ''}`.toLowerCase().includes(normalizedTargetSearch))
+    .filter(
+      (n) =>
+        !normalizedTargetSearch ||
+        `${n.label} ${n.subtitle ?? ''}`.toLowerCase().includes(normalizedTargetSearch),
+    )
     .slice(0, 40);
+
+  const viewTabs: Array<{
+    id: WorkspaceViewMode;
+    zh: string;
+    en: string;
+    icon: typeof Network;
+    badge?: number;
+  }> = [
+    { id: 'graph', zh: '关系图谱', en: 'Graph', icon: Network },
+    { id: 'timeline', zh: '研究脉络', en: 'Timeline', icon: CalendarRange },
+    {
+      id: 'matrix',
+      zh: '对比矩阵',
+      en: 'Matrix',
+      icon: Table2,
+      badge: matrixSelectedPaperIds.length || undefined,
+    },
+  ];
 
   return (
     <div
       ref={workspaceRootRef}
-      className={cn(
-        'relative flex h-full min-h-0 overflow-hidden',
-        isDarkGraph ? 'bg-[#141413]' : 'bg-[#f8f8f5]',
-      )}
+      className="relative flex h-full min-h-0 flex-col overflow-hidden bg-[var(--pq-bg-primary)]"
     >
-      {sidebarOpen ? (
-        <aside
-          className={cn(
-            'absolute bottom-3 left-3 top-3 z-30 flex flex-col overflow-hidden rounded-[10px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] shadow-[var(--pq-shadow-dialog)]',
-            isCompactGraph ? 'w-[min(276px,calc(100%-24px))]' : 'w-[252px]',
-          )}
-        >
-          <div className="border-b border-[var(--pq-border-subtle)] p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[13px] font-semibold text-[var(--pq-text)]">
-                  {l('知识图谱', 'Knowledge Graph')}
-                </div>
-                <div className="text-[11px] tabular-nums text-[var(--pq-text-faint)]">
-                  {nodeCount} {l('节点', 'nodes')} · {edgeCount} {l('边', 'edges')}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(false)}
-                className="pq-icon-button h-7 w-7 shrink-0"
-                aria-label={l('收起', 'Collapse')}
-              >
-                <PanelLeftClose className="h-4 w-4" strokeWidth={1.8} />
-              </button>
+      {/* Shared Top Workspace Header + 3-View Switcher */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-4">
+        {/* Left title & counts */}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]">
+            <Network className="h-4 w-4" strokeWidth={1.9} />
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-[13px] font-semibold text-[var(--pq-text)]">
+              {l('文献知识图谱', 'Literature Knowledge Workspace')}
             </div>
-
-            <label className="pq-input mt-2.5 flex h-8 items-center gap-2 px-2">
-              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-faint)]" strokeWidth={1.8} />
-              <input
-                ref={searchInputRef}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={l('搜索节点…', 'Search nodes…')}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
-              />
-            </label>
-
-            <label className="mt-2 flex cursor-pointer items-center justify-between text-[11.5px] text-[var(--pq-text-muted)]">
-              <span className="flex items-center gap-1.5">
-                <input
-                  type="checkbox"
-                  checked={hideIsolatedNodes}
-                  onChange={(e) => setHideIsolatedNodes(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[var(--pq-accent)]"
-                />
-                <span>{l('隐藏孤立节点', 'Hide isolated')}</span>
-              </span>
-              {hiddenIsolatedCount > 0 ? (
-                <span className="tabular-nums text-[10.5px] text-[var(--pq-text-faint)]">-{hiddenIsolatedCount}</span>
-              ) : null}
-            </label>
-
-            <div className="mt-2.5 grid grid-cols-4 gap-0.5 rounded-[6px] bg-[var(--pq-surface-2)] p-0.5">
-              {PERSPECTIVES.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => applyPerspective(item.id)}
-                  className={cn(
-                    'h-6 rounded-[4px] bg-transparent text-[11px] font-medium transition-colors',
-                    perspective === item.id
-                      ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-sm)]'
-                      : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
-                  )}
-                >
-                  {isEnglish ? item.en : item.zh}
-                </button>
-              ))}
+            <div className="hidden text-[10.5px] tabular-nums text-[var(--pq-text-faint)] sm:block">
+              {l(
+                `${libraryPapers.length} 篇文献 · ${edgeCount} 条关联`,
+                `${libraryPapers.length} papers · ${edgeCount} links`,
+              )}
             </div>
           </div>
+        </div>
 
-          <div className="min-h-0 flex-1 overflow-auto px-3 pb-3 pt-2">
-            <div className="grid grid-cols-2 gap-0.5 rounded-[6px] bg-[var(--pq-surface-2)] p-0.5">
-              {(['global', 'local'] as LayoutMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setLayoutMode(mode)}
+        {/* Center 3-View Segmented Switcher */}
+        <nav
+          aria-label={l('切换图谱视图', 'Switch workspace view')}
+          className="inline-flex items-center rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5"
+        >
+          {viewTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeView === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveView(tab.id)}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1.5 rounded-[6px] px-3 text-[12px] font-medium transition-all duration-150',
+                  active
+                    ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-float)]'
+                    : 'bg-transparent text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
+                )}
+              >
+                <Icon
                   className={cn(
-                    'h-6 rounded-[4px] bg-transparent text-[11.5px] font-medium transition-colors',
-                    layoutMode === mode
-                      ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-sm)]'
-                      : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
+                    'h-3.5 w-3.5',
+                    active ? 'text-[var(--pq-accent)]' : 'text-[var(--pq-text-faint)]',
                   )}
-                >
-                  {mode === 'global' ? l('全局', 'Global') : l('局部', 'Local')}
-                </button>
-              ))}
-            </div>
+                  strokeWidth={1.9}
+                />
+                <span>{isEnglish ? tab.en : tab.zh}</span>
+                {tab.badge ? (
+                  <span className="rounded-full bg-[var(--pq-accent-soft)] px-1.5 py-0.2 text-[10px] font-semibold tabular-nums text-[var(--pq-accent)]">
+                    {tab.badge}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
 
-            {layoutMode === 'local' ? (
-              <div className="mt-2 px-1">
-                <div className="flex items-center justify-between text-[11px] text-[var(--pq-text-muted)]">
-                  <span>{l('跳数深度', 'Depth')}</span>
-                  <span className="tabular-nums">{localDepth}</span>
+        {/* Right quick utilities */}
+        <div className="flex items-center gap-1.5">
+          {referenceSyncProgress && referenceSyncWorking ? (
+            <span className="hidden text-[11px] tabular-nums text-[var(--pq-text-faint)] md:inline">
+              {referenceSyncProgress.current}/{referenceSyncProgress.total}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => void syncReferences()}
+            disabled={referenceSyncWorking}
+            title={l('同步库内文献引用关系', 'Sync citation relations')}
+            className="pq-button h-7 gap-1.5 px-2.5 text-[11.5px] disabled:opacity-45"
+          >
+            {referenceSyncWorking ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Link2 className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden md:inline">{l('同步引用', 'Sync Citations')}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Workspace Body */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* VIEW 1: Knowledge Graph (always mounted, toggled via hidden to preserve Cytoscape state) */}
+        <div
+          className={cn(
+            'relative flex h-full min-h-0 w-full flex-1 overflow-hidden',
+            activeView !== 'graph' && 'hidden',
+          )}
+        >
+          {/* Left Floating Control Drawer */}
+          {sidebarOpen ? (
+            <aside
+              className={cn(
+                'absolute bottom-3 left-3 top-3 z-30 flex flex-col overflow-hidden rounded-[10px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] shadow-[var(--pq-shadow-dialog)]',
+                isCompactGraph ? 'w-[min(276px,calc(100%-24px))]' : 'w-[254px]',
+              )}
+            >
+              <div className="border-b border-[var(--pq-border-subtle)] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-semibold text-[var(--pq-text)]">
+                      {l('图谱筛选与控制', 'Graph Controls')}
+                    </div>
+                    <div className="text-[11px] tabular-nums text-[var(--pq-text-faint)]">
+                      {nodeCount} {l('节点', 'nodes')} · {edgeCount} {l('边', 'edges')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSidebarOpen(false)}
+                    className="pq-icon-button h-7 w-7 shrink-0"
+                    aria-label={l('收起', 'Collapse')}
+                  >
+                    <PanelLeftClose className="h-4 w-4" strokeWidth={1.8} />
+                  </button>
                 </div>
-                <input
-                  type="range"
-                  min={1}
-                  max={3}
-                  step={1}
-                  value={localDepth}
-                  onChange={(e) => setLocalDepth(Number(e.target.value))}
-                  className="mt-1 w-full accent-[var(--pq-accent)]"
-                />
-              </div>
-            ) : null}
 
-            <CollapsiblePanel
-              title={l('节点类型', 'Nodes')}
-              collapsed={collapsedPanels.nodeTypes}
-              onToggle={() => setCollapsedPanels((c) => ({ ...c, nodeTypes: !c.nodeTypes }))}
-            >
-              <div className="grid grid-cols-2 gap-1">
-                {VISIBLE_NODE_TYPES.map((item) => (
-                  <label
-                    key={item.type}
-                    className="flex h-7 items-center gap-1.5 rounded-[5px] px-1.5 text-[11.5px] text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)]"
-                  >
+                <label className="pq-input mt-2.5 flex h-8 items-center gap-2 px-2">
+                  <Search className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-faint)]" strokeWidth={1.8} />
+                  <input
+                    ref={searchInputRef}
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={l('搜索节点…', 'Search nodes…')}
+                    className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+                  />
+                </label>
+
+                <label className="mt-2 flex cursor-pointer items-center justify-between text-[11.5px] text-[var(--pq-text-muted)]">
+                  <span className="flex items-center gap-1.5">
                     <input
                       type="checkbox"
-                      checked={enabledNodeTypes[item.type]}
-                      onChange={() => setEnabledNodeTypes((c) => ({ ...c, [item.type]: !c[item.type] }))}
+                      checked={hideIsolatedNodes}
+                      onChange={(e) => setHideIsolatedNodes(e.target.checked)}
                       className="h-3.5 w-3.5 accent-[var(--pq-accent)]"
                     />
-                    <span>{isEnglish ? item.en : item.zh}</span>
-                  </label>
-                ))}
-              </div>
-            </CollapsiblePanel>
+                    <span>{l('隐藏孤立节点', 'Hide isolated')}</span>
+                  </span>
+                  {hiddenIsolatedCount > 0 ? (
+                    <span className="tabular-nums text-[10.5px] text-[var(--pq-text-faint)]">
+                      -{hiddenIsolatedCount}
+                    </span>
+                  ) : null}
+                </label>
 
-            <CollapsiblePanel
-              title={l('关系筛选', 'Edges')}
-              collapsed={collapsedPanels.edgeTypes}
-              onToggle={() => setCollapsedPanels((c) => ({ ...c, edgeTypes: !c.edgeTypes }))}
-            >
-              <div className="grid grid-cols-2 gap-1">
-                {VISIBLE_EDGE_TYPES.map((item) => (
-                  <label
-                    key={item.type}
-                    className="flex h-7 items-center gap-1.5 rounded-[5px] px-1.5 text-[11.5px] text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)]"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={enabledEdgeTypes[item.type]}
-                      onChange={() => setEnabledEdgeTypes((c) => ({ ...c, [item.type]: !c[item.type] }))}
-                      className="h-3.5 w-3.5 accent-[var(--pq-accent)]"
-                    />
-                    <span
-                      className="h-2 w-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: (isDarkGraph ? EDGE_HIGHLIGHT_DARK : EDGE_HIGHLIGHT_LIGHT)[item.type] }}
-                    />
-                    <span className="truncate">{isEnglish ? item.en : item.zh}</span>
-                  </label>
-                ))}
-              </div>
-            </CollapsiblePanel>
-
-            <CollapsiblePanel
-              title={l('添加关系', 'Add Relation')}
-              collapsed={collapsedPanels.customRelations}
-              onToggle={() => setCollapsedPanels((c) => ({ ...c, customRelations: !c.customRelations }))}
-            >
-              <div className="space-y-1.5">
-                <button
-                  type="button"
-                  disabled={!selectedNode}
-                  onClick={() => selectedNode && setRelationSourceNode(selectedNode)}
-                  className="pq-button h-7 w-full justify-center px-2 text-[11.5px] disabled:opacity-40"
-                >
-                  {relationSourceNode
-                    ? shortenNodeLabel(relationSourceNode.label, 16)
-                    : l('设选中节点为起点', 'Set source')}
-                </button>
-                <input
-                  value={relationTargetSearch}
-                  onChange={(e) => setRelationTargetSearch(e.target.value)}
-                  placeholder={l('搜索终点节点', 'Target node')}
-                  className="pq-input h-7 w-full px-2 text-[11.5px]"
-                />
-                <div className="max-h-28 overflow-auto rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
-                  {relationTargetOptions.map((node) => (
+                <div className="mt-2.5 grid grid-cols-4 gap-0.5 rounded-[6px] bg-[var(--pq-surface-2)] p-0.5">
+                  {PERSPECTIVES.map((item) => (
                     <button
-                      key={node.id}
+                      key={item.id}
                       type="button"
-                      onClick={() => {
-                        selectGraphNode(node);
-                        if (relationSourceNode && relationSourceNode.id !== node.id) {
-                          void createRelation(relationSourceNode, node);
-                        }
-                      }}
-                      className="flex h-7 w-full items-center bg-transparent px-2 text-left text-[11px] text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                      onClick={() => applyPerspective(item.id)}
+                      className={cn(
+                        'h-6 rounded-[4px] bg-transparent text-[11px] font-medium transition-colors',
+                        perspective === item.id
+                          ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)]'
+                          : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
+                      )}
                     >
-                      <span className="truncate">{node.label}</span>
+                      {isEnglish ? item.en : item.zh}
                     </button>
                   ))}
                 </div>
-                <input
-                  value={relationLabel}
-                  onChange={(e) => setRelationLabel(e.target.value)}
-                  placeholder={l('关系标签，如 extends', 'Label, e.g. extends')}
-                  className="pq-input h-7 w-full px-2 text-[11.5px]"
-                />
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-auto px-3 pb-3 pt-2">
+                <div className="grid grid-cols-2 gap-0.5 rounded-[6px] bg-[var(--pq-surface-2)] p-0.5">
+                  {(['global', 'local'] as LayoutMode[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setLayoutMode(mode)}
+                      className={cn(
+                        'h-6 rounded-[4px] bg-transparent text-[11.5px] font-medium transition-colors',
+                        layoutMode === mode
+                          ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)]'
+                          : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
+                      )}
+                    >
+                      {mode === 'global' ? l('全局力导', 'Global') : l('局部同心', 'Local')}
+                    </button>
+                  ))}
+                </div>
+
+                {layoutMode === 'local' ? (
+                  <div className="mt-2 px-1">
+                    <div className="flex items-center justify-between text-[11px] text-[var(--pq-text-muted)]">
+                      <span>{l('局部跳数深度', 'Local Depth')}</span>
+                      <span className="tabular-nums">{localDepth}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={3}
+                      step={1}
+                      value={localDepth}
+                      onChange={(e) => setLocalDepth(Number(e.target.value))}
+                      className="mt-1 w-full accent-[var(--pq-accent)]"
+                    />
+                  </div>
+                ) : null}
+
+                <CollapsiblePanel
+                  title={l('节点类型', 'Nodes')}
+                  collapsed={collapsedPanels.nodeTypes}
+                  onToggle={() => setCollapsedPanels((c) => ({ ...c, nodeTypes: !c.nodeTypes }))}
+                >
+                  <div className="grid grid-cols-2 gap-1">
+                    {VISIBLE_NODE_TYPES.map((item) => (
+                      <label
+                        key={item.type}
+                        className="flex h-7 items-center gap-1.5 rounded-[5px] px-1.5 text-[11.5px] text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)]"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={enabledNodeTypes[item.type]}
+                          onChange={() =>
+                            setEnabledNodeTypes((c) => ({ ...c, [item.type]: !c[item.type] }))
+                          }
+                          className="h-3.5 w-3.5 accent-[var(--pq-accent)]"
+                        />
+                        <span>{isEnglish ? item.en : item.zh}</span>
+                      </label>
+                    ))}
+                  </div>
+                </CollapsiblePanel>
+
+                <CollapsiblePanel
+                  title={l('关系筛选', 'Edges')}
+                  collapsed={collapsedPanels.edgeTypes}
+                  onToggle={() => setCollapsedPanels((c) => ({ ...c, edgeTypes: !c.edgeTypes }))}
+                >
+                  <div className="grid grid-cols-2 gap-1">
+                    {VISIBLE_EDGE_TYPES.map((item) => (
+                      <label
+                        key={item.type}
+                        className="flex h-7 items-center gap-1.5 rounded-[5px] px-1.5 text-[11.5px] text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)]"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={enabledEdgeTypes[item.type]}
+                          onChange={() =>
+                            setEnabledEdgeTypes((c) => ({ ...c, [item.type]: !c[item.type] }))
+                          }
+                          className="h-3.5 w-3.5 accent-[var(--pq-accent)]"
+                        />
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{
+                            backgroundColor: (isDarkGraph
+                              ? EDGE_HIGHLIGHT_DARK
+                              : EDGE_HIGHLIGHT_LIGHT)[item.type],
+                          }}
+                        />
+                        <span className="truncate">{isEnglish ? item.en : item.zh}</span>
+                      </label>
+                    ))}
+                  </div>
+                </CollapsiblePanel>
+
+                <CollapsiblePanel
+                  title={l('添加自定义关系', 'Add Relation')}
+                  collapsed={collapsedPanels.customRelations}
+                  onToggle={() =>
+                    setCollapsedPanels((c) => ({ ...c, customRelations: !c.customRelations }))
+                  }
+                >
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      disabled={!selectedNode}
+                      onClick={() => selectedNode && setRelationSourceNode(selectedNode)}
+                      className="pq-button h-7 w-full justify-center px-2 text-[11.5px] disabled:opacity-40"
+                    >
+                      {relationSourceNode
+                        ? shortenText(relationSourceNode.label, 18)
+                        : l('设选中节点为起点', 'Set source')}
+                    </button>
+                    <input
+                      value={relationTargetSearch}
+                      onChange={(e) => setRelationTargetSearch(e.target.value)}
+                      placeholder={l('搜索终点节点', 'Target node')}
+                      className="pq-input h-7 w-full px-2 text-[11.5px]"
+                    />
+                    <div className="max-h-28 overflow-auto rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
+                      {relationTargetOptions.map((node) => (
+                        <button
+                          key={node.id}
+                          type="button"
+                          onClick={() => {
+                            selectGraphNode(node);
+                            if (relationSourceNode && relationSourceNode.id !== node.id) {
+                              void createRelation(relationSourceNode, node);
+                            }
+                          }}
+                          className="flex h-7 w-full items-center bg-transparent px-2 text-left text-[11px] text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                        >
+                          <span className="truncate">{node.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      value={relationLabel}
+                      onChange={(e) => setRelationLabel(e.target.value)}
+                      placeholder={l('关系标签，如 extends', 'Label, e.g. extends')}
+                      className="pq-input h-7 w-full px-2 text-[11.5px]"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        relationWorking ||
+                        !relationSourceNode ||
+                        !selectedNode ||
+                        relationSourceNode.id === selectedNode.id
+                      }
+                      onClick={() => void createRelation(relationSourceNode, selectedNode)}
+                      className="pq-button-primary h-7 w-full justify-center px-2 text-[11.5px] disabled:opacity-40"
+                    >
+                      {relationWorking ? l('保存中…', 'Saving…') : l('连接', 'Connect')}
+                    </button>
+                  </div>
+                </CollapsiblePanel>
+
+                <CollapsiblePanel
+                  title={l('核心枢纽节点', 'Top Hubs')}
+                  collapsed={collapsedPanels.graphStats}
+                  onToggle={() => setCollapsedPanels((c) => ({ ...c, graphStats: !c.graphStats }))}
+                >
+                  <div className="space-y-0.5">
+                    {graphStats.map((item, idx) => (
+                      <button
+                        key={item.node.id}
+                        type="button"
+                        onClick={() => focusGraphNode(item.node)}
+                        className="flex h-7 w-full items-center gap-1.5 rounded-[4px] bg-transparent px-1.5 text-left text-[11px] text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                      >
+                        <span className="w-3.5 shrink-0 tabular-nums text-[var(--pq-text-faint)]">
+                          {idx + 1}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">{item.node.label}</span>
+                        <span className="shrink-0 tabular-nums text-[10px] text-[var(--pq-text-faint)]">
+                          {item.degree}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </CollapsiblePanel>
+              </div>
+
+              <div className="border-t border-[var(--pq-border-subtle)] p-2.5">
+                <div className="grid grid-cols-4 gap-1">
+                  <button
+                    type="button"
+                    onClick={rerunLayout}
+                    className="pq-button h-7 px-0"
+                    title={l('重新布局', 'Re-layout')}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={fitGraph}
+                    className="pq-button h-7 px-0"
+                    title={l('适配窗口', 'Fit view')}
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!selectedNode) return;
+                      setLocalNodeId(selectedNode.id);
+                      setLayoutMode('local');
+                    }}
+                    disabled={!selectedNode}
+                    className="pq-button h-7 px-0 disabled:opacity-40"
+                    title={l('设为局部中心', 'Local center')}
+                  >
+                    <Crosshair className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exportGraphPng}
+                    className="pq-button h-7 px-0"
+                    title={l('导出 PNG', 'Export PNG')}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </aside>
+          ) : null}
+
+          {isCompactGraph && sidebarOpen ? (
+            <div
+              className="absolute inset-0 z-20 bg-black/30"
+              onClick={() => setSidebarOpen(false)}
+            />
+          ) : null}
+
+          {/* Soft Dot-Grid Graph Canvas */}
+          <section
+            className={cn(
+              'relative min-w-0 flex-1 [background-size:24px_24px]',
+              isDarkGraph
+                ? 'bg-[#141413] bg-[radial-gradient(circle_at_1px_1px,rgba(255,255,245,0.065)_1px,transparent_0)]'
+                : 'bg-[#f8f8f5] bg-[radial-gradient(circle_at_1px_1px,rgba(24,24,22,0.095)_1px,transparent_0)]',
+            )}
+          >
+            <div ref={containerRef} className="h-full w-full" />
+
+            {/* Top-left floating toolbar */}
+            <div
+              className="pointer-events-none absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 transition-[left] duration-200"
+              style={{ left: !isCompactGraph && sidebarOpen ? 278 : undefined }}
+            >
+              {!sidebarOpen ? (
                 <button
                   type="button"
-                  disabled={relationWorking || !relationSourceNode || !selectedNode || relationSourceNode.id === selectedNode.id}
-                  onClick={() => void createRelation(relationSourceNode, selectedNode)}
-                  className="pq-button-primary h-7 w-full justify-center px-2 text-[11.5px] disabled:opacity-40"
+                  onClick={() => setSidebarOpen(true)}
+                  className="pq-button pointer-events-auto h-7.5 px-2.5 text-[11.5px] shadow-[var(--pq-shadow-float)]"
                 >
-                  {relationWorking ? l('保存中…', 'Saving…') : l('连接', 'Connect')}
+                  <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  <span>{l('筛选面板', 'Controls')}</span>
                 </button>
-              </div>
-            </CollapsiblePanel>
+              ) : null}
 
-            <CollapsiblePanel
-              title={l('核心节点', 'Top Hubs')}
-              collapsed={collapsedPanels.graphStats}
-              onToggle={() => setCollapsedPanels((c) => ({ ...c, graphStats: !c.graphStats }))}
-            >
-              <div className="space-y-0.5">
-                {graphStats.map((item, idx) => (
+              <div className="pointer-events-auto inline-flex h-7.5 items-center rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0.5 shadow-[var(--pq-shadow-float)]">
+                {(
+                  [
+                    { id: 'folder' as ColorMode, zh: '文件夹', en: 'Folder' },
+                    { id: 'ccf' as ColorMode, zh: 'CCF', en: 'CCF' },
+                    { id: 'year' as ColorMode, zh: '年份', en: 'Year' },
+                  ]
+                ).map((item) => (
                   <button
-                    key={item.node.id}
+                    key={item.id}
                     type="button"
-                    onClick={() => focusGraphNode(item.node)}
-                    className="flex h-7 w-full items-center gap-1.5 rounded-[4px] bg-transparent px-1.5 text-left text-[11px] text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                    onClick={() => setColorMode(item.id)}
+                    className={cn(
+                      'h-6 rounded-[5px] bg-transparent px-2 text-[11px] font-medium transition-colors',
+                      colorMode === item.id
+                        ? 'bg-[var(--pq-surface-2)] text-[var(--pq-text)]'
+                        : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
+                    )}
                   >
-                    <span className="w-3.5 shrink-0 tabular-nums text-[var(--pq-text-faint)]">{idx + 1}</span>
-                    <span className="min-w-0 flex-1 truncate">{item.node.label}</span>
-                    <span className="shrink-0 tabular-nums text-[10px] text-[var(--pq-text-faint)]">{item.degree}</span>
+                    {isEnglish ? item.en : item.zh}
                   </button>
                 ))}
               </div>
-            </CollapsiblePanel>
-          </div>
 
-          <div className="border-t border-[var(--pq-border-subtle)] p-2.5">
-            <div className="grid grid-cols-5 gap-1">
-              <button type="button" onClick={rerunLayout} className="pq-button h-7 px-0" title={l('重新布局', 'Re-layout')}>
-                <RefreshCw className="h-3.5 w-3.5" />
-              </button>
-              <button type="button" onClick={fitGraph} className="pq-button h-7 px-0" title={l('适配窗口', 'Fit view')}>
-                <Maximize2 className="h-3.5 w-3.5" />
-              </button>
               <button
                 type="button"
-                onClick={focusSelectedAsLocal}
-                disabled={!selectedNode}
-                className="pq-button h-7 px-0 disabled:opacity-40"
-                title={l('局部中心', 'Local center')}
+                onClick={resetGraphView}
+                title={l('重置视图与布局', 'Reset view & layout')}
+                className="pq-button pointer-events-auto h-7.5 gap-1 px-2.5 text-[11.5px] shadow-[var(--pq-shadow-float)]"
               >
-                <Crosshair className="h-3.5 w-3.5" />
+                <RotateCcw className="h-3 w-3" strokeWidth={1.9} />
+                <span>{l('重置', 'Reset')}</span>
               </button>
-              <button type="button" onClick={exportGraphPng} className="pq-button h-7 px-0" title={l('导出 PNG', 'Export PNG')}>
-                <Download className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void syncReferences()}
-                disabled={referenceSyncWorking}
-                className="pq-button h-7 px-0 disabled:opacity-40"
-                title={l('同步引用关系', 'Sync citations')}
-              >
-                {referenceSyncWorking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
-              </button>
-            </div>
-            {referenceSyncProgress ? (
-              <div className="mt-1.5 truncate text-[10.5px] tabular-nums text-[var(--pq-text-faint)]">
-                {referenceSyncProgress.current}/{referenceSyncProgress.total} · +{referenceSyncProgress.fetched}
-              </div>
-            ) : null}
-          </div>
-        </aside>
-      ) : null}
 
-      {isCompactGraph && sidebarOpen ? (
-        <div className="absolute inset-0 z-20 bg-black/30" onClick={() => setSidebarOpen(false)} />
-      ) : null}
-
-      <section
-        className={cn(
-          'relative min-w-0 flex-1 [background-size:22px_22px]',
-          isDarkGraph
-            ? 'bg-[radial-gradient(circle_at_1px_1px,rgba(255,255,245,0.055)_1px,transparent_0)]'
-            : 'bg-[radial-gradient(circle_at_1px_1px,rgba(24,24,22,0.08)_1px,transparent_0)]',
-        )}
-      >
-        <div ref={containerRef} className="h-full w-full" />
-
-        {/* Compact top-left floating controls: Toggle sidebar + Color-by switcher */}
-        <div
-          className="pointer-events-none absolute left-3 top-3 z-10 flex items-center gap-2 transition-[left] duration-200"
-          style={{ left: !isCompactGraph && sidebarOpen ? 276 : undefined }}
-        >
-          {!sidebarOpen ? (
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              className="pq-button pointer-events-auto h-7 px-2.5 text-[11.5px] shadow-[var(--pq-shadow-soft)]"
-            >
-              <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={1.8} />
-              <span>{l('面板', 'Controls')}</span>
-            </button>
-          ) : null}
-
-          <div className="pointer-events-auto inline-flex h-7 items-center rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0.5 shadow-[var(--pq-shadow-soft)]">
-            {([
-              { id: 'folder' as ColorMode, zh: '文件夹', en: 'Folder' },
-              { id: 'ccf' as ColorMode, zh: 'CCF', en: 'CCF' },
-              { id: 'year' as ColorMode, zh: '年份', en: 'Year' },
-            ]).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setColorMode(item.id)}
-                className={cn(
-                  'h-6 rounded-[4px] bg-transparent px-2 text-[11px] font-medium transition-colors',
-                  colorMode === item.id
-                    ? 'bg-[var(--pq-surface-2)] text-[var(--pq-text)]'
-                    : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
-                )}
-              >
-                {isEnglish ? item.en : item.zh}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={resetGraphView}
-            title={l('重置视图与布局', 'Reset view & layout')}
-            aria-label={l('重置视图', 'Reset view')}
-            className="pq-button pointer-events-auto h-7 gap-1 px-2 text-[11.5px] shadow-[var(--pq-shadow-soft)]"
-          >
-            <RotateCcw className="h-3 w-3" strokeWidth={1.9} />
-            <span>{l('重置视图', 'Reset')}</span>
-          </button>
-
-          {quickRelationSourceNode ? (
-            <div className="pointer-events-auto flex max-w-[280px] items-center gap-1.5 rounded-[6px] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)] px-2.5 py-1 text-[11.5px] text-[var(--pq-text)] shadow-[var(--pq-shadow-soft)]">
-              <span className="truncate">{l(`选择要连接的节点：${quickRelationSourceNode.label}`, `Pick target for: ${quickRelationSourceNode.label}`)}</span>
-              <button
-                type="button"
-                onClick={() => setQuickRelationSourceNode(null)}
-                className="shrink-0 text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : null}
-
-          {error ? (
-            <div className="pointer-events-auto flex max-w-sm items-center gap-1.5 rounded-[6px] border border-rose-500/30 bg-[var(--pq-error-bg)] px-2.5 py-1 text-[11.5px] text-[var(--pq-error)]">
-              <CircleAlert className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{error}</span>
-            </div>
-          ) : null}
-        </div>
-
-        {/* Hover preview card */}
-        {hoveredNode && !selectedNode ? (() => {
-          const paper = hoveredNode.node.paperId ? paperById.get(hoveredNode.node.paperId) : null;
-          const ccf = hoveredNode.node.type === 'paper' ? lookupCcfRank(paper?.publication || hoveredNode.node.subtitle) : null;
-          return (
-            <div className="pointer-events-none absolute right-3 top-3 z-10 max-w-[270px] rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] px-3 py-2 shadow-[var(--pq-shadow-float)]">
-              <div className="line-clamp-2 text-[12.5px] font-medium leading-[1.38] text-[var(--pq-text)]">
-                {hoveredNode.node.label}
-              </div>
-              {paper?.publication || hoveredNode.node.subtitle ? (
-                <div className="mt-1 line-clamp-1 text-[11px] text-[var(--pq-text-muted)]">
-                  {paper?.publication || hoveredNode.node.subtitle}
+              {/* Ego Focus Mode active pill */}
+              {selectedNode && egoNeighborhood ? (
+                <div className="pointer-events-auto flex items-center gap-1.5 rounded-[7px] border border-[var(--pq-accent-border-strong)] bg-[var(--pq-surface-1)] px-2.5 py-1 text-[11.5px] shadow-[var(--pq-shadow-float)]">
+                  <span className="h-2 w-2 rounded-full bg-[var(--pq-accent)]" />
+                  <span className="font-medium text-[var(--pq-text)]">
+                    {l('Ego 聚焦', 'Ego Focus')}
+                  </span>
+                  <div className="inline-flex rounded-[5px] bg-[var(--pq-surface-2)] p-0.5">
+                    {([1, 2] as const).map((hop) => (
+                      <button
+                        key={hop}
+                        type="button"
+                        onClick={() => setEgoHops(hop)}
+                        className={cn(
+                          'h-5 rounded-[4px] px-1.5 text-[10.5px] font-medium transition-colors',
+                          egoHops === hop
+                            ? 'bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
+                            : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
+                        )}
+                      >
+                        {l(`${hop} 跳`, `${hop}-hop`)}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearSelection}
+                    className="ml-0.5 rounded p-0.5 text-[var(--pq-text-faint)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                    title={l('退出聚焦', 'Exit Ego Focus')}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               ) : null}
-              <div className="mt-1.5 flex items-center gap-2 text-[10.5px] tabular-nums text-[var(--pq-text-faint)]">
-                {ccf ? (
-                  <span className={cn('inline-flex items-center rounded-[3px] border px-1 text-[10px] font-semibold', ccfBadgeClassName(ccf.tier))}>
-                    CCF {ccf.tier}
+
+              {quickRelationSourceNode ? (
+                <div className="pointer-events-auto flex max-w-[280px] items-center gap-1.5 rounded-[7px] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)] px-2.5 py-1 text-[11.5px] text-[var(--pq-text)] shadow-[var(--pq-shadow-float)]">
+                  <span className="truncate">
+                    {l(
+                      `点击目标节点连接：${quickRelationSourceNode.label}`,
+                      `Pick target for: ${quickRelationSourceNode.label}`,
+                    )}
                   </span>
-                ) : null}
-                {paper?.year ? <span>{paper.year}</span> : null}
-                <span>{l(`${hoveredNode.degree} 条关联`, `${hoveredNode.degree} links`)}</span>
-              </div>
-            </div>
-          );
-        })() : null}
-
-        {/* Active color-mode legend */}
-        <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-3 rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-3 py-1.5 text-[11px] text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-soft)] md:flex">
-          {colorMeta.legend.map((item) => (
-            <span key={item.label} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
-              <span className="max-w-[96px] truncate">{item.label}</span>
-            </span>
-          ))}
-        </div>
-
-        {/* Zoom controls */}
-        <div className="absolute bottom-3 right-3 z-10 flex items-center overflow-hidden rounded-[6px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-[11.5px] shadow-[var(--pq-shadow-soft)]">
-          <button
-            type="button"
-            onClick={() => {
-              const cy = cyRef.current;
-              if (!cy) return;
-              cy.zoom({ level: Math.max(0.18, cy.zoom() / 1.25), renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
-            }}
-            className="h-7 w-7 bg-transparent text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
-            aria-label={l('缩小', 'Zoom out')}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            onClick={fitGraph}
-            className="h-7 border-x border-[var(--pq-border-subtle)] bg-transparent px-2 tabular-nums text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
-            title={l('适应窗口', 'Fit view')}
-          >
-            {zoomPercent}%
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const cy = cyRef.current;
-              if (!cy) return;
-              cy.zoom({ level: Math.min(3.5, cy.zoom() * 1.25), renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
-            }}
-            className="h-7 w-7 bg-transparent text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
-            aria-label={l('放大', 'Zoom in')}
-          >
-            +
-          </button>
-        </div>
-
-        {/* Context menu (viewport-clamped portal) */}
-        {contextMenu ? (
-          <FloatingMenuSurface
-            x={contextMenu.x}
-            y={contextMenu.y}
-            onClose={() => setContextMenu(null)}
-            className="pq-popover-in w-40 rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] py-1 text-[12px] shadow-[var(--pq-shadow-dialog)]"
-          >
-            <button
-              type="button"
-              disabled={!(contextMenu.node.type === 'paper' || contextMenu.node.type === 'note')}
-              onClick={() => {
-                const node = contextMenu.node;
-                setContextMenu(null);
-                void openGraphNode(node).catch(console.error);
-              }}
-              className="flex h-7 w-full items-center gap-2 bg-transparent px-3 text-left text-[var(--pq-text)] hover:bg-[var(--pq-hover)] disabled:opacity-40"
-            >
-              <FileText className="h-3.5 w-3.5" strokeWidth={1.8} />
-              {l('打开', 'Open')}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLocalNodeId(contextMenu.node.id);
-                setLayoutMode('local');
-                setContextMenu(null);
-              }}
-              className="flex h-7 w-full items-center gap-2 bg-transparent px-3 text-left text-[var(--pq-text)] hover:bg-[var(--pq-hover)]"
-            >
-              <Crosshair className="h-3.5 w-3.5" strokeWidth={1.8} />
-              {l('设为局部中心', 'Local center')}
-            </button>
-            <button
-              type="button"
-              onClick={() => startQuickRelation(contextMenu.node)}
-              className="flex h-7 w-full items-center gap-2 bg-transparent px-3 text-left text-[var(--pq-text)] hover:bg-[var(--pq-hover)]"
-            >
-              <Link2 className="h-3.5 w-3.5" strokeWidth={1.8} />
-              {l('添加关系', 'Connect')}
-            </button>
-          </FloatingMenuSurface>
-        ) : null}
-
-        {loading ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="flex items-center gap-2 rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-3 py-1.5 text-[12px] text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-soft)]">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              {l('构建中…', 'Loading…')}
-            </div>
-          </div>
-        ) : null}
-
-        {!loading && !error && nodeCount === 0 ? (
-          <div className="absolute inset-0 flex items-center justify-center p-4">
-            <div className="rounded-[8px] border border-dashed border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-5 py-6 text-center text-[12px] text-[var(--pq-text-muted)]">
-              {l('暂无可显示的节点，请先导入文献或创建笔记。', 'No graph nodes yet. Import papers or create notes first.')}
-            </div>
-          </div>
-        ) : null}
-
-        {selectedNode ? (
-          <div className="absolute bottom-12 right-3 max-h-[min(380px,calc(100%-64px))] w-[min(300px,calc(100%-24px))] overflow-y-auto rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-3 shadow-[var(--pq-shadow-dialog)] sm:bottom-12 sm:right-3">
-            <div className="flex items-start gap-2">
-              <div className="min-w-0 flex-1 text-[13px] font-semibold leading-[1.38] text-[var(--pq-text)]">
-                {selectedNode.label}
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedNode(null)}
-                className="pq-icon-button h-6 w-6 shrink-0"
-                aria-label={l('关闭', 'Close')}
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={1.8} />
-              </button>
-            </div>
-            {selectedNode.subtitle ? (
-              <div className="mt-1 line-clamp-2 text-[11.5px] text-[var(--pq-text-muted)]">
-                {selectedNode.subtitle}
-              </div>
-            ) : null}
-            <div className="mt-2.5 flex items-center gap-1.5">
-              {canOpenSelectedNode ? (
-                <button
-                  type="button"
-                  onClick={() => void openGraphNode(selectedNode).catch(console.error)}
-                  className="pq-button-primary h-7 px-2.5 text-[11.5px]"
-                >
-                  {l('打开', 'Open')}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setQuickRelationSourceNode(null)}
+                    className="shrink-0 text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               ) : null}
-              <button type="button" onClick={focusSelectedAsLocal} className="pq-button h-7 px-2.5 text-[11.5px]">
-                {l('局部图谱', 'Local')}
-              </button>
-              <button type="button" onClick={() => startQuickRelation(selectedNode)} className="pq-button h-7 px-2.5 text-[11.5px]">
-                {l('添加关系', 'Connect')}
-              </button>
+
+              {error ? (
+                <div className="pointer-events-auto flex max-w-sm items-center gap-1.5 rounded-[7px] border border-rose-500/30 bg-[var(--pq-error-bg)] px-2.5 py-1 text-[11.5px] text-[var(--pq-error)]">
+                  <CircleAlert className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{error}</span>
+                </div>
+              ) : null}
             </div>
-            {selectedCustomEdges.length > 0 ? (
-              <div className="mt-2.5 space-y-1 border-t border-[var(--pq-border-subtle)] pt-2">
-                {selectedCustomEdges.map((edge) => {
-                  const other = nodeById.get(edge.source === selectedNode.id ? edge.target : edge.source);
+
+            {/* Hover preview card (only when nothing selected) */}
+            {hoveredNode && !selectedNode && !selectedEdge
+              ? (() => {
+                  const paper = hoveredNode.node.paperId
+                    ? paperById.get(hoveredNode.node.paperId)
+                    : null;
+                  const badge =
+                    hoveredNode.node.type === 'paper'
+                      ? formatVenueBadge(paper, hoveredNode.node.subtitle)
+                      : null;
                   return (
-                    <div key={edge.id} className="flex items-center gap-1.5 text-[11px] text-[var(--pq-text-muted)]">
-                      <span className="min-w-0 flex-1 truncate">
-                        {edge.label} → {other?.label ?? edge.target}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void deleteRelation(edge.id)}
-                        className="pq-icon-button h-5 w-5 shrink-0"
-                        aria-label={l('删除', 'Delete')}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
+                    <div className="pointer-events-none absolute right-3 top-3 z-10 max-w-[290px] rounded-[9px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)]/95 px-3.5 py-2.5 shadow-[var(--pq-shadow-float)] backdrop-blur-sm">
+                      <div className="line-clamp-2 text-[12.5px] font-semibold leading-[1.38] text-[var(--pq-text)]">
+                        {hoveredNode.node.label}
+                      </div>
+                      {paper?.publication || hoveredNode.node.subtitle ? (
+                        <div className="mt-1 line-clamp-1 text-[11px] text-[var(--pq-text-muted)]">
+                          {paper?.publication || hoveredNode.node.subtitle}
+                        </div>
+                      ) : null}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10.5px] tabular-nums text-[var(--pq-text-faint)]">
+                        {badge?.ccfTier ? (
+                          <span
+                            className={cn(
+                              'inline-flex items-center rounded-[4px] border px-1 py-0.5 text-[9.5px] font-semibold leading-none',
+                              ccfBadgeClassName(badge.ccfTier),
+                            )}
+                          >
+                            CCF {badge.ccfTier}
+                          </span>
+                        ) : null}
+                        {badge?.year ? <span>{badge.year}</span> : null}
+                        <span>{l(`${hoveredNode.degree} 条关联`, `${hoveredNode.degree} links`)}</span>
+                        <span className="ml-auto text-[10px] text-[var(--pq-accent)]">
+                          {l('点击进入 Ego 聚焦', 'Click for Ego focus')}
+                        </span>
+                      </div>
                     </div>
                   );
-                })}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+                })()
+              : null}
 
-        {selectedEdge ? (
-          <div className="absolute bottom-12 right-3 w-[min(300px,calc(100%-24px))] rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-3 shadow-[var(--pq-shadow-dialog)]">
-            <div className="flex items-center gap-2">
-              <span
-                className="h-2 w-2 shrink-0 rounded-full"
-                style={{ backgroundColor: (isDarkGraph ? EDGE_HIGHLIGHT_DARK : EDGE_HIGHLIGHT_LIGHT)[selectedEdge.type] }}
-              />
-              <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-[var(--pq-text)]">
-                {selectedEdge.label || selectedEdge.type}
-              </span>
+            {/* Active color-mode legend */}
+            <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-3 rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)]/95 px-3 py-1.5 text-[11px] text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-float)] backdrop-blur-sm md:flex">
+              {colorMeta.legend.map((item) => (
+                <span key={item.label} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: item.color }}
+                  />
+                  <span className="max-w-[96px] truncate">{item.label}</span>
+                </span>
+              ))}
+            </div>
+
+            {/* Zoom controls */}
+            <div className="absolute bottom-3 right-3 z-10 flex items-center overflow-hidden rounded-[7px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-[11.5px] shadow-[var(--pq-shadow-float)]">
               <button
                 type="button"
-                onClick={() => setSelectedEdge(null)}
-                className="pq-icon-button h-6 w-6 shrink-0"
-                aria-label={l('关闭', 'Close')}
+                onClick={() => {
+                  const cy = cyRef.current;
+                  if (!cy) return;
+                  cy.zoom({
+                    level: Math.max(0.16, cy.zoom() / 1.25),
+                    renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+                  });
+                }}
+                className="h-7 w-7 bg-transparent text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                aria-label={l('缩小', 'Zoom out')}
               >
-                <X className="h-3.5 w-3.5" strokeWidth={1.8} />
+                −
+              </button>
+              <button
+                type="button"
+                onClick={fitGraph}
+                className="h-7 border-x border-[var(--pq-border-subtle)] bg-transparent px-2 tabular-nums text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                title={l('适应窗口', 'Fit view')}
+              >
+                {zoomPercent}%
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const cy = cyRef.current;
+                  if (!cy) return;
+                  cy.zoom({
+                    level: Math.min(3.2, cy.zoom() * 1.25),
+                    renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+                  });
+                }}
+                className="h-7 w-7 bg-transparent text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                aria-label={l('放大', 'Zoom in')}
+              >
+                +
               </button>
             </div>
-            <div className="mt-2 space-y-1 text-[11.5px] text-[var(--pq-text-muted)]">
-              <div className="truncate">{selectedEdgeSource?.label ?? selectedEdge.source}</div>
-              <div className="truncate">→ {selectedEdgeTarget?.label ?? selectedEdge.target}</div>
-            </div>
-            {selectedEdge.description ? (
-              <div className="mt-2 rounded-[5px] bg-[var(--pq-surface-2)] px-2 py-1.5 text-[11px] leading-[1.45] text-[var(--pq-text-muted)]">
-                {selectedEdge.description}
-              </div>
-            ) : null}
-            <div className="mt-2.5 flex items-center gap-1.5">
-              {selectedEdgeSource ? (
-                <button type="button" onClick={() => focusGraphNode(selectedEdgeSource)} className="pq-button h-7 px-2.5 text-[11.5px]">
-                  {l('起点', 'From')}
+
+            {/* Context menu */}
+            {contextMenu ? (
+              <FloatingMenuSurface
+                x={contextMenu.x}
+                y={contextMenu.y}
+                onClose={() => setContextMenu(null)}
+                className="pq-popover-in w-52 rounded-[9px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] py-1 text-[12px] shadow-[var(--pq-shadow-dialog)]"
+              >
+                <button
+                  type="button"
+                  disabled={!(contextMenu.node.type === 'paper' || contextMenu.node.type === 'note')}
+                  onClick={() => {
+                    const node = contextMenu.node;
+                    setContextMenu(null);
+                    openGraphNode(node);
+                  }}
+                  className="flex h-7.5 w-full items-center gap-2 bg-transparent px-3 text-left text-[var(--pq-text)] hover:bg-[var(--pq-hover)] disabled:opacity-40"
+                >
+                  <BookOpen className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  {l('在阅读器打开', 'Open in Reader')}
                 </button>
-              ) : null}
-              {selectedEdgeTarget ? (
-                <button type="button" onClick={() => focusGraphNode(selectedEdgeTarget)} className="pq-button h-7 px-2.5 text-[11.5px]">
-                  {l('终点', 'To')}
-                </button>
-              ) : null}
-              {canDeleteSelectedEdge ? (
+                {contextMenu.node.type === 'paper' && contextMenu.node.paperId ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const node = contextMenu.node;
+                      setContextMenu(null);
+                      openGraphNode(node, { splitMode: true });
+                    }}
+                    className="flex h-7.5 w-full items-center gap-2 bg-transparent px-3 text-left text-[var(--pq-text)] hover:bg-[var(--pq-hover)]"
+                  >
+                    <Columns2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                    {l('加入双论文分屏对照', 'Open in Split View')}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {
-                    const edgeId = selectedEdge.id;
-                    setSelectedEdge(null);
-                    void deleteRelation(edgeId);
+                    const node = contextMenu.node;
+                    setContextMenu(null);
+                    void handleGenerateRelatedWork(node);
                   }}
-                  className="pq-button ml-auto h-7 px-2.5 text-[11.5px] text-[var(--pq-error)]"
+                  className="flex h-7.5 w-full items-center gap-2 bg-transparent px-3 text-left text-[var(--pq-text)] hover:bg-[var(--pq-hover)]"
                 >
-                  {l('删除', 'Delete')}
+                  <Sparkles className="h-3.5 w-3.5 text-[var(--pq-accent)]" strokeWidth={1.8} />
+                  {l('生成 Related Work 提纲', 'Related Work Outline')}
+                </button>
+                <div className="my-1 border-t border-[var(--pq-border-subtle)]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalNodeId(contextMenu.node.id);
+                    setLayoutMode('local');
+                    setContextMenu(null);
+                  }}
+                  className="flex h-7.5 w-full items-center gap-2 bg-transparent px-3 text-left text-[var(--pq-text)] hover:bg-[var(--pq-hover)]"
+                >
+                  <Crosshair className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  {l('切换局部同心布局', 'Local Concentric')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startQuickRelation(contextMenu.node)}
+                  className="flex h-7.5 w-full items-center gap-2 bg-transparent px-3 text-left text-[var(--pq-text)] hover:bg-[var(--pq-hover)]"
+                >
+                  <Link2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  {l('连线到其他节点', 'Connect to Node')}
+                </button>
+              </FloatingMenuSurface>
+            ) : null}
+
+            {loading ? (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <div className="flex items-center gap-2 rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-3.5 py-2 text-[12px] text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-float)]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {l('正在构建知识图谱…', 'Building graph…')}
+                </div>
+              </div>
+            ) : null}
+
+            {!loading && !error && nodeCount === 0 ? (
+              <div className="absolute inset-0 flex items-center justify-center p-4">
+                <div className="rounded-[10px] border border-dashed border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-6 py-7 text-center text-[12.5px] text-[var(--pq-text-muted)]">
+                  {l(
+                    '暂无可显示的节点，请先导入文献或创建笔记。',
+                    'No graph nodes yet. Import papers or create notes first.',
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </section>
+
+          {/* Right Ego Focus & Inspector Drawer */}
+          {selectedNode ? (
+            <aside className="flex w-[348px] shrink-0 flex-col border-l border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
+              {/* Header */}
+              <div className="border-b border-[var(--pq-border-subtle)] px-4 py-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {selectedPaperBadge?.year ? (
+                        <span className="rounded-[4px] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--pq-text)]">
+                          {selectedPaperBadge.year}
+                        </span>
+                      ) : null}
+                      {selectedPaperBadge?.venue ? (
+                        <span className="max-w-[140px] truncate rounded-[4px] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--pq-text-muted)]">
+                          {selectedPaperBadge.venue}
+                        </span>
+                      ) : null}
+                      {selectedPaperBadge?.ccfTier ? (
+                        <span
+                          className={cn(
+                            'rounded-[4px] border px-1.5 py-0.5 text-[10px] font-semibold leading-none',
+                            ccfBadgeClassName(selectedPaperBadge.ccfTier),
+                          )}
+                        >
+                          CCF {selectedPaperBadge.ccfTier}
+                        </span>
+                      ) : null}
+                      {selectedNode.type !== 'paper' ? (
+                        <span className="rounded-[4px] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--pq-text-muted)]">
+                          {selectedNode.type === 'note'
+                            ? l('笔记', 'Note')
+                            : selectedNode.type === 'tag'
+                              ? l('标签', 'Tag')
+                              : l('文件夹', 'Folder')}
+                        </span>
+                      ) : null}
+                    </div>
+                    <h3 className="mt-1.5 text-[13.5px] font-semibold leading-[1.4] text-[var(--pq-text)]">
+                      {selectedNode.label}
+                    </h3>
+                    {selectedPaper?.publication ? (
+                      <div className="mt-1 text-[11.5px] text-[var(--pq-text-muted)]">
+                        {selectedPaper.publication}
+                      </div>
+                    ) : selectedNode.subtitle ? (
+                      <div className="mt-1 text-[11.5px] text-[var(--pq-text-muted)]">
+                        {selectedNode.subtitle}
+                      </div>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearSelection}
+                    className="pq-icon-button h-6 w-6 shrink-0"
+                    aria-label={l('关闭详情', 'Close drawer')}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* Quick Actions */}
+                <div className="mt-3 flex flex-col gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {canOpenSelectedNode ? (
+                      <button
+                        type="button"
+                        onClick={() => openGraphNode(selectedNode)}
+                        className="pq-button-primary h-7.5 justify-center gap-1.5 px-2 text-[11.5px]"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" />
+                        <span>{l('在阅读器打开', 'Open Reader')}</span>
+                      </button>
+                    ) : null}
+                    {selectedNode.type === 'paper' && selectedNode.paperId ? (
+                      <button
+                        type="button"
+                        onClick={() => openGraphNode(selectedNode, { splitMode: true })}
+                        className="pq-button h-7.5 justify-center gap-1.5 px-2 text-[11.5px]"
+                      >
+                        <Columns2 className="h-3.5 w-3.5" />
+                        <span>{l('双论文分屏对照', 'Split Compare')}</span>
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateRelatedWork(selectedNode)}
+                    className="pq-button h-8 w-full justify-center gap-1.5 border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-3 text-[11.5px] font-medium text-[var(--pq-accent)] hover:bg-[var(--pq-accent-bg-hover)]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{l('一键生成选中子图 Related Work 提纲', 'Generate Related Work Outline')}</span>
+                  </button>
+
+                  {egoPaperIds.length >= 2 ? (
+                    <button
+                      type="button"
+                      onClick={handleSendEgoToMatrix}
+                      className="pq-button h-7 w-full justify-center gap-1.5 px-2.5 text-[11px] text-[var(--pq-text-muted)]"
+                    >
+                      <Table2 className="h-3.5 w-3.5" />
+                      <span>
+                        {l(
+                          `将此子图 ${egoPaperIds.length} 篇文献送入对比矩阵`,
+                          `Compare ${egoPaperIds.length} subgraph papers in Matrix`,
+                        )}
+                      </span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              {/* Scrollable Inspector Body */}
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3">
+                {/* Authors & Tags */}
+                {selectedPaper?.authors?.length ? (
+                  <div>
+                    <div className="text-[11px] font-medium text-[var(--pq-text-faint)]">
+                      {l('作者', 'Authors')}
+                    </div>
+                    <div className="mt-1 text-[12px] leading-[1.45] text-[var(--pq-text-muted)]">
+                      {selectedPaper.authors.map((a) => a.name).join(', ')}
+                    </div>
+                  </div>
+                ) : null}
+
+                {selectedPaper?.aiSummary || selectedPaper?.abstractText ? (
+                  <div>
+                    <div className="text-[11px] font-medium text-[var(--pq-text-faint)]">
+                      {selectedPaper.aiSummary
+                        ? l('核心摘要（AI）', 'Core Summary (AI)')
+                        : l('摘要', 'Abstract')}
+                    </div>
+                    <p className="mt-1 text-[12px] leading-[1.55] text-[var(--pq-text-muted)]">
+                      {shortenText(
+                        selectedPaper.aiSummary || selectedPaper.abstractText || '',
+                        320,
+                      )}
+                    </p>
+                  </div>
+                ) : null}
+
+                {selectedPaper?.tags?.length ? (
+                  <div className="flex flex-wrap gap-1">
+                    {selectedPaper.tags.slice(0, 8).map((tag) => (
+                      <span
+                        key={tag.id}
+                        className="rounded-full border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-0.5 text-[10.5px] text-[var(--pq-text-muted)]"
+                      >
+                        #{tag.name}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+
+                {/* Ego Focus 1~2 Hop Neighbors & Relation Reasons */}
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[11.5px] font-semibold text-[var(--pq-text)]">
+                      {l('关联节点与原因', 'Connected Nodes & Reasons')}
+                      <span className="ml-1.5 text-[11px] font-normal tabular-nums text-[var(--pq-text-faint)]">
+                        ({egoNeighborhood?.neighbors.length ?? 0})
+                      </span>
+                    </div>
+                    <div className="inline-flex rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5">
+                      {([1, 2] as const).map((hop) => (
+                        <button
+                          key={hop}
+                          type="button"
+                          onClick={() => setEgoHops(hop)}
+                          className={cn(
+                            'h-5 rounded-[4px] px-2 text-[10.5px] font-medium transition-colors',
+                            egoHops === hop
+                              ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)]'
+                              : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
+                          )}
+                        >
+                          {l(`${hop} 跳`, `${hop}-hop`)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {!egoNeighborhood || egoNeighborhood.neighbors.length === 0 ? (
+                    <div className="mt-2 rounded-[8px] border border-dashed border-[var(--pq-border)] px-3 py-3 text-[11.5px] text-[var(--pq-text-faint)]">
+                      {l('当前筛选条件下暂无关联节点。', 'No connected nodes under current filters.')}
+                    </div>
+                  ) : (
+                    <div className="mt-2 space-y-1.5">
+                      {egoNeighborhood.neighbors.map((neighbor) => {
+                        const nPaper = neighbor.node.paperId
+                          ? paperById.get(neighbor.node.paperId)
+                          : null;
+                        const nBadge =
+                          neighbor.node.type === 'paper'
+                            ? formatVenueBadge(nPaper, neighbor.node.subtitle)
+                            : null;
+                        const primaryEdge = neighbor.edges[0]?.edge;
+                        const edgeColor = primaryEdge
+                          ? (isDarkGraph ? EDGE_HIGHLIGHT_DARK : EDGE_HIGHLIGHT_LIGHT)[
+                              primaryEdge.type
+                            ]
+                          : 'var(--pq-accent)';
+
+                        return (
+                          <div
+                            key={neighbor.node.id}
+                            className="rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/65 p-2.5 transition-colors hover:border-[var(--pq-border-strong)]"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => focusGraphNode(neighbor.node)}
+                                className="min-w-0 flex-1 text-left"
+                              >
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span
+                                    className={cn(
+                                      'rounded-[4px] px-1.5 py-0.5 text-[9.5px] font-semibold',
+                                      neighbor.hop === 1
+                                        ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                                        : 'bg-[var(--pq-surface-3)] text-[var(--pq-text-muted)]',
+                                    )}
+                                  >
+                                    {l(`${neighbor.hop} 跳`, `${neighbor.hop}-hop`)}
+                                  </span>
+                                  {nBadge?.year ? (
+                                    <span className="text-[10px] tabular-nums text-[var(--pq-text-faint)]">
+                                      {nBadge.year}
+                                    </span>
+                                  ) : null}
+                                  {nBadge?.venue ? (
+                                    <span className="max-w-[96px] truncate text-[10px] text-[var(--pq-text-faint)]">
+                                      {nBadge.venue}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="mt-1 line-clamp-2 text-[12px] font-medium leading-[1.35] text-[var(--pq-text)] hover:text-[var(--pq-accent)]">
+                                  {neighbor.node.label}
+                                </div>
+                              </button>
+
+                              {neighbor.node.type === 'paper' && neighbor.node.paperId ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openGraphNode(neighbor.node, { splitMode: true })}
+                                  title={l('加入双论文分屏对照', 'Open in Split View')}
+                                  className="pq-icon-button h-6 w-6 shrink-0"
+                                >
+                                  <Columns2 className="h-3 w-3" />
+                                </button>
+                              ) : null}
+                            </div>
+
+                            {/* Relation reasons */}
+                            <div className="mt-1.5 space-y-1">
+                              {neighbor.edges.slice(0, 2).map((item) => (
+                                <div
+                                  key={item.edge.id}
+                                  className="flex items-start gap-1.5 text-[11px] leading-[1.4] text-[var(--pq-text-muted)]"
+                                >
+                                  <span
+                                    className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
+                                    style={{ backgroundColor: edgeColor }}
+                                  />
+                                  <span className="min-w-0 flex-1">
+                                    {neighbor.hop === 2 && neighbor.viaNodeLabel
+                                      ? `${l('经由', 'via')} ${shortenText(neighbor.viaNodeLabel, 18)} · ${item.reason}`
+                                      : item.reason}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </aside>
+          ) : selectedEdge ? (
+            <aside className="flex w-[320px] shrink-0 flex-col border-l border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="text-[13px] font-semibold text-[var(--pq-text)]">
+                  {l('关系详情', 'Relation Details')}
+                </div>
+                <button
+                  type="button"
+                  onClick={clearSelection}
+                  className="pq-icon-button h-6 w-6"
+                  aria-label={l('关闭', 'Close')}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="mt-3 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-3 text-[12px]">
+                <div className="font-medium text-[var(--pq-text)]">
+                  {selectedEdgeSource?.label ?? selectedEdge.source}
+                </div>
+                <div className="my-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--pq-accent)]">
+                  <span>↓</span>
+                  <span>{describeEdgeReason(selectedEdge, locale)}</span>
+                </div>
+                <div className="font-medium text-[var(--pq-text)]">
+                  {selectedEdgeTarget?.label ?? selectedEdge.target}
+                </div>
+              </div>
+              {canDeleteSelectedEdge ? (
+                <button
+                  type="button"
+                  disabled={relationWorking}
+                  onClick={() => void deleteRelation(selectedEdge.id)}
+                  className="pq-button mt-3 h-7.5 justify-center gap-1.5 border-rose-500/30 text-[11.5px] text-[var(--pq-danger)]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{l('删除此自定义关系', 'Delete Custom Relation')}</span>
                 </button>
               ) : null}
-            </div>
+            </aside>
+          ) : null}
+        </div>
+
+        {/* VIEW 2: Research Timeline */}
+        {activeView === 'timeline' ? (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <TimelineView
+              papers={libraryPapers}
+              categories={libraryCategories}
+              edges={snapshot?.edges ?? []}
+              isDark={isDarkGraph}
+              onOpenPaper={(paperId) => emitOpenLibraryPaper(paperId)}
+              onSplitPaper={(paperId) => emitOpenLibraryPaper(paperId, { splitMode: true })}
+              onLocateInGraph={handleLocatePaperInGraph}
+              onAddToMatrix={handleAddPaperToMatrix}
+            />
           </div>
         ) : null}
-      </section>
+
+        {/* VIEW 3: Literature Comparison Matrix */}
+        {activeView === 'matrix' ? (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <MatrixView
+              papers={libraryPapers}
+              categories={libraryCategories}
+              selectedPaperIds={matrixSelectedPaperIds}
+              onChangeSelectedPaperIds={setMatrixSelectedPaperIds}
+              egoPaperIds={egoPaperIds}
+              onOpenPaper={(paperId) => emitOpenLibraryPaper(paperId)}
+              onSplitPaper={(paperId) => emitOpenLibraryPaper(paperId, { splitMode: true })}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {/* Related Work Outline Modal */}
+      {relatedWorkOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+          onClick={() => {
+            if (!relatedWorkLoading) setRelatedWorkOpen(false);
+          }}
+        >
+          <div
+            className="flex max-h-[82vh] w-full max-w-[740px] flex-col overflow-hidden rounded-[12px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] shadow-[var(--pq-shadow-dialog)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--pq-border-subtle)] px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <Sparkles className="h-4 w-4 shrink-0 text-[var(--pq-accent)]" />
+                <div className="min-w-0">
+                  <div className="truncate text-[13.5px] font-semibold text-[var(--pq-text)]">
+                    {l('Related Work 写作提纲', 'Related Work Outline')}
+                  </div>
+                  {selectedNode ? (
+                    <div className="truncate text-[11px] text-[var(--pq-text-faint)]">
+                      {l(
+                        `基于「${selectedNode.label}」及 ${egoHops} 跳聚焦子图`,
+                        `Based on "${selectedNode.label}" & ${egoHops}-hop subgraph`,
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {relatedWorkLoading ? (
+                  <button
+                    type="button"
+                    onClick={stopRelatedWorkStream}
+                    className="pq-button h-7 gap-1 px-2.5 text-[11.5px] text-[var(--pq-danger)]"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>{l('停止', 'Stop')}</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={!relatedWorkMarkdown}
+                      onClick={() => void copyRelatedWorkMarkdown()}
+                      className="pq-button h-7 gap-1 px-2.5 text-[11.5px] disabled:opacity-40"
+                    >
+                      {relatedWorkCopied ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{relatedWorkCopied ? l('已复制', 'Copied') : l('复制', 'Copy')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!relatedWorkMarkdown}
+                      onClick={downloadRelatedWorkMarkdown}
+                      className="pq-button h-7 gap-1 px-2.5 text-[11.5px] disabled:opacity-40"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{l('导出 .md', 'Export .md')}</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopRelatedWorkStream();
+                    setRelatedWorkOpen(false);
+                  }}
+                  className="pq-icon-button h-7 w-7"
+                  aria-label={l('关闭', 'Close')}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {relatedWorkMissingModel ? (
+              <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-[var(--pq-warning-bg)] px-4 py-2 text-[12px] text-[var(--pq-warning)]">
+                <span>
+                  {l(
+                    '当前未配置 AI 模型，已生成基于子图结构的本地大纲。配置模型后可一键生成学术叙事版。',
+                    'No AI model configured; showing structural outline. Configure a model for full narrative synthesis.',
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => emitOpenPreferences('models')}
+                  className="pq-button h-6 shrink-0 px-2 text-[11px]"
+                >
+                  {l('去配置', 'Settings')}
+                </button>
+              </div>
+            ) : null}
+
+            {relatedWorkError ? (
+              <div className="border-b border-rose-500/30 bg-[var(--pq-error-bg)] px-4 py-2 text-[12px] text-[var(--pq-error)]">
+                {relatedWorkError}
+              </div>
+            ) : null}
+
+            <div className="min-h-[260px] flex-1 overflow-y-auto px-5 py-4">
+              {relatedWorkLoading && !relatedWorkMarkdown ? (
+                <div className="flex h-48 items-center justify-center gap-2 text-[12.5px] text-[var(--pq-text-muted)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--pq-accent)]" />
+                  <span>{l('正在整合聚焦子图并撰写 Related Work 提纲…', 'Drafting Related Work outline…')}</span>
+                </div>
+              ) : (
+                <div className="prose prose-sm max-w-none text-[13px] leading-[1.7] text-[var(--pq-text)] dark:prose-invert">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {relatedWorkMarkdown}
+                  </ReactMarkdown>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

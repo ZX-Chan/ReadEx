@@ -969,6 +969,18 @@ select.pq-input {
   --highlight-selected-bg-color: rgba(249, 145, 58, 0.54);
 }
 
+.paperquay-pdf-linked .textLayer span.pq-ai-hover-highlight {
+  background-color: rgba(251, 191, 36, 0.30) !important;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.16);
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.dark .paperquay-pdf-linked .textLayer span.pq-ai-hover-highlight {
+  background-color: rgba(251, 191, 36, 0.24) !important;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.12);
+}
+
 .paperquay-pdf-annotation .pdfViewer .canvasWrapper canvas,
 .paperquay-pdf-annotation .pdfViewer .textLayer,
 .paperquay-pdf-annotation .pdfViewer .annotationLayer,

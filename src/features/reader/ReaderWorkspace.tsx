@@ -13,6 +13,7 @@ import {
   WORKSPACE_HEADER_COLLAPSED_STORAGE_KEY,
   type ReaderWorkspaceDocument,
 } from './readerWorkspaceShared';
+import type { QaPassageHoverPayload, QaSourceHoverTarget } from './qaSourceLinkage';
 import type { Note } from '../../types/notes';
 import type {
   DocumentChatAttachment,
@@ -82,6 +83,9 @@ interface ReaderWorkspaceProps {
   translationLanguageLabel: string;
   activeBlockId: string | null;
   hoveredBlockId: string | null;
+  aiLinkedBlockIds?: string[];
+  aiLinkedHoverTarget?: QaSourceHoverTarget | null;
+  aiLinkedJumpSignal?: number;
   activePdfHighlight: PdfHighlightTarget | null;
   pdfHighlightSignal: number;
   blockScrollSignal: number;
@@ -136,6 +140,10 @@ interface ReaderWorkspaceProps {
   qaRunningSessionIds?: string[];
   onQaInputChange: (value: string) => void;
   onQaSubmit: (inputOverride?: string) => void;
+  onQaStop?: () => void;
+  onQaEditUserMessage?: (messageId: string, newContent: string) => void;
+  onQaRegenerateAssistantMessage?: (messageId: string) => void;
+  onSaveQaSessionAsNote?: () => void;
   onQaPresetChange: (presetId: string) => void;
   onQaRagEnabledChange: (value: boolean) => void;
   onQaAnswerRenderModeChange: (mode: DocumentChatRenderMode) => void;
@@ -148,7 +156,11 @@ interface ReaderWorkspaceProps {
   onCaptureScreenshot: () => void;
   onRemoveAttachment: (attachmentId: string) => void;
   onCitationClick: (citation: DocumentChatCitation) => void;
+  onQaPassageHover?: (payload: QaPassageHoverPayload | null) => void;
+  onQaPassageDoubleClick?: (payload: QaPassageHoverPayload) => void;
   onSaveAssistantMessageAsNote: (message: DocumentChatMessage) => void;
+  onAddAttachment?: (attachment: DocumentChatAttachment) => void;
+  onJumpToPdfPage?: (pageNumber: number) => void;
   qaLoading: boolean;
   qaError: string;
   selectedExcerpt: SelectedExcerpt | null;
@@ -177,6 +189,9 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
     readingViewMode,
     activeBlockId,
     hoveredBlockId,
+    aiLinkedBlockIds,
+    aiLinkedHoverTarget,
+    aiLinkedJumpSignal,
     activePdfHighlight,
     pdfHighlightSignal,
     immersiveReading,
@@ -361,6 +376,9 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
                 blocks={blocks}
                 activeBlockId={activeBlockId}
                 hoveredBlockId={hoveredBlockId}
+                aiLinkedBlockIds={aiLinkedBlockIds}
+                aiLinkedHoverTarget={aiLinkedHoverTarget}
+                aiLinkedJumpSignal={aiLinkedJumpSignal}
                 activeHighlight={activePdfHighlight}
                 highlightScrollSignal={pdfHighlightSignal}
                 smoothScroll={smoothScroll}
@@ -417,6 +435,7 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
                 translationLanguageLabel={props.translationLanguageLabel}
                 activeBlockId={activeBlockId}
                 hoveredBlockId={hoveredBlockId}
+                aiLinkedBlockIds={aiLinkedBlockIds}
                 scrollSignal={blockScrollSignal}
                 compactMode={compactReading}
                 showBlockMeta={showBlockMeta}
@@ -509,6 +528,10 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
     runningSessionIds: props.qaRunningSessionIds ?? [],
     onInputChange: props.onQaInputChange,
     onSubmit: props.onQaSubmit,
+    onStop: props.onQaStop,
+    onEditUserMessage: props.onQaEditUserMessage,
+    onRegenerateAssistantMessage: props.onQaRegenerateAssistantMessage,
+    onSaveSessionAsNote: props.onSaveQaSessionAsNote,
     onQaPresetChange: props.onQaPresetChange,
     onQaRagEnabledChange: props.onQaRagEnabledChange,
     onQaAnswerRenderModeChange: props.onQaAnswerRenderModeChange,
@@ -522,7 +545,11 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
     onCaptureScreenshot: props.onCaptureScreenshot,
     onRemoveAttachment: props.onRemoveAttachment,
     onCitationClick: props.onCitationClick,
+    onQaPassageHover: props.onQaPassageHover,
+    onQaPassageDoubleClick: props.onQaPassageDoubleClick,
     onSaveAssistantMessageAsNote: props.onSaveAssistantMessageAsNote,
+    onAddAttachment: props.onAddAttachment,
+    onJumpToPdfPage: props.onJumpToPdfPage,
   };
 
   useEffect(() => {

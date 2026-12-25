@@ -4,7 +4,13 @@ import { Brain, Check } from 'lucide-react';
 import type { ModelReasoningEffort } from '../types/reader';
 import { cn } from '../utils/cn';
 
-const REASONING_OPTIONS: Array<{ value: ModelReasoningEffort; labelZh: string; labelEn: string }> = [
+export interface ReasoningEffortPickerOption {
+  value: ModelReasoningEffort;
+  labelZh: string;
+  labelEn: string;
+}
+
+const DEFAULT_REASONING_OPTIONS: ReasoningEffortPickerOption[] = [
   { value: 'auto', labelZh: '自动', labelEn: 'Auto' },
   { value: 'low', labelZh: '低', labelEn: 'Low' },
   { value: 'medium', labelZh: '中', labelEn: 'Medium' },
@@ -16,6 +22,7 @@ interface ReasoningEffortPickerProps {
   l: (zh: string, en: string) => string;
   value: ModelReasoningEffort;
   onChange: (reasoningEffort: ModelReasoningEffort) => void;
+  options?: ReasoningEffortPickerOption[];
   title?: string;
   className?: string;
   compact?: boolean;
@@ -26,6 +33,7 @@ export function ReasoningEffortPicker({
   l,
   value,
   onChange,
+  options,
   title,
   className,
   compact = false,
@@ -36,10 +44,12 @@ export function ReasoningEffortPicker({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
+  const activeOptions = options ?? DEFAULT_REASONING_OPTIONS;
   const selectedOption = useMemo(
-    () => REASONING_OPTIONS.find((option) => option.value === value) ?? REASONING_OPTIONS[0],
-    [value],
+    () => activeOptions.find((option) => option.value === value) ?? activeOptions[0],
+    [activeOptions, value],
   );
+  const effectiveValue = selectedOption?.value ?? 'auto';
   const label = title ?? l('思考强度', 'Reasoning effort');
 
   const updateMenuPosition = useCallback(() => {
@@ -101,14 +111,18 @@ export function ReasoningEffortPicker({
     };
   }, [open, updateMenuPosition]);
 
+  if (activeOptions.length === 0 || !selectedOption) {
+    return null;
+  }
+
   const menu = open ? (
     <div
       ref={menuRef}
       className="pq-popover-in fixed z-[10000] overflow-hidden rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
       style={menuStyle}
     >
-      {REASONING_OPTIONS.map((option) => {
-        const selected = option.value === value;
+      {activeOptions.map((option) => {
+        const selected = option.value === effectiveValue;
 
         return (
           <button
@@ -146,14 +160,14 @@ export function ReasoningEffortPicker({
           ghost
             ? cn(
                 'inline-flex h-6 items-center gap-1 rounded-[5px] bg-transparent px-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--pq-hover)]',
-                value === 'auto'
+                effectiveValue === 'auto'
                   ? 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]'
                   : 'text-[var(--pq-accent)]',
               )
             : cn(
                 'pq-icon-button border bg-transparent',
                 compact ? 'h-6 w-6' : 'h-7 w-7',
-                value === 'auto'
+                effectiveValue === 'auto'
                   ? 'border-[var(--pq-border)] text-[var(--pq-text-muted)]'
                   : 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]',
               ),

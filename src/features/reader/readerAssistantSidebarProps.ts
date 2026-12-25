@@ -43,6 +43,10 @@ export interface BuildReaderAssistantSidebarInput {
   screenshotLoading: NonNullable<AssistantSidebarCoreProps['screenshotLoading']>;
   onQaInputChange: AssistantSidebarCoreProps['onQaInputChange'];
   onQaSubmit: AssistantSidebarCoreProps['onQaSubmit'];
+  onQaStop?: AssistantSidebarCoreProps['onQaStop'];
+  onQaEditUserMessage?: AssistantSidebarCoreProps['onQaEditUserMessage'];
+  onQaRegenerateAssistantMessage?: AssistantSidebarCoreProps['onQaRegenerateAssistantMessage'];
+  onSaveQaSessionAsNote?: AssistantSidebarCoreProps['onSaveQaSessionAsNote'];
   onQaPresetChange: AssistantSidebarCoreProps['onQaPresetChange'];
   onQaRagEnabledChange: AssistantSidebarCoreProps['onQaRagEnabledChange'];
   onQaAnswerRenderModeChange: AssistantSidebarCoreProps['onQaAnswerRenderModeChange'];
@@ -55,6 +59,8 @@ export interface BuildReaderAssistantSidebarInput {
   onCaptureScreenshot: AssistantSidebarCoreProps['onCaptureScreenshot'];
   onRemoveAttachment: AssistantSidebarCoreProps['onRemoveAttachment'];
   onCitationClick: AssistantSidebarCoreProps['onCitationClick'];
+  onQaPassageHover?: AssistantSidebarCoreProps['onQaPassageHover'];
+  onQaPassageDoubleClick?: AssistantSidebarCoreProps['onQaPassageDoubleClick'];
   onCreateStandaloneNote: AssistantSidebarCoreProps['onCreateStandaloneNote'];
   onSelectNote: AssistantSidebarCoreProps['onSelectNote'];
   onUpdateNote: AssistantSidebarCoreProps['onUpdateNote'];
@@ -127,6 +133,10 @@ export function buildReaderAssistantSidebarProps(
     screenshotLoading: input.screenshotLoading,
     onQaInputChange: input.onQaInputChange,
     onQaSubmit: input.onQaSubmit,
+    onQaStop: input.onQaStop,
+    onQaEditUserMessage: input.onQaEditUserMessage,
+    onQaRegenerateAssistantMessage: input.onQaRegenerateAssistantMessage,
+    onSaveQaSessionAsNote: input.onSaveQaSessionAsNote,
     onQaPresetChange: input.onQaPresetChange,
     onQaRagEnabledChange: input.onQaRagEnabledChange,
     onQaAnswerRenderModeChange: input.onQaAnswerRenderModeChange,
@@ -139,6 +149,8 @@ export function buildReaderAssistantSidebarProps(
     onCaptureScreenshot: input.onCaptureScreenshot,
     onRemoveAttachment: input.onRemoveAttachment,
     onCitationClick: input.onCitationClick,
+    onQaPassageHover: input.onQaPassageHover,
+    onQaPassageDoubleClick: input.onQaPassageDoubleClick,
     onCreateStandaloneNote: input.onCreateStandaloneNote,
     onSelectNote: input.onSelectNote,
     onUpdateNote: input.onUpdateNote,

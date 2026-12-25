@@ -22,6 +22,7 @@ import type {
 } from '../../types/reader';
 import {
   loadSettings,
+  MODEL_PRESETS_UPDATED_EVENT,
   SETTINGS_STORAGE_KEY,
   SETTINGS_UPDATED_EVENT,
 } from '../reader/readerShared';
@@ -56,6 +57,7 @@ import type { AgentChatMessage, AgentHistorySession, AgentToolCallView } from '.
 import { useAppLocale, useLocaleText } from '../../i18n/uiLanguage';
 import {
   emitJumpToNoteAnchor,
+  consumePendingSendToAgent,
   SEND_TO_AGENT_EVENT,
   type SendToAgentEventDetail,
 } from '../../app/appEvents';
@@ -151,8 +153,7 @@ function AgentWorkspace() {
   }, []);
 
   useEffect(() => {
-    const handleSendToAgent = (event: Event) => {
-      const detail = (event as CustomEvent<SendToAgentEventDetail>).detail;
+    const applySendToAgent = (detail: SendToAgentEventDetail | null | undefined) => {
       if (!detail?.paperIds?.length) return;
       setActiveSessionId(newAgentSessionId());
       setMessages([createLocalizedWelcomeMessage()]);
@@ -170,7 +171,12 @@ function AgentWorkspace() {
         ),
       );
     };
+    const handleSendToAgent = (event: Event) => {
+      consumePendingSendToAgent();
+      applySendToAgent((event as CustomEvent<SendToAgentEventDetail>).detail);
+    };
     window.addEventListener(SEND_TO_AGENT_EVENT, handleSendToAgent);
+    applySendToAgent(consumePendingSendToAgent());
     return () => window.removeEventListener(SEND_TO_AGENT_EVENT, handleSendToAgent);
   }, []);
   const [messages, setMessages] = useState<AgentChatMessage[]>(() => [
@@ -301,16 +307,23 @@ function AgentWorkspace() {
   useEffect(() => {
     let cancelled = false;
 
+    const applyPresets = (presets: QaModelPreset[]) => {
+      setAgentModelPresets(presets);
+      setSelectedAgentPresetId((current) => {
+        if (current && presets.some((preset) => preset.id === current)) {
+          return current;
+        }
+        return presets[0]?.id ?? null;
+      });
+    };
+
     const loadModelPresets = async () => {
       try {
         const presets = await loadLibraryAgentAvailableModelPresets();
-
         if (cancelled) {
           return;
         }
-
-        setAgentModelPresets(presets);
-        setSelectedAgentPresetId((current) => current ?? presets[0]?.id ?? null);
+        applyPresets(presets);
       } catch {
         if (!cancelled) {
           setAgentModelPresets([]);
@@ -318,10 +331,21 @@ function AgentWorkspace() {
       }
     };
 
+    const handleModelPresetsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<QaModelPreset[]>).detail;
+      if (Array.isArray(detail)) {
+        applyPresets(detail);
+      } else {
+        void loadModelPresets();
+      }
+    };
+
     void loadModelPresets();
+    window.addEventListener(MODEL_PRESETS_UPDATED_EVENT, handleModelPresetsUpdated);
 
     return () => {
       cancelled = true;
+      window.removeEventListener(MODEL_PRESETS_UPDATED_EVENT, handleModelPresetsUpdated);
     };
   }, []);
 

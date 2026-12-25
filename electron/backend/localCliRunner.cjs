@@ -5,6 +5,10 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { cleanString } = require('./utils.cjs');
+const {
+  extractCodexModelReasoningMeta,
+  resolveCliReasoningEffort,
+} = require('./reasoningAdapter.cjs');
 
 const DEFAULT_CLI_TIMEOUT_MS = 180_000;
 const AGY_INLINE_PROMPT_LIMIT = 28_000;
@@ -1047,8 +1051,7 @@ function prewarmLocalCli(options) {
   if (kind !== 'agy' && kind !== 'claude') return;
   if (streamJsonUnsupportedKeys.has(`${kind}::${executable}`)) return;
   const model = cleanString(options?.model);
-  const rawEffort = mapEffortForCli(options?.reasoningEffort);
-  const effort = modelHasBuiltInEffort(model) ? '' : rawEffort;
+  const effort = resolveCliReasoningEffort({ ...options, apiMode: 'local_cli', cliKind: kind, model });
   const workerConfig = buildStreamJsonWorkerConfig(kind, executable, model, effort, DEFAULT_CLI_TIMEOUT_MS);
   prewarmStandbyWorker(kind, executable, workerConfig);
 }
@@ -1067,8 +1070,7 @@ async function runLocalCliChat(options, messages, extra = {}) {
 
   const testMode = Boolean(extra?.testMode);
   const model = cleanString(options?.model);
-  const rawEffort = mapEffortForCli(options?.reasoningEffort);
-  const normalEffort = modelHasBuiltInEffort(model) ? '' : rawEffort;
+  const normalEffort = resolveCliReasoningEffort({ ...options, apiMode: 'local_cli', cliKind: kind, model });
   const effort = testMode ? (modelHasBuiltInEffort(model) ? '' : 'low') : normalEffort;
   const timeoutMs = Number.isFinite(extra?.timeoutMs) && extra.timeoutMs > 0
     ? Math.max(5_000, Math.trunc(extra.timeoutMs))
@@ -1349,12 +1351,24 @@ async function runLocalCliChat(options, messages, extra = {}) {
 function listCodexModelsFromLocalCache() {
   const codexHome = cleanString(process.env.CODEX_HOME) || path.join(os.homedir(), '.codex');
   const models = [];
-  const seen = new Set();
-  const pushModel = (id, ownedBy) => {
+  const byId = new Map();
+  const pushModel = (id, ownedBy, reasoning) => {
     const normalized = cleanString(id);
-    if (!normalized || seen.has(normalized)) return;
-    seen.add(normalized);
-    models.push({ id: normalized, ...(ownedBy ? { ownedBy } : {}) });
+    if (!normalized) return;
+    const existing = byId.get(normalized);
+    if (existing) {
+      if (reasoning && !existing.reasoning) {
+        existing.reasoning = reasoning;
+      }
+      return;
+    }
+    const item = {
+      id: normalized,
+      ...(ownedBy ? { ownedBy } : {}),
+      ...(reasoning ? { reasoning } : {}),
+    };
+    byId.set(normalized, item);
+    models.push(item);
   };
 
   // 1. Read active default model from ~/.codex/config.toml if present.
@@ -1386,7 +1400,8 @@ function listCodexModelsFromLocalCache() {
         if (cleanString(entry.visibility).toLowerCase() === 'hide') continue;
         const id = cleanString(entry.slug || entry.id || entry.model);
         const label = cleanString(entry.display_name || entry.description || '');
-        if (id) pushModel(id, label || 'Codex');
+        const reasoning = extractCodexModelReasoningMeta(entry);
+        if (id) pushModel(id, label || 'Codex', reasoning);
       }
     }
   } catch {

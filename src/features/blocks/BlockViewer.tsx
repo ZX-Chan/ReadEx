@@ -38,6 +38,7 @@ interface BlockViewerProps {
   translationLanguageLabel: string;
   activeBlockId: string | null;
   hoveredBlockId: string | null;
+  aiLinkedBlockIds?: string[];
   scrollSignal: number;
   compactMode: boolean;
   showBlockMeta: boolean;
@@ -185,6 +186,7 @@ function BlockViewer({
   translationLanguageLabel,
   activeBlockId,
   hoveredBlockId,
+  aiLinkedBlockIds,
   scrollSignal,
   compactMode,
   showBlockMeta,
@@ -224,6 +226,10 @@ function BlockViewer({
   const renderableBlocks = useMemo(
     () => buildRenderableBlocks(renderedVisibleBlocks, mineruPath),
     [mineruPath, renderedVisibleBlocks],
+  );
+  const aiLinkedBlockSet = useMemo(
+    () => new Set(aiLinkedBlockIds ?? []),
+    [aiLinkedBlockIds],
   );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const blockRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -661,6 +667,7 @@ function BlockViewer({
                 renderable={renderable}
                 active={renderable.block.blockId === activeBlockId}
                 hovered={renderable.block.blockId === hoveredBlockId}
+                aiLinked={aiLinkedBlockSet.has(renderable.block.blockId)}
                 flashing={renderable.block.blockId === flashBlockId}
                 scale={contentScale}
                 showBlockMeta={showBlockMeta}

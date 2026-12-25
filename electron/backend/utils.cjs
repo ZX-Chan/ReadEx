@@ -3,6 +3,11 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { createParser } = require('eventsource-parser');
+const {
+  applyReasoningToChatBody,
+  applyReasoningToResponsesBody,
+  extractOpenAiModelReasoningMeta,
+} = require('./reasoningAdapter.cjs');
 
 const QA_STREAM_EVENT = 'paperquay://qa-stream';
 const AGENT_STREAM_EVENT = 'paperquay://agent-stream';
@@ -358,10 +363,24 @@ function applyCommonGenerationOptions(body, options) {
   return body;
 }
 
+function supportsReasoningContentPassthrough(options) {
+  const baseUrl = cleanString(options?.baseUrl).toLowerCase();
+  if (
+    baseUrl.includes('api.openai.com') ||
+    baseUrl.includes('api.anthropic.com') ||
+    baseUrl.includes('generativelanguage.googleapis.com')
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function buildChatRequestBody(options, messages, extra = {}) {
   const body = applyCommonGenerationOptions({
     model: options.model,
-    messages: messagesToChatCompletionsMessages(messages),
+    messages: messagesToChatCompletionsMessages(messages, {
+      preserveReasoningContent: supportsReasoningContentPassthrough(options),
+    }),
     translation_options: extra.translationOptions,
     stream: extra.stream,
     response_format: extra.responseFormat,
@@ -369,11 +388,7 @@ function buildChatRequestBody(options, messages, extra = {}) {
     tool_choice: extra.toolChoice,
   }, options);
 
-  if (options.reasoningEffort && options.reasoningEffort !== 'auto') {
-    body.reasoning_effort = options.reasoningEffort;
-  }
-
-  return body;
+  return applyReasoningToChatBody(body, options);
 }
 
 function attachmentToImageUrl(attachment) {
@@ -414,17 +429,24 @@ function messagePlainTextWithAttachments(message) {
     .join('\n\n');
 }
 
-function messagesToChatCompletionsMessages(messages) {
+function messagesToChatCompletionsMessages(messages, options = {}) {
+  const preserveReasoningContent = options?.preserveReasoningContent !== false;
   return (Array.isArray(messages) ? messages : []).map((message) => {
     const role = message?.role === 'assistant' ? 'assistant' : message?.role === 'system' ? 'system' : 'user';
     const text = messagePlainTextWithAttachments(message);
+    const reasoningContent =
+      preserveReasoningContent && role === 'assistant'
+        ? cleanString(message?.reasoning_content || message?.reasoningContent || message?.reasoning)
+        : '';
     const imageParts = (Array.isArray(message?.attachments) ? message.attachments : [])
       .map(attachmentToImageUrl)
       .filter(Boolean)
       .map((url) => ({ type: 'image_url', image_url: { url } }));
 
     if (role === 'system' || imageParts.length === 0) {
-      return { role, content: text };
+      return reasoningContent
+        ? { role, content: text, reasoning_content: reasoningContent }
+        : { role, content: text };
     }
 
     return {
@@ -520,21 +542,7 @@ function buildResponsesRequestBody(options, messages, extra = {}) {
     tool_choice: responseToolChoiceFromChatToolChoice(extra.toolChoice),
   }, options);
 
-  const reasoning = {};
-
-  if (options.reasoningEffort && options.reasoningEffort !== 'auto') {
-    reasoning.effort = options.reasoningEffort;
-  }
-
-  if (['auto', 'concise', 'detailed'].includes(extra.reasoningSummary)) {
-    reasoning.summary = extra.reasoningSummary;
-  }
-
-  if (Object.keys(reasoning).length > 0) {
-    body.reasoning = reasoning;
-  }
-
-  return body;
+  return applyReasoningToResponsesBody(body, options, extra);
 }
 
 async function openAiChat(options, messages, extra = {}) {
@@ -544,6 +552,12 @@ async function openAiChat(options, messages, extra = {}) {
     : buildChatRequestBody(options, messages, extra);
   const timeoutMs = Number.isFinite(extra.timeoutMs) ? Math.max(1, Math.trunc(extra.timeoutMs)) : 0;
 
+  const timeoutSignal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
+  const combinedSignal =
+    extra.signal && timeoutSignal
+      ? AbortSignal.any([extra.signal, timeoutSignal])
+      : extra.signal || timeoutSignal;
+
   const response = await fetch(completionEndpoint(options), {
     method: 'POST',
     headers: {
@@ -551,7 +565,7 @@ async function openAiChat(options, messages, extra = {}) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
-    signal: timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined,
+    signal: combinedSignal,
   });
 
   if (extra.stream) return response;
@@ -576,13 +590,17 @@ async function listOpenAiModels(options) {
   });
   const data = await readRequestJson(response, 'OpenAI-compatible models');
   const models = (Array.isArray(data?.data) ? data.data : [])
-    .map((item) => ({
-      id: cleanString(typeof item === 'string' ? item : item?.id),
-      ownedBy: cleanString(item?.owned_by || item?.ownedBy) || undefined,
-      created: typeof item?.created === 'number' && Number.isFinite(item.created)
-        ? item.created
-        : undefined,
-    }))
+    .map((item) => {
+      const reasoning = extractOpenAiModelReasoningMeta(item);
+      return {
+        id: cleanString(typeof item === 'string' ? item : item?.id),
+        ownedBy: cleanString(item?.owned_by || item?.ownedBy) || undefined,
+        created: typeof item?.created === 'number' && Number.isFinite(item.created)
+          ? item.created
+          : undefined,
+        ...(reasoning ? { reasoning } : {}),
+      };
+    })
     .filter((item) => item.id)
     .sort((left, right) => left.id.localeCompare(right.id));
 
@@ -1039,6 +1057,8 @@ module.exports = {
   AGENT_STREAM_EVENT,
   MINERU_API_BASE,
   QA_STREAM_EVENT,
+  buildChatRequestBody,
+  buildResponsesRequestBody,
   chatEndpoint,
   cleanString,
   completionEndpoint,

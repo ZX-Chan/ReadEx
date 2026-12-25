@@ -9,15 +9,27 @@ const QA_STREAM_EVENT = 'paperquay://qa-stream';
 
 interface QaStreamEventPayload {
   requestId: string;
-  kind: 'delta' | 'done' | 'error';
+  kind: 'delta' | 'reasoning_delta' | 'aborted' | 'done' | 'error';
   text?: string | null;
   error?: string | null;
 }
 
 interface QaStreamHandlers {
+  onRequestId?: (requestId: string) => void;
   onDelta?: (text: string, fullText: string) => void;
+  onReasoningDelta?: (delta: string, fullReasoning: string) => void;
+  onAborted?: (fullText: string) => void;
   onDone?: (fullText: string) => void;
   onError?: (message: string) => void;
+}
+
+export async function cancelDocumentQaStream(requestId: string): Promise<void> {
+  if (!requestId) return;
+  try {
+    await invoke<void>('cancel_document_qa_stream', { requestId });
+  } catch {
+    // Ignore cancel errors if stream already finished.
+  }
 }
 
 function toErrorMessage(error: unknown, fallback: string): string {
@@ -47,12 +59,25 @@ export async function askDocumentOpenAICompatibleStream(
   handlers: QaStreamHandlers = {},
 ): Promise<string> {
   const requestId = crypto.randomUUID();
+  handlers.onRequestId?.(requestId);
   let answer = '';
+  let reasoning = '';
   let streamError = '';
+  let aborted = false;
   const unlisten = await listen<QaStreamEventPayload>(QA_STREAM_EVENT, (event) => {
     const payload = event.payload;
 
     if (!payload || payload.requestId !== requestId) {
+      return;
+    }
+
+    if (payload.kind === 'reasoning_delta') {
+      const delta = payload.text ?? '';
+      if (!delta) {
+        return;
+      }
+      reasoning += delta;
+      handlers.onReasoningDelta?.(delta, reasoning);
       return;
     }
 
@@ -65,6 +90,12 @@ export async function askDocumentOpenAICompatibleStream(
 
       answer += delta;
       handlers.onDelta?.(delta, cleanQaAssistantOutput(answer));
+      return;
+    }
+
+    if (payload.kind === 'aborted') {
+      aborted = true;
+      handlers.onAborted?.(cleanQaAssistantOutput(answer));
       return;
     }
 
@@ -82,6 +113,10 @@ export async function askDocumentOpenAICompatibleStream(
       requestId,
       options,
     });
+
+    if (aborted) {
+      return cleanQaAssistantOutput(answer);
+    }
 
     if (streamError) {
       throw new Error(streamError);

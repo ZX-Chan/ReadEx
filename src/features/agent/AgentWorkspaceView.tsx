@@ -33,7 +33,11 @@ import {
   X,
 } from 'lucide-react';
 import { ModelPresetPicker } from '../../components/ModelPresetPicker';
-import { modelHasBuiltInEffort } from '../reader/readerShared';
+import {
+  coerceReasoningEffortForCapability,
+  getReasoningOptionsForCapability,
+  resolveModelReasoningCapability,
+} from '../reader/readerShared';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { isImeComposing, useImeSafeTextareaValue } from '../../hooks/useImeSafeTextareaValue';
 import type { LibraryAgentPlan, LibraryAgentRagCitation } from '../../services/libraryAgent';
@@ -140,7 +144,7 @@ const agentToolbarButtonClass = 'pq-button h-7 px-2 text-[11.5px]';
 const agentToolbarPrimaryButtonClass = 'pq-button-primary h-7 px-2.5 text-[11.5px]';
 const agentComposerIconButtonClass =
   'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-40';
-const agentReasoningOptions: Array<{ value: ModelReasoningEffort; labelZh: string; labelEn: string }> = [
+const defaultAgentReasoningOptions: Array<{ value: ModelReasoningEffort; labelZh: string; labelEn: string }> = [
   { value: 'auto', labelZh: '自动', labelEn: 'Auto' },
   { value: 'low', labelZh: '低', labelEn: 'Low' },
   { value: 'medium', labelZh: '中', labelEn: 'Medium' },
@@ -151,18 +155,23 @@ const agentReasoningOptions: Array<{ value: ModelReasoningEffort; labelZh: strin
 function AgentReasoningPicker({
   l,
   onChange,
+  options,
   value,
+  title,
 }: {
   l: (zh: string, en: string) => string;
   onChange: (reasoningEffort: ModelReasoningEffort) => void;
+  options?: Array<{ value: ModelReasoningEffort; labelZh: string; labelEn: string }>;
   value: ModelReasoningEffort;
+  title?: string;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
-  const selectedOption = agentReasoningOptions.find((option) => option.value === value) ?? agentReasoningOptions[0];
+  const activeOptions = options ?? defaultAgentReasoningOptions;
+  const selectedOption = activeOptions.find((option) => option.value === value) ?? activeOptions[0];
   const updateMenuPosition = useCallback(() => {
     const button = buttonRef.current;
 
@@ -218,8 +227,8 @@ function AgentReasoningPicker({
       className="pq-popover-in fixed z-[9999] overflow-hidden rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
       style={menuStyle}
     >
-      {agentReasoningOptions.map((option) => {
-        const selected = option.value === value;
+      {activeOptions.map((option) => {
+        const selected = option.value === (selectedOption?.value ?? 'auto');
 
         return (
           <button
@@ -250,12 +259,12 @@ function AgentReasoningPicker({
         ref={buttonRef}
         type="button"
         onClick={() => setOpen((current) => !current)}
-        title={`${l('思考强度', 'Reasoning effort')}: ${l(selectedOption.labelZh, selectedOption.labelEn)}`}
-        aria-label={l('选择思考强度', 'Choose reasoning effort')}
+        title={`${title ?? l('思考强度', 'Reasoning effort')}: ${l(selectedOption.labelZh, selectedOption.labelEn)}`}
+        aria-label={title ?? l('选择思考强度', 'Choose reasoning effort')}
         aria-expanded={open}
         className={[
           'inline-flex h-6 items-center gap-1 rounded-[5px] px-1.5 text-[11.5px] font-medium transition-colors',
-          value === 'auto'
+          (selectedOption?.value ?? 'auto') === 'auto'
             ? 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]'
             : 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]',
         ].join(' ')}
@@ -1140,15 +1149,28 @@ export default function AgentWorkspaceView({
                         title={l('选择 Agent 模型', 'Choose Agent model')}
                         ghost
                       />
-                      {!modelHasBuiltInEffort(
-                        (agentModelPresets.find((preset) => preset.id === selectedAgentPresetId) ?? agentModelPresets[0])?.model,
-                      ) ? (
-                        <AgentReasoningPicker
-                          l={l}
-                          value={selectedAgentReasoningEffort}
-                          onChange={onAgentReasoningEffortChange}
-                        />
-                      ) : null}
+                      {(() => {
+                        const activePreset =
+                          agentModelPresets.find((preset) => preset.id === selectedAgentPresetId) ??
+                          agentModelPresets[0] ??
+                          null;
+                        const capability = resolveModelReasoningCapability(activePreset);
+                        const options = getReasoningOptionsForCapability(capability);
+                        if (options.length === 0) return null;
+                        const effectiveValue = coerceReasoningEffortForCapability(
+                          selectedAgentReasoningEffort,
+                          capability,
+                        );
+                        return (
+                          <AgentReasoningPicker
+                            l={l}
+                            options={options}
+                            value={effectiveValue}
+                            onChange={onAgentReasoningEffortChange}
+                            title={capability.mode === 'toggle' ? l('思考模式', 'Thinking mode') : l('思考强度', 'Reasoning effort')}
+                          />
+                        );
+                      })()}
                     </div>
 
                     <button

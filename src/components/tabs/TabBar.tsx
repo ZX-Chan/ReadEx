@@ -1,4 +1,4 @@
-import { ArrowRightToLine, MousePointer2, X, XCircle } from 'lucide-react';
+import { ArrowRightToLine, Columns2, MousePointer2, X, XCircle } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -17,8 +17,10 @@ const TAB_DRAG_MIME = 'application/x-paperquay-tab-id';
 interface TabBarProps {
   tabs: AppTab[];
   activeTabId: string;
+  splitTabId?: string | null;
   onSelect: (tabId: string) => void;
   onClose: (tabId: string) => void;
+  onSplitTab?: (tabId: string | null) => void;
   onReorder: (sourceTabId: string, targetTabId: string, position: TabDropPosition) => void;
 }
 
@@ -27,7 +29,7 @@ function getDropPosition(event: ReactDragEvent<HTMLDivElement>): TabDropPosition
   return event.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
 }
 
-function TabBar({ tabs, activeTabId, onSelect, onClose, onReorder }: TabBarProps) {
+function TabBar({ tabs, activeTabId, splitTabId = null, onSelect, onClose, onSplitTab, onReorder }: TabBarProps) {
   const l = useLocaleText();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
@@ -168,10 +170,27 @@ function TabBar({ tabs, activeTabId, onSelect, onClose, onReorder }: TabBarProps
     const targetIndex = tabs.findIndex((tab) => tab.id === targetTab.id);
     const closable = targetTab.type !== 'library';
     const closableTabs = tabs.filter((tab) => tab.type !== 'library');
+    const readerTabsCount = tabs.filter((tab) => tab.type === 'reader').length;
     const otherClosableTabs = closableTabs.filter((tab) => tab.id !== targetTab.id);
     const rightClosableTabs = targetIndex >= 0
       ? tabs.slice(targetIndex + 1).filter((tab) => tab.type !== 'library')
       : [];
+    const isSplitTarget = splitTabId === targetTab.id;
+
+    const splitEntry: ContextMenuEntry[] =
+      onSplitTab && targetTab.type === 'reader' && readerTabsCount >= 2
+        ? [
+            {
+              id: 'split-tab',
+              label: isSplitTarget
+                ? l('取消分屏对照', 'Close split comparison')
+                : l('在右侧分屏对照', 'Compare in split view'),
+              disabled: !isSplitTarget && targetTab.id === activeTabId,
+              icon: <Columns2 className="h-4 w-4" strokeWidth={1.8} />,
+              onSelect: () => onSplitTab(isSplitTarget ? null : targetTab.id),
+            },
+          ]
+        : [];
 
     return [
       {
@@ -181,6 +200,7 @@ function TabBar({ tabs, activeTabId, onSelect, onClose, onReorder }: TabBarProps
         icon: <MousePointer2 className="h-4 w-4" strokeWidth={1.8} />,
         onSelect: () => onSelect(targetTab.id),
       },
+      ...splitEntry,
       { type: 'separator', id: 'tab-close-separator' },
       {
         id: 'close-tab',
@@ -215,34 +235,42 @@ function TabBar({ tabs, activeTabId, onSelect, onClose, onReorder }: TabBarProps
         },
       },
     ];
-  }, [contextMenu, l, onClose, onSelect, tabs]);
+  }, [activeTabId, contextMenu, l, onClose, onSelect, onSplitTab, splitTabId, tabs]);
 
   return (
     <div
       ref={rootRef}
-      className="flex h-full min-w-0 flex-1 items-center px-1"
+      className="flex h-full min-w-0 flex-1 items-center px-1.5"
     >
       <div
-        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onDragOver={handleBarDragOver}
       >
-        {tabs.map((tab) => (
-          <TabItem
-            key={tab.id}
-            tab={tab}
-            active={tab.id === activeTabId}
-            dragging={draggingTabId === tab.id}
-            dropPosition={dropTarget?.tabId === tab.id ? dropTarget.position : null}
-            onSelect={onSelect}
-            onClose={onClose}
-            onDragStart={handleDragStart}
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-            onDragEnd={handleDragEnd}
-            onContextMenu={handleContextMenu}
-          />
-        ))}
+        {tabs.map((tab, index) => {
+          const isActive = tab.id === activeTabId;
+          const nextTab = tabs[index + 1];
+          const nextIsActive = nextTab ? nextTab.id === activeTabId : false;
+          const showDividerAfter = Boolean(nextTab) && !isActive && !nextIsActive;
+
+          return (
+            <TabItem
+              key={tab.id}
+              tab={tab}
+              active={isActive}
+              showDividerAfter={showDividerAfter}
+              dragging={draggingTabId === tab.id}
+              dropPosition={dropTarget?.tabId === tab.id ? dropTarget.position : null}
+              onSelect={onSelect}
+              onClose={onClose}
+              onDragStart={handleDragStart}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              onDragEnd={handleDragEnd}
+              onContextMenu={handleContextMenu}
+            />
+          );
+        })}
       </div>
       {contextMenu ? (
         <ContextMenu

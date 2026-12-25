@@ -64,6 +64,7 @@ interface ReaderPreferencesContentProps
     | 'zoteroLocalDataDir'
     | 'mineruApiToken'
     | 'embeddingApiKey'
+    | 'modelProviders'
     | 'qaModelPresets'
     | 'zoteroApiKey'
     | 'zoteroUserId'
@@ -86,9 +87,13 @@ interface ReaderPreferencesContentProps
     | 'onSelectRemotePdfDownloadDir'
     | 'onListLlmModels'
     | 'onTestLlmConnection'
-    | 'onQaModelPresetAdd'
-    | 'onQaModelPresetRemove'
-    | 'onQaModelPresetChange'
+    | 'onModelProviderAdd'
+    | 'onModelProviderRemove'
+    | 'onModelProviderChange'
+    | 'onProviderModelAdd'
+    | 'onProviderModelRemove'
+    | 'onProviderModelToggle'
+    | 'onProviderModelUpdate'
     | 'onTranslate'
     | 'onCancelTranslate'
     | 'onClearTranslations'
@@ -912,6 +917,7 @@ export function ReaderPreferencesContent({
   zoteroLocalDataDir,
   mineruApiToken,
   embeddingApiKey,
+  modelProviders,
   qaModelPresets,
   zoteroApiKey,
   zoteroUserId,
@@ -934,9 +940,13 @@ export function ReaderPreferencesContent({
   onSelectRemotePdfDownloadDir,
   onListLlmModels,
   onTestLlmConnection,
-  onQaModelPresetAdd,
-  onQaModelPresetRemove,
-  onQaModelPresetChange,
+  onModelProviderAdd,
+  onModelProviderRemove,
+  onModelProviderChange,
+  onProviderModelAdd,
+  onProviderModelRemove,
+  onProviderModelToggle,
+  onProviderModelUpdate,
   onTranslate,
   onCancelTranslate,
   onClearTranslations,
@@ -1622,13 +1632,18 @@ export function ReaderPreferencesContent({
         l={l}
         uiLanguage={settings.uiLanguage}
         settings={settings}
+        modelProviders={modelProviders}
         qaModelPresets={qaModelPresets}
         onSettingChange={onSettingChange}
         onListLlmModels={onListLlmModels}
         onTestLlmConnection={onTestLlmConnection}
-        onQaModelPresetAdd={onQaModelPresetAdd}
-        onQaModelPresetRemove={onQaModelPresetRemove}
-        onQaModelPresetChange={onQaModelPresetChange}
+        onModelProviderAdd={onModelProviderAdd}
+        onModelProviderRemove={onModelProviderRemove}
+        onModelProviderChange={onModelProviderChange}
+        onProviderModelAdd={onProviderModelAdd}
+        onProviderModelRemove={onProviderModelRemove}
+        onProviderModelToggle={onProviderModelToggle}
+        onProviderModelUpdate={onProviderModelUpdate}
       />
 
       {activeSection === 'translation' ? (

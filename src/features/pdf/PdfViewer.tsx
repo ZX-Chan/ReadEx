@@ -99,6 +99,17 @@ import {
   PdfViewerToolbar,
   type AnnotationEditorTool,
 } from './PdfViewerToolbar';
+import {
+  matchPdfTextSpansForQaTarget,
+  type QaSourceHoverTarget,
+} from '../reader/qaSourceLinkage';
+import {
+  detectPdfCrossRefInSpanText,
+  resolvePdfCrossRefFromPageTexts,
+  resolvePdfCrossRefTarget,
+  type PdfPlainPageText,
+  type ResolvedPdfCrossRefTarget,
+} from './pdfCrossRefPreview';
 
 GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -138,6 +149,9 @@ interface PdfViewerProps {
   annotations: PaperAnnotation[];
   activeBlockId: string | null;
   hoveredBlockId: string | null;
+  aiLinkedBlockIds?: string[];
+  aiLinkedHoverTarget?: QaSourceHoverTarget | null;
+  aiLinkedJumpSignal?: number;
   activeHighlight: PdfHighlightTarget | null;
   highlightScrollSignal?: number;
   selectedAnnotationId?: string | null;
@@ -229,6 +243,9 @@ function PdfViewer({
   annotations,
   activeBlockId,
   hoveredBlockId,
+  aiLinkedBlockIds,
+  aiLinkedHoverTarget = null,
+  aiLinkedJumpSignal = 0,
   activeHighlight,
   highlightScrollSignal = 0,
   selectedAnnotationId = null,
@@ -2806,6 +2823,171 @@ function PdfViewer({
     scrollToPage(Math.max(0, Math.min(Math.max(pageCount - 1, 0), jumpToPageSignal.pageIndex)));
   }, [active, jumpToPageSignal, pageCount, scrollToPage]);
 
+  const [crossRefPreview, setCrossRefPreview] = useState<{
+    target: ResolvedPdfCrossRefTarget;
+    top: number;
+    left: number;
+    preferAbove: boolean;
+  } | null>(null);
+  const crossRefHoverTimerRef = useRef<number | null>(null);
+  const crossRefCloseTimerRef = useRef<number | null>(null);
+  const crossRefLastKeyRef = useRef<string>('');
+  const crossRefResolveSeqRef = useRef<number>(0);
+  const crossRefPlainPagesCacheRef = useRef<{ doc: any; pages: PdfPlainPageText[] } | null>(null);
+  const crossRefPlainPagesPromiseRef = useRef<Promise<PdfPlainPageText[]> | null>(null);
+
+  const loadPlainPageTextsForCrossRef = useCallback(async (): Promise<PdfPlainPageText[]> => {
+    const doc = pdfDocumentRef.current;
+    if (!doc || !isPdfDocumentUsable(doc)) {
+      return [];
+    }
+    if (crossRefPlainPagesCacheRef.current && crossRefPlainPagesCacheRef.current.doc === doc) {
+      return crossRefPlainPagesCacheRef.current.pages;
+    }
+    if (crossRefPlainPagesPromiseRef.current) {
+      return crossRefPlainPagesPromiseRef.current;
+    }
+    const promise = (async () => {
+      try {
+        const total = Math.min(Number(doc.numPages) || 0, 80);
+        const pages: PdfPlainPageText[] = [];
+        for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
+          if (pdfDocumentRef.current !== doc || !isPdfDocumentUsable(doc)) {
+            return [];
+          }
+          const page = await doc.getPage(pageNumber);
+          const textContent = await page.getTextContent();
+          const text = Array.isArray(textContent?.items)
+            ? textContent.items
+                .map((item: any) => (typeof item?.str === 'string' ? item.str : ''))
+                .join(' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+            : '';
+          pages.push({ pageIndex: pageNumber - 1, text });
+        }
+        crossRefPlainPagesCacheRef.current = { doc, pages };
+        return pages;
+      } catch {
+        return [];
+      } finally {
+        crossRefPlainPagesPromiseRef.current = null;
+      }
+    })();
+    crossRefPlainPagesPromiseRef.current = promise;
+    return promise;
+  }, []);
+
+  const clearCrossRefTimers = useCallback(() => {
+    crossRefResolveSeqRef.current += 1;
+    if (crossRefHoverTimerRef.current !== null) {
+      window.clearTimeout(crossRefHoverTimerRef.current);
+      crossRefHoverTimerRef.current = null;
+    }
+    if (crossRefCloseTimerRef.current !== null) {
+      window.clearTimeout(crossRefCloseTimerRef.current);
+      crossRefCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleCrossRefClose = useCallback(() => {
+    crossRefResolveSeqRef.current += 1;
+    if (crossRefCloseTimerRef.current !== null) {
+      window.clearTimeout(crossRefCloseTimerRef.current);
+    }
+    crossRefCloseTimerRef.current = window.setTimeout(() => {
+      setCrossRefPreview(null);
+      crossRefLastKeyRef.current = '';
+      crossRefCloseTimerRef.current = null;
+    }, 180);
+  }, []);
+
+  const handleContainerMouseMoveForCrossRef = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!active || (blocks.length === 0 && !pdfDocumentRef.current) || hasActiveTextSelection()) {
+        return;
+      }
+      const rawTarget = event.target;
+      if (!(rawTarget instanceof HTMLElement)) {
+        return;
+      }
+      const span = rawTarget.closest('.textLayer span');
+      if (!(span instanceof HTMLElement) || span.classList.contains('markedContent')) {
+        if (crossRefPreview && crossRefCloseTimerRef.current === null) {
+          scheduleCrossRefClose();
+        }
+        return;
+      }
+      const spanText = span.textContent || '';
+      let detected = detectPdfCrossRefInSpanText(spanText);
+      if (!detected && /(?:fig|figure|tab|table|eq|equation|图|表|公式|\[|\]|\d)/i.test(spanText)) {
+        const prevText = span.previousElementSibling?.textContent?.slice(-24) || '';
+        const nextText = span.nextElementSibling?.textContent?.slice(0, 24) || '';
+        const combined = `${prevText} ${spanText} ${nextText}`.replace(/\s+/g, ' ').trim();
+        if (combined.length <= 120) {
+          detected = detectPdfCrossRefInSpanText(combined);
+        }
+      }
+      if (!detected) {
+        if (crossRefPreview && crossRefCloseTimerRef.current === null) {
+          scheduleCrossRefClose();
+        }
+        return;
+      }
+      const pageEl = span.closest('.page[data-page-number]');
+      const pageNumberAttr = Number(pageEl?.getAttribute('data-page-number') || '1');
+      const currentPageIdx = Number.isFinite(pageNumberAttr) && pageNumberAttr >= 1 ? pageNumberAttr - 1 : 0;
+      const key = `${currentPageIdx}:${detected.kind}:${detected.number}`;
+      if (crossRefCloseTimerRef.current !== null) {
+        window.clearTimeout(crossRefCloseTimerRef.current);
+        crossRefCloseTimerRef.current = null;
+      }
+      if (key === crossRefLastKeyRef.current && crossRefPreview) {
+        return;
+      }
+      if (crossRefHoverTimerRef.current !== null) {
+        window.clearTimeout(crossRefHoverTimerRef.current);
+      }
+      const rect = span.getBoundingClientRect();
+      const seq = (crossRefResolveSeqRef.current += 1);
+      const showResolvedTarget = (resolved: ResolvedPdfCrossRefTarget) => {
+        if (crossRefResolveSeqRef.current !== seq) {
+          return;
+        }
+        const width = 320;
+        const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left));
+        const preferAbove = rect.top > 210;
+        const top = preferAbove ? Math.max(12, rect.top - 10) : Math.min(window.innerHeight - 24, rect.bottom + 8);
+        crossRefLastKeyRef.current = key;
+        setCrossRefPreview({ target: resolved, top, left, preferAbove });
+      };
+      crossRefHoverTimerRef.current = window.setTimeout(() => {
+        crossRefHoverTimerRef.current = null;
+        const resolvedFromBlocks = blocks.length > 0
+          ? resolvePdfCrossRefTarget(detected, blocks, currentPageIdx, { totalPages: pageCount })
+          : null;
+        if (resolvedFromBlocks) {
+          showResolvedTarget(resolvedFromBlocks);
+          return;
+        }
+        void loadPlainPageTextsForCrossRef().then((plainPages) => {
+          if (crossRefResolveSeqRef.current !== seq || plainPages.length === 0) {
+            return;
+          }
+          const resolvedFromText = resolvePdfCrossRefFromPageTexts(detected, plainPages, currentPageIdx);
+          if (resolvedFromText) {
+            showResolvedTarget(resolvedFromText);
+          }
+        });
+      }, 180);
+    },
+    [active, blocks, crossRefPreview, loadPlainPageTextsForCrossRef, pageCount, scheduleCrossRefClose],
+  );
+
+  useEffect(() => {
+    return () => clearCrossRefTimers();
+  }, [clearCrossRefTimers]);
+
   useEffect(() => {
     setOpenAnnotation((current) =>
       current && annotations.some((item) => item.id === current.id) ? current : null,
@@ -2925,6 +3107,91 @@ function PdfViewer({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleOpenFind]);
+
+  const lastHandledAiJumpSignalRef = useRef(0);
+
+  // Softly highlight matching PDF textLayer leaf spans when hovering AI answers on raw PDFs without MinerU block matches.
+  useEffect(() => {
+    const viewerEl = viewerRef.current;
+    if (!viewerEl) {
+      return undefined;
+    }
+
+    const highlightedSpans: HTMLElement[] = [];
+    const clearHighlights = () => {
+      for (const span of highlightedSpans) {
+        span.classList.remove('pq-ai-hover-highlight');
+      }
+      highlightedSpans.length = 0;
+    };
+
+    if (!aiLinkedHoverTarget || (aiLinkedBlockIds && aiLinkedBlockIds.length > 0)) {
+      return undefined;
+    }
+
+    const pageEls = Array.from(viewerEl.querySelectorAll<HTMLElement>('.page[data-page-number]'));
+    const scrollRect = containerRef.current?.getBoundingClientRect() ?? null;
+    const pageSpansByNumber = new Map<number, HTMLElement[]>();
+    const matcherInputs: Array<{ pageNumber: number; visible: boolean; spans: string[] }> = [];
+
+    for (const pageEl of pageEls) {
+      const pageNumber = Number(pageEl.dataset.pageNumber ?? 0);
+      if (!Number.isFinite(pageNumber) || pageNumber < 1) continue;
+      const textLayer = pageEl.querySelector<HTMLElement>('.textLayer');
+      if (!textLayer) continue;
+
+      // Filter strictly to leaf text spans — PDF.js wraps lines in `span.markedContent` with height: 0.
+      const spans = Array.from(textLayer.querySelectorAll<HTMLElement>('span')).filter(
+        (span) =>
+          !span.classList.contains('markedContent') &&
+          span.childElementCount === 0 &&
+          (span.textContent ?? '').trim().length > 0,
+      );
+      if (spans.length === 0) continue;
+
+      const pageRect = scrollRect ? pageEl.getBoundingClientRect() : null;
+      const visible = Boolean(
+        scrollRect &&
+          pageRect &&
+          pageRect.bottom > scrollRect.top &&
+          pageRect.top < scrollRect.bottom,
+      );
+
+      pageSpansByNumber.set(pageNumber, spans);
+      matcherInputs.push({
+        pageNumber,
+        visible,
+        spans: spans.map((span) => span.textContent ?? ''),
+      });
+    }
+
+    const matched = matchPdfTextSpansForQaTarget(matcherInputs, aiLinkedHoverTarget);
+    if (matched) {
+      const targetSpans = pageSpansByNumber.get(matched.pageNumber) ?? [];
+      const matchedElements = matched.spanIndexes
+        .map((idx) => targetSpans[idx])
+        .filter((el): el is HTMLElement => Boolean(el));
+
+      for (const span of matchedElements) {
+        span.classList.add('pq-ai-hover-highlight');
+        highlightedSpans.push(span);
+      }
+      if (
+        matchedElements.length > 0 &&
+        aiLinkedJumpSignal > 0 &&
+        aiLinkedJumpSignal !== lastHandledAiJumpSignalRef.current
+      ) {
+        lastHandledAiJumpSignalRef.current = aiLinkedJumpSignal;
+        matchedElements[0].scrollIntoView({
+          behavior: smoothScroll ? 'smooth' : 'auto',
+          block: 'center',
+          inline: 'nearest',
+        });
+      }
+    }
+
+    return clearHighlights;
+  }, [aiLinkedBlockIds, aiLinkedHoverTarget, aiLinkedJumpSignal, pageHosts, smoothScroll]);
 
   if (!source) {
     return (
@@ -3091,6 +3358,14 @@ function PdfViewer({
             'pdf-annotation-scroll absolute inset-0 overflow-auto px-5 pt-5',
             showReadingHeatmapBar ? 'pb-24' : 'pb-5',
           )}
+          onMouseMove={handleContainerMouseMoveForCrossRef}
+          onMouseLeave={scheduleCrossRefClose}
+          onWheel={() => {
+            if (crossRefPreview) {
+              setCrossRefPreview(null);
+              crossRefLastKeyRef.current = '';
+            }
+          }}
           onMouseUp={active ? () => scheduleSelectionCommit() : undefined}
           onKeyUp={active ? () => scheduleSelectionCommit() : undefined}
         >
@@ -3142,6 +3417,7 @@ function PdfViewer({
                 pageAnnotations={pageAnnotations}
                 activeBlockId={activeBlockId}
                 hoveredBlockId={hoveredBlockId}
+                aiLinkedBlockIds={aiLinkedBlockIds}
                 selectedAnnotationId={selectedAnnotationId}
                 activeHighlight={activeHighlight}
                 activeHighlightSource={activeHighlightSource}
@@ -3153,6 +3429,10 @@ function PdfViewer({
                     target?.blockType === 'user-highlight' ||
                     target?.blockType === 'user-underline'
                   ) {
+                    if (openAnnotation?.id === target.id) {
+                      setOpenAnnotation(null);
+                      return;
+                    }
                     setOpenAnnotation({
                       id: target.id,
                       anchorRect: anchorRect
@@ -3213,6 +3493,49 @@ function PdfViewer({
           onClose={() => setBlockContextMenu(null)}
         />
       ) : null}
+
+      {crossRefPreview && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              onMouseEnter={clearCrossRefTimers}
+              onMouseLeave={scheduleCrossRefClose}
+              style={{
+                top: `${crossRefPreview.top}px`,
+                left: `${crossRefPreview.left}px`,
+                transform: crossRefPreview.preferAbove ? 'translateY(-100%)' : undefined,
+              }}
+              className="pq-popover-in fixed z-[9995] w-[320px] max-w-[calc(100vw-24px)] rounded-[10px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-3 text-left shadow-[var(--pq-shadow-dialog)]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center rounded-[5px] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--pq-accent)]">
+                  {crossRefPreview.target.title}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    scrollToPage(crossRefPreview.target.pageIndex);
+                    setCrossRefPreview(null);
+                    crossRefLastKeyRef.current = '';
+                  }}
+                  className="rounded-[5px] px-2 py-0.5 text-[11px] font-medium text-[var(--pq-accent)] transition hover:bg-[var(--pq-accent-soft)]"
+                >
+                  {l('跳转到此页', 'Jump to page')}
+                </button>
+              </div>
+              {crossRefPreview.target.imageUrl ? (
+                <img
+                  src={crossRefPreview.target.imageUrl}
+                  alt={crossRefPreview.target.title}
+                  className="mt-2 max-h-36 w-full rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] object-contain"
+                />
+              ) : null}
+              <p className="mt-2 line-clamp-5 text-[12px] leading-[1.55] text-[var(--pq-text-muted)]">
+                {crossRefPreview.target.snippet}
+              </p>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

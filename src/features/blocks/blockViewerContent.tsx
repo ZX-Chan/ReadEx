@@ -504,6 +504,7 @@ interface BlockItemProps {
   renderable: RenderableMineruBlock;
   active: boolean;
   hovered: boolean;
+  aiLinked?: boolean;
   flashing: boolean;
   scale: number;
   showBlockMeta: boolean;
@@ -519,6 +520,7 @@ function BlockItemComponent({
   renderable,
   active,
   hovered,
+  aiLinked = false,
   flashing,
   scale,
   showBlockMeta,
@@ -623,6 +625,7 @@ function BlockItemComponent({
         active &&
           'bg-white shadow-[0_18px_40px_rgba(79,70,229,0.09)] dark:bg-[var(--pq-surface-1)] dark:shadow-[0_18px_40px_rgba(79,70,229,0.12)]',
         hovered && !active && 'bg-slate-100/70 dark:bg-[var(--pq-surface-2)]',
+        aiLinked && !active && !hovered && 'bg-amber-100/50 dark:bg-amber-400/10',
         flashing && 'ring-2 ring-indigo-200/80',
       )}
     >
@@ -631,6 +634,7 @@ function BlockItemComponent({
           'absolute bottom-2 left-0 top-2 w-1 rounded-full bg-transparent transition-all duration-200',
           active && 'bg-indigo-500',
           hovered && !active && 'bg-slate-300',
+          aiLinked && !active && !hovered && 'bg-amber-400/65',
         )}
       />
 

@@ -1,3 +1,4 @@
+import { Bookmark } from 'lucide-react';
 import type {
   PaperAnnotation,
   PdfHighlightTarget,
@@ -17,6 +18,7 @@ interface PdfPageOverlayProps {
   pageAnnotations: PaperAnnotation[];
   activeBlockId: string | null;
   hoveredBlockId: string | null;
+  aiLinkedBlockIds?: string[];
   selectedAnnotationId: string | null;
   activeHighlight: PdfHighlightTarget | null;
   activeHighlightSource: PdfHighlightTarget | PositionedMineruBlock | null;
@@ -33,6 +35,7 @@ export function PdfPageOverlay({
   pageAnnotations,
   activeBlockId,
   hoveredBlockId,
+  aiLinkedBlockIds = [],
   selectedAnnotationId,
   activeHighlight,
   activeHighlightSource,
@@ -41,29 +44,38 @@ export function PdfPageOverlay({
   l,
 }: PdfPageOverlayProps) {
   let buddyNoteSequence = 0;
+  const aiLinkedSet = aiLinkedBlockIds.length > 0 ? new Set(aiLinkedBlockIds) : null;
 
   return (
     <div className="paperquay-page-overlay relative h-full w-full pointer-events-none">
-      {pageBlocks.map((block) => (
-        <div
-          key={block.blockId}
-          aria-label={block.blockId}
-          className={cn(
-            'absolute rounded-lg border transition-all duration-150',
-            hoveredBlockId === block.blockId && 'border-amber-300 bg-amber-200/18',
-            activeBlockId === block.blockId &&
-              'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]',
-            hoveredBlockId !== block.blockId &&
-              activeBlockId !== block.blockId &&
-              'border-transparent bg-transparent',
-          )}
-          style={bboxToCssStyle(
-            block.bbox!,
-            resolveBBoxBaseSize(block, originalPage),
-            renderedPage,
-          )}
-        />
-      ))}
+      {pageBlocks.map((block) => {
+        const isHovered = hoveredBlockId === block.blockId;
+        const isActive = activeBlockId === block.blockId;
+        const isAiLinked = Boolean(aiLinkedSet?.has(block.blockId));
+
+        return (
+          <div
+            key={block.blockId}
+            aria-label={block.blockId}
+            className={cn(
+              'absolute rounded-lg border transition-all duration-200',
+              isActive &&
+                'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]',
+              !isActive && isHovered && 'border-amber-300 bg-amber-200/18',
+              !isActive &&
+                !isHovered &&
+                isAiLinked &&
+                'border-amber-400/60 bg-amber-300/[0.24] shadow-[0_0_0_2px_rgba(251,191,36,0.12)]',
+              !isActive && !isHovered && !isAiLinked && 'border-transparent bg-transparent',
+            )}
+            style={bboxToCssStyle(
+              block.bbox!,
+              resolveBBoxBaseSize(block, originalPage),
+              renderedPage,
+            )}
+          />
+        );
+      })}
 
       {pageAnnotations.map((annotation, index) => {
         const isNoteAnchor = annotation.id.startsWith('note-anchor:');
@@ -71,8 +83,15 @@ export function PdfPageOverlay({
         const isUserHighlight = annotation.blockType === 'user-highlight';
         const isUserUnderline = annotation.blockType === 'user-underline';
         const buddyNumber = isBuddyNote ? (buddyNoteSequence += 1) : 0;
+        const effectiveBbox: [number, number, number, number] =
+          isBuddyNote &&
+          annotation.blockId.startsWith('buddy-page:') &&
+          annotation.bboxCoordinateSystem === 'normalized-1000' &&
+          annotation.bbox[0] >= 800
+            ? [72, annotation.bbox[1], 920, Math.max(annotation.bbox[3], annotation.bbox[1] + 48)]
+            : annotation.bbox;
         const annotationStyle = bboxToCssStyle(
-          annotation.bbox,
+          effectiveBbox,
           resolveBBoxBaseSize(annotation, originalPage),
           renderedPage,
         );
@@ -150,133 +169,60 @@ export function PdfPageOverlay({
           );
         }
 
-        if (isBuddyNote) {
-          const isSelected = selectedAnnotationId === annotation.id;
-          const isPagePin = annotation.blockId.startsWith('buddy-page:');
-
-          if (isPagePin) {
-            return (
-              <button
-                key={annotation.id}
-                type="button"
-                data-annotation-ui="true"
-                onPointerDown={(event) => {
-                  event.stopPropagation();
-                }}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onAnnotationSelect?.(annotation.id, event.currentTarget.getBoundingClientRect());
-                }}
-                className={cn(
-                  'pointer-events-auto absolute inline-flex items-center justify-center rounded-[4px] border px-1.5 text-[10.5px] font-medium transition-colors',
-                  isSelected
-                    ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
-                    : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-accent-border)] hover:text-[var(--pq-accent)]',
-                )}
-                style={annotationStyle}
-                title={annotationTitle}
-              >
-                <span className="truncate">{l(`批注 ${buddyNumber}`, `Pin ${buddyNumber}`)}</span>
-              </button>
-            );
-          }
-
-          return (
-            <div
-              key={annotation.id}
-              className={cn(
-                'pointer-events-none absolute -ml-[6px] bg-transparent pl-[6px] transition-colors',
-                isSelected
-                  ? 'border-l-2 border-[var(--pq-accent)]'
-                  : 'border-l-2 border-amber-500/45',
-              )}
-              style={annotationStyle}
-            >
-              <button
-                type="button"
-                data-annotation-ui="true"
-                onPointerDown={(event) => {
-                  event.stopPropagation();
-                }}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onAnnotationSelect?.(annotation.id, event.currentTarget.getBoundingClientRect());
-                }}
-                className={cn(
-                  'pointer-events-auto absolute -left-[9px] -top-[2px] inline-flex h-4 min-w-4 items-center justify-center rounded-full border px-1 text-[9.5px] font-semibold leading-none transition-colors',
-                  isSelected
-                    ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
-                    : 'border-amber-500/60 bg-[var(--pq-surface-1)] text-amber-600 hover:bg-amber-500 hover:text-white dark:text-amber-400',
-                )}
-                title={annotationTitle}
-                aria-label={l(`批注 ${buddyNumber}`, `Annotation ${buddyNumber}`)}
-              >
-                {buddyNumber}
-              </button>
-            </div>
-          );
-        }
-
-        if (isNoteAnchor) {
-          return (
-            <div
-              key={annotation.id}
-              className={cn(
-                'pointer-events-none absolute rounded-lg border-2 transition-all duration-150',
-                selectedAnnotationId === annotation.id
-                  ? 'border-amber-500 bg-amber-200/18 shadow-[0_0_0_1px_rgba(245,158,11,0.20)]'
-                  : 'border-amber-300/80 bg-amber-200/10',
-              )}
-              style={annotationStyle}
-              title={annotationTitle}
-            >
-              {allowLinkedInteractions ? (
-                <button
-                  type="button"
-                  data-annotation-ui="true"
-                  onPointerDown={(event) => {
-                    event.stopPropagation();
-                  }}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onAnnotationSelect?.(annotation.id);
-                  }}
-                  className="pointer-events-auto absolute -right-1.5 -top-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-semibold text-white shadow-sm transition hover:bg-amber-600"
-                  title={annotationTitle}
-                >
-                  {index + 1}
-                </button>
-              ) : null}
-            </div>
-          );
-        }
+        const isSelected = selectedAnnotationId === annotation.id;
+        const badgeNumber = isBuddyNote ? buddyNumber : index + 1;
+        const interactive = isBuddyNote || allowLinkedInteractions;
 
         return (
-          <button
+          <div
             key={annotation.id}
-            type="button"
-            data-annotation-ui="true"
-            onPointerDown={(event) => {
-              event.stopPropagation();
-            }}
-            onClick={(event) => {
-              event.stopPropagation();
-              onAnnotationSelect?.(annotation.id);
-            }}
-            className={cn(
-              'absolute rounded-lg border-2 transition-all duration-150',
-              allowLinkedInteractions ? 'pointer-events-auto' : 'pointer-events-none',
-              selectedAnnotationId === annotation.id
-                ? 'border-amber-500 bg-amber-200/18 shadow-[0_0_0_1px_rgba(245,158,11,0.20)]'
-                : 'border-amber-300/90 bg-amber-200/10 hover:bg-amber-200/16',
-            )}
+            className="group/ann pointer-events-none absolute"
             style={annotationStyle}
-            title={annotationTitle}
           >
-            <span className="absolute -right-1.5 -top-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-semibold text-white shadow-sm">
-              {index + 1}
-            </span>
-          </button>
+            {/* Soft Zotero/PDF-Expert-style translucent highlight so the annotated passage is immediately clear without obscuring text */}
+            <div
+              className={cn(
+                'pointer-events-none absolute -inset-x-[2px] -inset-y-[1px] rounded-[3px] transition-colors duration-150',
+                isSelected
+                  ? 'bg-[var(--pq-accent)]/[0.18]'
+                  : 'bg-amber-400/[0.12] group-hover/ann:bg-amber-400/[0.22]',
+              )}
+            />
+
+            {/* Classic PDF bookmark ribbon anchored cleanly outside the left edge of the text */}
+            {interactive ? (
+              <button
+                type="button"
+                data-annotation-ui="true"
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onAnnotationSelect?.(annotation.id, event.currentTarget.getBoundingClientRect());
+                }}
+                className={cn(
+                  'pointer-events-auto absolute -left-[28px] -top-[2px] inline-flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-[6px] transition-all duration-150 hover:scale-110 focus:outline-none',
+                  isSelected
+                    ? 'text-[var(--pq-accent)] drop-shadow-[0_1px_3px_rgba(0,0,0,0.32)]'
+                    : 'text-amber-500/90 hover:text-amber-500 drop-shadow-[0_1px_3px_rgba(0,0,0,0.25)]',
+                )}
+                title={annotationTitle}
+                aria-label={l(`批注 ${badgeNumber}`, `Annotation ${badgeNumber}`)}
+              >
+                <Bookmark className="h-[20px] w-[20px] fill-current" strokeWidth={1.75} />
+              </button>
+            ) : (
+              <span
+                className={cn(
+                  'pointer-events-none absolute -left-[26px] top-0 inline-flex h-[22px] w-[22px] items-center justify-center',
+                  isSelected ? 'text-[var(--pq-accent)]' : 'text-amber-500/75',
+                )}
+              >
+                <Bookmark className="h-[18px] w-[18px] fill-current" strokeWidth={1.75} />
+              </span>
+            )}
+          </div>
         );
       })}
 

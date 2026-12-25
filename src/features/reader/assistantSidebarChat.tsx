@@ -3,9 +3,13 @@ import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import {
   BookOpen,
   Bot,
+  Brain,
   Camera,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   FilePlus2,
   ImagePlus,
@@ -15,9 +19,12 @@ import {
   Paperclip,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
   Pin,
   Plus,
   Quote,
+  RotateCcw,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -29,7 +36,11 @@ import { isImeComposing, useImeSafeTextareaValue } from '../../hooks/useImeSafeT
 import { useLocaleText } from '../../i18n/uiLanguage';
 import { ModelPresetPicker } from '../../components/ModelPresetPicker';
 import { ReasoningEffortPicker } from '../../components/ReasoningEffortPicker';
-import { modelHasBuiltInEffort } from './readerShared';
+import {
+  coerceReasoningEffortForCapability,
+  getReasoningOptionsForCapability,
+  resolveModelReasoningCapability,
+} from './readerShared';
 import type {
   DocumentChatAttachment,
   DocumentChatCitation,
@@ -49,6 +60,13 @@ import {
   formatQaContextHint,
   getQaContextBadgeTone,
 } from './readerQaContext';
+import {
+  injectQaSourceAnchorLinks,
+  parseQaSourceAnchorHref,
+  stripQaSourceAnchors,
+  type QaInlineSourceAnchor,
+  type QaPassageHoverPayload,
+} from './qaSourceLinkage';
 
 function formatChatSessionTime(timestamp: number, locale: 'zh-CN' | 'en-US') {
   const date = new Date(timestamp);
@@ -676,6 +694,10 @@ export interface ChatWorkspacePanelProps {
   layoutMode?: 'compact' | 'workspace';
   onInputChange: (value: string) => void;
   onSubmit: (inputOverride?: string) => void;
+  onStop?: () => void;
+  onSaveSessionAsNote?: () => void;
+  onEditUserMessage?: (messageId: string, newContent: string) => void;
+  onRegenerateAssistantMessage?: (messageId: string) => void;
   onQaPresetChange: (presetId: string) => void;
   onQaRagEnabledChange: (value: boolean) => void;
   onQaAnswerRenderModeChange: (mode: DocumentChatRenderMode) => void;
@@ -692,6 +714,8 @@ export interface ChatWorkspacePanelProps {
   onAttachAssistant?: () => void;
   onCollapseSidebar?: () => void;
   onCitationClick?: (citation: DocumentChatCitation) => void;
+  onQaPassageHover?: (payload: QaPassageHoverPayload | null) => void;
+  onQaPassageDoubleClick?: (payload: QaPassageHoverPayload) => void;
   onSaveAssistantMessageAsNote?: (message: DocumentChatMessage) => void;
   onPinAssistantMessageToPdf?: (message: DocumentChatMessage) => void;
   pinningMessageId?: string | null;
@@ -728,6 +752,10 @@ export function ChatWorkspacePanel({
   layoutMode = 'compact',
   onInputChange,
   onSubmit,
+  onStop,
+  onSaveSessionAsNote,
+  onEditUserMessage,
+  onRegenerateAssistantMessage,
   onQaPresetChange,
   onQaRagEnabledChange,
   onQaAnswerRenderModeChange,
@@ -744,6 +772,8 @@ export function ChatWorkspacePanel({
   onAttachAssistant,
   onCollapseSidebar,
   onCitationClick,
+  onQaPassageHover,
+  onQaPassageDoubleClick,
   onSaveAssistantMessageAsNote,
   onPinAssistantMessageToPdf,
   pinningMessageId = null,
@@ -780,6 +810,66 @@ export function ChatWorkspacePanel({
   const [compactActionsOpen, setCompactActionsOpen] = useState(false);
   const [compactActionsAnchor, setCompactActionsAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState('');
+  const [expandedThinkingMap, setExpandedThinkingMap] = useState<Record<string, boolean>>({});
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportCopied, setExportCopied] = useState(false);
+  const exportButtonRef = useRef<HTMLButtonElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    setEditingMessageId(null);
+    setEditingDraft('');
+    setExportMenuOpen(false);
+  }, [selectedSessionId]);
+  useEffect(() => {
+    if (!exportMenuOpen) return undefined;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (
+        exportMenuRef.current?.contains(target) ||
+        exportButtonRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setExportMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    return () => window.removeEventListener('mousedown', handlePointerDown);
+  }, [exportMenuOpen]);
+  const [selectionQuotePopover, setSelectionQuotePopover] = useState<{
+    text: string;
+    top: number;
+    left: number;
+    modelLabel?: string;
+  } | null>(null);
+  const selectionQuotePopoverRef = useRef<HTMLDivElement | null>(null);
+  const estimatedContextTokens = useMemo(() => {
+    const windowMessages = messages.slice(-12);
+    let total = 0;
+    for (const msg of windowMessages) {
+      const text = msg.content || '';
+      const cjkMatches = text.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g);
+      const cjkCount = cjkMatches ? cjkMatches.length : 0;
+      const otherCount = Math.max(0, text.length - cjkCount);
+      total += Math.ceil(cjkCount / 1.5 + otherCount / 4);
+      if (msg.attachments && msg.attachments.length > 0) {
+        for (const att of msg.attachments) {
+          if (att.textContent) {
+            total += Math.ceil(att.textContent.length / 3.2);
+          }
+        }
+      }
+    }
+    return total;
+  }, [messages]);
+  const formattedContextTokens = useMemo(() => {
+    if (estimatedContextTokens <= 0) return '';
+    if (estimatedContextTokens >= 1000) {
+      return `~${(estimatedContextTokens / 1000).toFixed(1)}k tok`;
+    }
+    return `~${estimatedContextTokens} tok`;
+  }, [estimatedContextTokens]);
   const activePreset =
     qaModelPresets.find((preset) => preset.id === selectedQaPresetId) ?? qaModelPresets[0] ?? null;
   const runningSessionIdSet = useMemo(() => new Set(runningSessionIds), [runningSessionIds]);
@@ -806,10 +896,11 @@ export function ChatWorkspacePanel({
     }
 
     try {
+      const cleanText = stripQaSourceAnchors(content);
       if (window.paperquay?.clipboard?.writeText) {
-        window.paperquay.clipboard.writeText(content);
+        window.paperquay.clipboard.writeText(cleanText);
       } else if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(content);
+        await navigator.clipboard.writeText(cleanText);
       }
       setCopiedMessageId(messageId);
       window.setTimeout(() => {
@@ -819,6 +910,160 @@ export function ChatWorkspacePanel({
       // Ignore clipboard errors so a failed copy never interrupts reading.
     }
   }, []);
+  const buildSessionMarkdown = useCallback(() => {
+    const title = activeSession?.title || documentTitle || l('论文对话记录', 'Paper Chat Session');
+    const header = [
+      `# ${title}`,
+      documentTitle ? `> ${l('论文', 'Paper')}: ${documentTitle}` : '',
+      `> ${l('导出时间', 'Exported')}: ${new Date().toLocaleString(locale)}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const blocks: string[] = [header];
+    let turn = 0;
+    for (const msg of messages) {
+      const clean = stripQaSourceAnchors(msg.role === 'assistant' ? cleanQaAssistantOutput(msg.content) : msg.content).trim();
+      if (!clean) continue;
+      if (msg.role === 'user') {
+        turn += 1;
+        blocks.push(`## Q${turn}\n\n${clean}`);
+      } else {
+        const modelTag = msg.modelLabel ? ` (${msg.modelLabel})` : '';
+        blocks.push(`### A${Math.max(turn, 1)}${modelTag}\n\n${clean}`);
+      }
+    }
+    return blocks.join('\n\n---\n\n');
+  }, [activeSession?.title, documentTitle, l, locale, messages]);
+  const handleDownloadSessionMarkdown = useCallback(() => {
+    if (messages.length === 0) return;
+    const md = buildSessionMarkdown();
+    const baseName = (activeSession?.title || documentTitle || 'readex-chat')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .slice(0, 60)
+      .trim() || 'readex-chat';
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${baseName}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setExportMenuOpen(false);
+  }, [activeSession?.title, buildSessionMarkdown, documentTitle, messages.length]);
+  const handleCopySessionMarkdown = useCallback(async () => {
+    if (messages.length === 0) return;
+    try {
+      const md = buildSessionMarkdown();
+      if (window.paperquay?.clipboard?.writeText) {
+        window.paperquay.clipboard.writeText(md);
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(md);
+      }
+      setExportCopied(true);
+      window.setTimeout(() => setExportCopied(false), 1600);
+      setExportMenuOpen(false);
+    } catch {
+      // Ignore clipboard errors.
+    }
+  }, [buildSessionMarkdown, messages.length]);
+  const handleQuoteAssistantContent = useCallback(
+    (content: string, options?: { modelLabel?: string; isSnippet?: boolean }) => {
+      if (!onAddAttachment) {
+        return;
+      }
+      const cleanText = stripQaSourceAnchors(content).trim();
+      if (!cleanText) {
+        return;
+      }
+      const clipped = cleanText.length > 6000 ? `${cleanText.slice(0, 6000)}…` : cleanText;
+      const singleLine = clipped.replace(/\s+/g, ' ');
+      const summary = singleLine.length > 72 ? `${singleLine.slice(0, 72)}…` : singleLine;
+      const label = options?.isSnippet
+        ? l('引用回复片段', 'Quoted snippet')
+        : options?.modelLabel && options.modelLabel.trim().length <= 24
+          ? l(`引用 · ${options.modelLabel.trim()}`, `Reply · ${options.modelLabel.trim()}`)
+          : l('引用 AI 回复', 'Quoted reply');
+      const attachment: DocumentChatAttachment = {
+        id: `quote-reply-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+        kind: 'quote',
+        name: label,
+        mimeType: 'text/plain',
+        size: clipped.length,
+        textContent: clipped,
+        summary,
+      };
+      onAddAttachment(attachment);
+      setSelectionQuotePopover(null);
+      window.getSelection()?.removeAllRanges();
+      window.requestAnimationFrame(() => textareaRef.current?.focus());
+    },
+    [l, onAddAttachment],
+  );
+  const handleChatScrollMouseUp = useCallback(() => {
+    if (!onAddAttachment) {
+      return;
+    }
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+      setSelectionQuotePopover(null);
+      return;
+    }
+    const text = selection.toString().trim();
+    if (text.length < 2) {
+      setSelectionQuotePopover(null);
+      return;
+    }
+    const anchorEl =
+      selection.anchorNode instanceof Element
+        ? selection.anchorNode
+        : selection.anchorNode?.parentElement ?? null;
+    const focusEl =
+      selection.focusNode instanceof Element
+        ? selection.focusNode
+        : selection.focusNode?.parentElement ?? null;
+    const replyBody =
+      anchorEl?.closest('[data-assistant-reply-body="true"]') ??
+      focusEl?.closest('[data-assistant-reply-body="true"]') ??
+      null;
+    if (!replyBody || !chatScrollRef.current?.contains(replyBody)) {
+      setSelectionQuotePopover(null);
+      return;
+    }
+    const rect = selection.getRangeAt(0).getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) {
+      setSelectionQuotePopover(null);
+      return;
+    }
+    const top = Math.max(12, rect.top - 36);
+    const left = Math.max(16, Math.min(window.innerWidth - 110, rect.left + rect.width / 2));
+    const modelLabel = replyBody.getAttribute('data-assistant-model-label') || undefined;
+    setSelectionQuotePopover({ text, top, left, modelLabel });
+  }, [onAddAttachment]);
+  useEffect(() => {
+    if (!selectionQuotePopover) {
+      return undefined;
+    }
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && selectionQuotePopoverRef.current?.contains(target)) {
+        return;
+      }
+      setSelectionQuotePopover(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSelectionQuotePopover(null);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [selectionQuotePopover]);
   const suggestionPrompts = [
     l('审稿视角核查核心 Claim 与实验支撑', 'Audit core claims against experiments as a reviewer'),
     l('梳理文中关键符号与公式定义（附页码）', 'Build a symbol & equation table with page numbers'),
@@ -865,16 +1110,31 @@ export function ChatWorkspacePanel({
   const compactComposer = composerWidth > 0 && composerWidth <= CHAT_COMPOSER_COMPACT_WIDTH;
   const ultraCompactComposer =
     composerWidth > 0 && composerWidth <= CHAT_COMPOSER_ULTRA_COMPACT_WIDTH;
+  const activeQaPreset =
+    qaModelPresets.find((preset) => preset.id === selectedQaPresetId) ?? qaModelPresets[0] ?? null;
+  const qaReasoningCapability = useMemo(
+    () => resolveModelReasoningCapability(activeQaPreset),
+    [activeQaPreset],
+  );
+  const qaReasoningOptions = useMemo(
+    () => getReasoningOptionsForCapability(qaReasoningCapability),
+    [qaReasoningCapability],
+  );
+  const effectiveQaReasoningEffort = coerceReasoningEffortForCapability(
+    qaReasoningEffort,
+    qaReasoningCapability,
+  );
   const reasoningAction = {
     key: 'reasoning',
     icon: Bot,
-    label: l('思考强度', 'Reasoning effort'),
+    label: qaReasoningCapability.mode === 'toggle' ? l('思考模式', 'Thinking mode') : l('思考强度', 'Reasoning effort'),
     onClick: () => {
-      const order: ModelReasoningEffort[] = ['auto', 'low', 'medium', 'high', 'xhigh'];
-      const currentIndex = order.indexOf(qaReasoningEffort);
+      const order = qaReasoningOptions.map((option) => option.value);
+      if (order.length === 0) return;
+      const currentIndex = order.indexOf(effectiveQaReasoningEffort);
       onQaReasoningEffortChange(order[(currentIndex + 1) % order.length] ?? 'auto');
     },
-    active: qaReasoningEffort !== 'auto',
+    active: effectiveQaReasoningEffort !== 'auto',
   } as const;
   const primaryComposerActions = ultraCompactComposer
     ? []
@@ -1061,6 +1321,64 @@ export function ChatWorkspacePanel({
                   <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.9} />
                 </button>
               ) : null}
+              {messages.length > 0 ? (
+                <div className="relative">
+                  <button
+                    ref={exportButtonRef}
+                    type="button"
+                    onClick={() => setExportMenuOpen((open) => !open)}
+                    title={l('导出对话', 'Export chat')}
+                    aria-label={l('导出对话', 'Export chat')}
+                    aria-expanded={exportMenuOpen}
+                    className={cn(
+                      'pq-icon-button h-7 w-7',
+                      exportMenuOpen && 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]',
+                    )}
+                  >
+                    {exportCopied ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" strokeWidth={2} />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.9} />
+                    )}
+                  </button>
+                  {exportMenuOpen ? (
+                    <div
+                      ref={exportMenuRef}
+                      className="pq-card pq-model-menu absolute right-0 top-8 z-40 w-[190px] p-1 shadow-[0_14px_36px_rgba(15,23,42,0.18)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={handleDownloadSessionMarkdown}
+                        className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                      >
+                        <Download className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+                        <span>{l('导出为 Markdown (.md)', 'Export as Markdown (.md)')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySessionMarkdown()}
+                        className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                      >
+                        <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+                        <span>{l('复制整段 Markdown', 'Copy full Markdown')}</span>
+                      </button>
+                      {onSaveSessionAsNote ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSaveSessionAsNote();
+                            setExportMenuOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                        >
+                          <FilePlus2 className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+                          <span>{hasLivingNote ? l('整段追加到精读笔记', 'Append session to note') : l('整段存为精读笔记', 'Save session as note')}</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <button
                 ref={historyButtonRef}
                 type="button"
@@ -1102,8 +1420,12 @@ export function ChatWorkspacePanel({
         <div
           ref={chatScrollRef}
           data-wheel-scroll-target
+          onMouseUp={handleChatScrollMouseUp}
           onScroll={(event) => {
             shouldStickToBottomRef.current = isNearScrollBottom(event.currentTarget);
+            if (selectionQuotePopover) {
+              setSelectionQuotePopover(null);
+            }
           }}
           onWheelCapture={(event) => {
             if (event.deltaY < 0) {
@@ -1133,7 +1455,10 @@ export function ChatWorkspacePanel({
               </div>
             </div>
           ) : (
-            <div className="mx-auto max-w-3xl space-y-6">
+            <div
+              className="mx-auto max-w-3xl space-y-6"
+              onMouseLeave={() => onQaPassageHover?.(null)}
+            >
               {messages.map((message) => {
                 const assistantMessage = message.role === 'assistant';
                 const rawMessageContent = (
@@ -1147,8 +1472,50 @@ export function ChatWorkspacePanel({
                   ? getQaContextBadgeTone(message.qaContext)
                   : 'neutral';
                 const renderedMessageContent = assistantMessage && !renderHtmlPreview
-                  ? injectPageJumpLinks(injectCitationLinks(rawMessageContent, message.citations))
+                  ? injectPageJumpLinks(
+                      injectCitationLinks(
+                        injectQaSourceAnchorLinks(rawMessageContent),
+                        message.citations,
+                      ),
+                    )
                   : rawMessageContent;
+                const buildBlockHoverPayload = (element: HTMLElement): QaPassageHoverPayload | null => {
+                  const text = element.textContent?.trim() ?? '';
+                  if (!text) return null;
+                  const citationLabels = Array.from(
+                    element.querySelectorAll<HTMLElement>('[data-cite-label]'),
+                  )
+                    .map((node) => node.dataset.citeLabel ?? '')
+                    .filter(Boolean);
+                  const sourceAnchors: QaInlineSourceAnchor[] = Array.from(
+                    element.querySelectorAll<HTMLElement>('[data-src-quote]'),
+                  )
+                    .map((node) => {
+                      const quote = node.dataset.srcQuote?.trim() ?? '';
+                      const pageNum = Number(node.dataset.srcPage ?? 0);
+                      return {
+                        pageNumber: Number.isFinite(pageNum) && pageNum >= 1 ? pageNum : undefined,
+                        quote,
+                      };
+                    })
+                    .filter((item) => item.quote.length > 0);
+                  return {
+                    text,
+                    citationLabels,
+                    citations: message.citations,
+                    sourceAnchors: sourceAnchors.length > 0 ? sourceAnchors : undefined,
+                  };
+                };
+                const emitBlockHover = (element: HTMLElement) => {
+                  if (!onQaPassageHover) return;
+                  const payload = buildBlockHoverPayload(element);
+                  if (payload) onQaPassageHover(payload);
+                };
+                const emitBlockDoubleClick = (element: HTMLElement) => {
+                  if (!onQaPassageDoubleClick) return;
+                  const payload = buildBlockHoverPayload(element);
+                  if (payload) onQaPassageDoubleClick(payload);
+                };
 
                 return (
                   <div
@@ -1159,7 +1526,53 @@ export function ChatWorkspacePanel({
                     )}
                   >
                     {assistantMessage ? (
-                      <div className="w-full min-w-0">
+                      <div
+                        className="w-full min-w-0"
+                        data-assistant-reply-body="true"
+                        data-assistant-model-label={message.modelLabel || ''}
+                      >
+                        {message.reasoningContent?.trim() ? (() => {
+                          const isStreamingThis = streamingAssistantMessage && messages[messages.length - 1]?.id === message.id;
+                          const hasOverride = Object.prototype.hasOwnProperty.call(expandedThinkingMap, message.id);
+                          const isExpanded = hasOverride ? expandedThinkingMap[message.id] : (isStreamingThis && !rawMessageContent);
+                          const reasoningText = message.reasoningContent.trim();
+                          return (
+                            <div className="mb-2.5 rounded-[8px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)]/70">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedThinkingMap((current) => ({
+                                    ...current,
+                                    [message.id]: !isExpanded,
+                                  }))
+                                }
+                                className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[11.5px] font-medium text-[var(--pq-text-muted)] transition hover:text-[var(--pq-text)]"
+                              >
+                                <Brain className={cn('h-3.5 w-3.5 shrink-0 text-[var(--pq-accent)]', isStreamingThis && !rawMessageContent && 'animate-pulse')} strokeWidth={1.8} />
+                                <span>
+                                  {isStreamingThis && !rawMessageContent
+                                    ? l('思考中…', 'Thinking…')
+                                    : l('思考过程', 'Thinking process')}
+                                </span>
+                                <span className="text-[10.5px] text-[var(--pq-text-faint)]">
+                                  ({reasoningText.length} {l('字', 'chars')})
+                                </span>
+                                <span className="ml-auto">
+                                  {isExpanded ? (
+                                    <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.8} />
+                                  ) : (
+                                    <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.8} />
+                                  )}
+                                </span>
+                              </button>
+                              {isExpanded ? (
+                                <div className="max-h-[260px] overflow-y-auto border-t border-[var(--pq-border-subtle)] px-2.5 py-2 text-[12px] leading-[1.55] whitespace-pre-wrap text-[var(--pq-text-muted)]">
+                                  {reasoningText}
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })() : null}
                         {renderHtmlPreview ? (
                           rawMessageContent ? (
                             <HtmlAnswerPreview content={rawMessageContent} />
@@ -1173,7 +1586,99 @@ export function ChatWorkspacePanel({
                           <MarkdownPreview
                             content={renderedMessageContent}
                             components={{
+                              p: ({ children, className: pClassName, ...props }) => (
+                                <p
+                                  {...props}
+                                  onMouseEnter={(event) => emitBlockHover(event.currentTarget)}
+                                  onMouseLeave={() => onQaPassageHover?.(null)}
+                                  onDoubleClick={(event) => emitBlockDoubleClick(event.currentTarget)}
+                                  className={cn(
+                                    pClassName,
+                                    onQaPassageHover &&
+                                      'rounded-md px-1 -mx-1 transition-colors duration-150 hover:bg-amber-500/[0.06]',
+                                  )}
+                                >
+                                  {children}
+                                </p>
+                              ),
+                              li: ({ children, className: liClassName, ...props }) => (
+                                <li
+                                  {...props}
+                                  onMouseEnter={(event) => {
+                                    event.stopPropagation();
+                                    emitBlockHover(event.currentTarget);
+                                  }}
+                                  onMouseLeave={(event) => {
+                                    event.stopPropagation();
+                                    onQaPassageHover?.(null);
+                                  }}
+                                  onDoubleClick={(event) => {
+                                    event.stopPropagation();
+                                    emitBlockDoubleClick(event.currentTarget);
+                                  }}
+                                  className={cn(
+                                    liClassName,
+                                    onQaPassageHover &&
+                                      'rounded-md px-1 -mx-1 transition-colors duration-150 hover:bg-amber-500/[0.06]',
+                                  )}
+                                >
+                                  {children}
+                                </li>
+                              ),
+                              blockquote: ({ children, className: bqClassName, ...props }) => (
+                                <blockquote
+                                  {...props}
+                                  onMouseEnter={(event) => emitBlockHover(event.currentTarget)}
+                                  onMouseLeave={() => onQaPassageHover?.(null)}
+                                  onDoubleClick={(event) => emitBlockDoubleClick(event.currentTarget)}
+                                  className={cn(
+                                    bqClassName,
+                                    onQaPassageHover &&
+                                      'rounded-md transition-colors duration-150 hover:bg-amber-500/[0.06]',
+                                  )}
+                                >
+                                  {children}
+                                </blockquote>
+                              ),
                               a: ({ href, children, ...props }) => {
+                                const sourceAnchor = href ? parseQaSourceAnchorHref(href) : null;
+                                if (sourceAnchor) {
+                                  return (
+                                    <button
+                                      type="button"
+                                      data-src-page={sourceAnchor.pageNumber}
+                                      data-src-quote={sourceAnchor.quote}
+                                      title={l(
+                                        `第 ${sourceAnchor.pageNumber ?? '?'} 页：${sourceAnchor.quote}（点击跳转）`,
+                                        `p.${sourceAnchor.pageNumber ?? '?'}: ${sourceAnchor.quote} (click to jump)`,
+                                      )}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        onQaPassageDoubleClick?.({
+                                          text: sourceAnchor.quote,
+                                          sourceAnchors: [sourceAnchor],
+                                          citations: message.citations,
+                                        });
+                                      }}
+                                      onMouseEnter={(event) => {
+                                        event.stopPropagation();
+                                        onQaPassageHover?.({
+                                          text: sourceAnchor.quote,
+                                          sourceAnchors: [sourceAnchor],
+                                          citations: message.citations,
+                                        });
+                                      }}
+                                      onMouseLeave={(event) => {
+                                        event.stopPropagation();
+                                        onQaPassageHover?.(null);
+                                      }}
+                                      className="ml-1 inline-flex items-center rounded-[4px] border border-amber-400/30 bg-amber-400/10 px-1 py-0 text-[10.5px] font-medium leading-[1.35] text-amber-700 transition hover:border-amber-400/60 hover:bg-amber-400/20 dark:text-amber-300"
+                                    >
+                                      {children}
+                                    </button>
+                                  );
+                                }
+
                                 if (href?.startsWith('#pq-page-') && onJumpToPdfPage) {
                                   const pageNum = Number(href.slice('#pq-page-'.length));
                                   if (Number.isFinite(pageNum) && pageNum >= 1) {
@@ -1181,6 +1686,14 @@ export function ChatWorkspacePanel({
                                       <button
                                         type="button"
                                         onClick={() => onJumpToPdfPage(pageNum)}
+                                        onMouseEnter={(event) => {
+                                          const parentText = event.currentTarget.parentElement?.textContent?.trim() ?? '';
+                                          onQaPassageHover?.({
+                                            text: parentText || `Page ${pageNum}`,
+                                            citations: message.citations,
+                                          });
+                                        }}
+                                        onMouseLeave={() => onQaPassageHover?.(null)}
                                         className="mx-0.5 inline-flex items-center rounded-[4px] bg-[var(--pq-accent-soft)] px-1 text-[11.5px] font-medium text-[var(--pq-accent)] hover:underline"
                                       >
                                         {children}
@@ -1198,7 +1711,21 @@ export function ChatWorkspacePanel({
                                   return (
                                     <button
                                       type="button"
+                                      data-cite-label={citation.label}
                                       onClick={() => onCitationClick(citation)}
+                                      onMouseEnter={(event) => {
+                                        event.stopPropagation();
+                                        onQaPassageHover?.({
+                                          text: citation.previewText ?? '',
+                                          citationLabels: [citation.label],
+                                          citations: message.citations,
+                                          directCitation: citation,
+                                        });
+                                      }}
+                                      onMouseLeave={(event) => {
+                                        event.stopPropagation();
+                                        onQaPassageHover?.(null);
+                                      }}
                                       className="font-medium text-[var(--pq-accent)] underline underline-offset-2 transition hover:text-[var(--pq-accent-hover)]"
                                     >
                                       [{children}]
@@ -1251,6 +1778,15 @@ export function ChatWorkspacePanel({
                                 key={citation.id}
                                 type="button"
                                 onClick={() => onCitationClick?.(citation)}
+                                onMouseEnter={() =>
+                                  onQaPassageHover?.({
+                                    text: citation.previewText ?? '',
+                                    citationLabels: [citation.label],
+                                    citations: message.citations,
+                                    directCitation: citation,
+                                  })
+                                }
+                                onMouseLeave={() => onQaPassageHover?.(null)}
                                 className="inline-flex items-center gap-2 rounded-full border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-3 py-1 text-[11px] text-[var(--pq-accent)] transition hover:border-[var(--pq-accent-border-strong)] hover:bg-[var(--pq-accent-bg-hover)]"
                                 title={
                                   citation.previewText
@@ -1295,48 +1831,88 @@ export function ChatWorkspacePanel({
                         ) : null}
 
                         {/* Hover-reveal meta + actions row, below the answer */}
-                        <div className="mt-2 flex items-center gap-2 text-[11px] text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100">
-                          {message.modelLabel ? (
-                            <span className="pq-chip px-2 py-0.5 text-[10px]">
-                              {message.modelLabel}
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[11px] text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            {message.modelLabel ? (
+                              <span
+                                title={message.modelLabel}
+                                className="max-w-[140px] truncate whitespace-nowrap rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/70 px-1.5 py-0.5 text-[10px] font-medium text-[var(--pq-text-muted)]"
+                              >
+                                {message.modelLabel}
+                              </span>
+                            ) : null}
+                            {htmlAnswer ? (
+                              <span className="shrink-0 whitespace-nowrap rounded-[5px] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pq-accent)]">
+                                HTML
+                              </span>
+                            ) : null}
+                            {qaContextBadge ? (
+                              <span
+                                className={cn(
+                                  'shrink-0 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium',
+                                  qaContextBadgeTone === 'success' &&
+                                    'border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+                                  qaContextBadgeTone === 'warning' &&
+                                    'border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400',
+                                  qaContextBadgeTone === 'neutral' &&
+                                    'border-[var(--pq-border)] bg-[var(--pq-surface-2)]/70 text-[var(--pq-text-muted)]',
+                                )}
+                              >
+                                {qaContextBadge}
+                              </span>
+                            ) : null}
+                            <span className="shrink-0 whitespace-nowrap text-[10.5px] tabular-nums text-[var(--pq-text-faint)]">
+                              {formatChatSessionTime(message.createdAt, locale)}
                             </span>
-                          ) : null}
-                          {htmlAnswer ? (
-                            <span className="rounded-full border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--pq-accent)]">
-                              HTML
-                            </span>
-                          ) : null}
-                          {qaContextBadge ? (
-                            <span
-                              className={cn(
-                                'rounded-full px-2 py-0.5 text-[10px]',
-                                qaContextBadgeTone === 'success' &&
-                                  'border border-emerald-200 bg-emerald-50 text-emerald-700',
-                                qaContextBadgeTone === 'warning' &&
-                                  'border border-amber-200 bg-amber-50 text-amber-700',
-                                qaContextBadgeTone === 'neutral' &&
-                                  'border border-[var(--pq-border)] bg-[var(--pq-surface-2)] text-[var(--pq-text-muted)]',
-                              )}
-                            >
-                              {qaContextBadge}
-                            </span>
-                          ) : null}
-                          <span>{formatChatSessionTime(message.createdAt, locale)}</span>
+                          </div>
                           {rawMessageContent ? (
-                            <>
+                            <div className="flex shrink-0 items-center gap-0.5 whitespace-nowrap">
                               <button
                                 type="button"
                                 onClick={() => void handleCopyMessage(message.id, rawMessageContent)}
-                                className="ml-auto inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[10px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
-                                title={l('复制原始内容', 'Copy raw content')}
+                                className={cn(
+                                  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
+                                  copiedMessageId === message.id && 'text-emerald-500',
+                                )}
+                                title={copiedMessageId === message.id ? l('已复制', 'Copied') : l('复制原始内容', 'Copy raw content')}
+                                aria-label={copiedMessageId === message.id ? l('已复制', 'Copied') : l('复制', 'Copy')}
                               >
                                 {copiedMessageId === message.id ? (
-                                  <Check className="h-3 w-3" strokeWidth={1.8} />
+                                  <Check className="h-3.5 w-3.5" strokeWidth={2} />
                                 ) : (
-                                  <Copy className="h-3 w-3" strokeWidth={1.8} />
+                                  <Copy className="h-3.5 w-3.5" strokeWidth={1.8} />
                                 )}
-                                {copiedMessageId === message.id ? l('已复制', 'Copied') : l('复制', 'Copy')}
                               </button>
+                              {onAddAttachment ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleQuoteAssistantContent(rawMessageContent, {
+                                      modelLabel: message.modelLabel,
+                                    })
+                                  }
+                                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)]"
+                                  title={l('引用这条回复继续追问', 'Quote this reply to follow up')}
+                                  aria-label={l('引用', 'Quote')}
+                                >
+                                  <Quote className="h-3.5 w-3.5" strokeWidth={1.8} />
+                                </button>
+                              ) : null}
+                              {onRegenerateAssistantMessage ? (
+                                <button
+                                  type="button"
+                                  disabled={selectedSessionRunning}
+                                  onClick={() => onRegenerateAssistantMessage(message.id)}
+                                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-45"
+                                  title={l('使用当前模型与推理设置重新生成', 'Regenerate with current model & reasoning settings')}
+                                  aria-label={l('重试', 'Retry')}
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.8} />
+                                </button>
+                              ) : null}
+                              {(onPinAssistantMessageToPdf || onSaveAssistantMessageAsNote) ? (
+                                <span className="mx-1 h-3 w-px shrink-0 bg-[var(--pq-border)]" aria-hidden="true" />
+                              ) : null}
                               {onPinAssistantMessageToPdf ? (
                                 <button
                                   type="button"
@@ -1347,14 +1923,14 @@ export function ChatWorkspacePanel({
                                     })
                                   }
                                   disabled={Boolean(pinningMessageId)}
-                                  className="inline-flex h-6 items-center gap-1 rounded-[5px] px-1.5 text-[10.5px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)] disabled:cursor-not-allowed disabled:opacity-60"
+                                  className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] px-1.5 text-[11px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)] disabled:cursor-not-allowed disabled:opacity-60"
                                   title={l('批注到 PDF', 'Pin to PDF')}
                                 >
-                                  <Pin className="h-3 w-3" strokeWidth={1.8} />
+                                  <Pin className="h-3 w-3 shrink-0" strokeWidth={1.8} />
                                   {pinningMessageId === message.id ? (
                                     <span className="pq-shimmer-text">{l('提炼中…', 'Pinning…')}</span>
                                   ) : (
-                                    l('批注', 'Pin')
+                                    <span>{l('批注', 'Pin')}</span>
                                   )}
                                 </button>
                               ) : null}
@@ -1367,28 +1943,84 @@ export function ChatWorkspacePanel({
                                   })
                                 }
                                 disabled={!onSaveAssistantMessageAsNote}
-                                className="inline-flex h-6 items-center gap-1 rounded-[5px] px-1.5 text-[10.5px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-50"
+                                className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] px-1.5 text-[11px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-50"
                                 title={
                                   hasLivingNote
                                     ? l('追加到本篇精读笔记', 'Append to reading note')
                                     : l('创建本篇精读笔记', 'Create reading note')
                                 }
                               >
-                                <FilePlus2 className="h-3 w-3" strokeWidth={1.8} />
-                                {hasLivingNote ? l('追加笔记', 'Append') : l('活笔记', 'Note')}
+                                <FilePlus2 className="h-3 w-3 shrink-0" strokeWidth={1.8} />
+                                <span>{hasLivingNote ? l('追加笔记', 'Append') : l('笔记', 'Note')}</span>
                               </button>
-                            </>
+                            </div>
                           ) : null}
                         </div>
                       </div>
                     ) : (
-                      <div className="flex max-w-[85%] flex-col items-end">
-                        <div className="pq-chat-bubble-user min-w-0 rounded-[8px] border-0 bg-[var(--pq-surface-2)] px-2.5 py-1 text-[13px] leading-[1.45] text-[var(--pq-text)]">
-                          <MarkdownPreview
-                            content={renderedMessageContent}
-                            className="space-y-1 text-[13px] leading-[1.45] text-[var(--pq-text)] [&_p]:my-0 [&_p]:leading-[1.45] [&_ol]:my-1 [&_ul]:my-1"
-                          />
-                        </div>
+                      <div className={cn('flex flex-col items-end', editingMessageId === message.id ? 'w-full' : 'max-w-[85%]')}>
+                        {editingMessageId === message.id ? (
+                          <div className="w-full rounded-[10px] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)] p-2 shadow-sm">
+                            <textarea
+                              autoFocus
+                              rows={3}
+                              value={editingDraft}
+                              onChange={(event) => setEditingDraft(event.target.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Escape') {
+                                  event.preventDefault();
+                                  setEditingMessageId(null);
+                                  setEditingDraft('');
+                                  return;
+                                }
+                                if (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)) {
+                                  event.preventDefault();
+                                  const nextText = editingDraft.trim();
+                                  if (nextText && onEditUserMessage) {
+                                    setEditingMessageId(null);
+                                    setEditingDraft('');
+                                    onEditUserMessage(message.id, nextText);
+                                  }
+                                }
+                              }}
+                              className="w-full resize-none bg-transparent text-[13px] leading-[1.45] text-[var(--pq-text)] outline-none"
+                            />
+                            <div className="mt-1.5 flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingMessageId(null);
+                                  setEditingDraft('');
+                                }}
+                                className="rounded-[6px] px-2 py-1 text-[11px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                              >
+                                {l('取消', 'Cancel')}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!editingDraft.trim() || selectedSessionRunning}
+                                onClick={() => {
+                                  const nextText = editingDraft.trim();
+                                  if (nextText && onEditUserMessage) {
+                                    setEditingMessageId(null);
+                                    setEditingDraft('');
+                                    onEditUserMessage(message.id, nextText);
+                                  }
+                                }}
+                                className="rounded-[6px] bg-[var(--pq-accent)] px-2.5 py-1 text-[11px] font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {l('重新发送', 'Resend')}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="pq-chat-bubble-user min-w-0 rounded-[8px] border-0 bg-[var(--pq-surface-2)] px-2.5 py-1 text-[13px] leading-[1.45] text-[var(--pq-text)]">
+                            <MarkdownPreview
+                              content={renderedMessageContent}
+                              className="space-y-1 text-[13px] leading-[1.45] text-[var(--pq-text)] [&_p]:my-0 [&_p]:leading-[1.45] [&_ol]:my-1 [&_ul]:my-1"
+                            />
+                          </div>
+                        )}
 
                         {message.attachments && message.attachments.length > 0 ? (
                           <div className="mt-1.5 flex flex-wrap justify-end gap-1.5">
@@ -1425,21 +2057,37 @@ export function ChatWorkspacePanel({
                           </div>
                         ) : null}
 
-                        <span className="mt-1 flex items-center gap-2 px-1 text-[11px] text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                          <span>{formatChatSessionTime(message.createdAt, locale)}</span>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyMessage(message.id, rawMessageContent)}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
-                            title={l('复制', 'Copy')}
-                          >
-                            {copiedMessageId === message.id ? (
-                              <Check className="h-3 w-3" strokeWidth={1.8} />
-                            ) : (
-                              <Copy className="h-3 w-3" strokeWidth={1.8} />
-                            )}
-                          </button>
-                        </span>
+                        {editingMessageId !== message.id ? (
+                          <span className="mt-1 flex items-center gap-1.5 px-1 text-[11px] text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                            <span>{formatChatSessionTime(message.createdAt, locale)}</span>
+                            {onEditUserMessage ? (
+                              <button
+                                type="button"
+                                disabled={selectedSessionRunning}
+                                onClick={() => {
+                                  setEditingMessageId(message.id);
+                                  setEditingDraft(rawMessageContent);
+                                }}
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-45"
+                                title={l('编辑并重发', 'Edit and resend')}
+                              >
+                                <Pencil className="h-3 w-3" strokeWidth={1.8} />
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyMessage(message.id, rawMessageContent)}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                              title={l('复制', 'Copy')}
+                            >
+                              {copiedMessageId === message.id ? (
+                                <Check className="h-3 w-3" strokeWidth={1.8} />
+                              ) : (
+                                <Copy className="h-3 w-3" strokeWidth={1.8} />
+                              )}
+                            </button>
+                          </span>
+                        ) : null}
                       </div>
                     )}
                   </div>
@@ -1463,6 +2111,32 @@ export function ChatWorkspacePanel({
             </div>
           ) : null}
         </div>
+
+        {selectionQuotePopover ? (
+          <div
+            ref={selectionQuotePopoverRef}
+            style={{
+              top: `${selectionQuotePopover.top}px`,
+              left: `${selectionQuotePopover.left}px`,
+            }}
+            className="pq-popover-in fixed z-[9999] -translate-x-1/2"
+          >
+            <button
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() =>
+                handleQuoteAssistantContent(selectionQuotePopover.text, {
+                  isSnippet: true,
+                  modelLabel: selectionQuotePopover.modelLabel,
+                })
+              }
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] px-2.5 text-[11.5px] font-medium text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)] transition hover:border-[var(--pq-accent-border)] hover:bg-[var(--pq-accent-soft)] hover:text-[var(--pq-accent)]"
+            >
+              <Quote className="h-3 w-3 text-[var(--pq-accent)]" strokeWidth={2} />
+              {l('引用追问', 'Quote reply')}
+            </button>
+          </div>
+        ) : null}
 
         <div className="pq-reader-sidebar-chat-composer-footer shrink-0 bg-transparent px-3 pb-3 pt-1.5">
           <div className="mx-auto w-full max-w-3xl">
@@ -1683,6 +2357,17 @@ export function ChatWorkspacePanel({
               </div>
 
               <div className="flex min-w-0 shrink-0 items-center gap-0.5">
+                {formattedContextTokens ? (
+                  <span
+                    className="mr-0.5 inline-flex shrink-0 rounded-[4px] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[10px] tabular-nums text-[var(--pq-text-faint)]"
+                    title={l(
+                      `当前上下文窗口（最近 ${Math.min(messages.length, 12)} 条消息）约 ${estimatedContextTokens} tokens`,
+                      `Context window (last ${Math.min(messages.length, 12)} messages): ~${estimatedContextTokens} tokens`,
+                    )}
+                  >
+                    {formattedContextTokens}
+                  </span>
+                ) : null}
                 <ModelPresetPicker
                   l={l}
                   presets={qaModelPresets}
@@ -1692,24 +2377,36 @@ export function ChatWorkspacePanel({
                   className="max-w-[140px] min-w-0"
                   ghost
                 />
-                {!modelHasBuiltInEffort(
-                  (qaModelPresets.find((preset) => preset.id === selectedQaPresetId) ?? qaModelPresets[0])?.model,
-                ) ? (
+                {qaReasoningOptions.length > 0 ? (
                   <ReasoningEffortPicker
                     l={l}
-                    value={qaReasoningEffort}
+                    value={effectiveQaReasoningEffort}
                     onChange={onQaReasoningEffortChange}
-                    title={l('思考强度', 'Reasoning effort')}
+                    options={qaReasoningOptions}
+                    title={qaReasoningCapability.mode === 'toggle' ? l('思考模式', 'Thinking mode') : l('思考强度', 'Reasoning effort')}
                     ghost
                   />
                 ) : null}
                 {selectedSessionRunning ? (
-                  <span
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center text-[var(--pq-text-muted)]"
-                    title={l('回复中', 'Replying')}
-                  >
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
-                  </span>
+                  onStop ? (
+                    <button
+                      type="button"
+                      onClick={onStop}
+                      title={l('停止生成', 'Stop generating')}
+                      aria-label={l('停止生成', 'Stop generating')}
+                      className="inline-flex h-6 items-center gap-1 rounded-[6px] border border-rose-500/30 bg-rose-500/10 px-2 text-[11px] font-medium text-rose-600 transition hover:bg-rose-500/20 dark:text-rose-400"
+                    >
+                      <Square className="h-2.5 w-2.5 fill-current" strokeWidth={2} />
+                      <span>{l('停止', 'Stop')}</span>
+                    </button>
+                  ) : (
+                    <span
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center text-[var(--pq-text-muted)]"
+                      title={l('回复中', 'Replying')}
+                    >
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
+                    </span>
+                  )
                 ) : null}
               </div>
             </div>

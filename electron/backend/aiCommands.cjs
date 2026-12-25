@@ -378,6 +378,7 @@ function isLikelyReasoningSupportError(error) {
     'reasoning',
     'reasoning.summary',
     'reasoning_effort',
+    'thinking',
     'unknown parameter',
     'unrecognized request argument',
     'unsupported parameter',
@@ -909,6 +910,7 @@ function buildHtmlVisualQaPrompt(options) {
 
 function createAiCommands(context) {
   const { ragStore } = context;
+  const activeQaAbortControllers = new Map();
 
   function documentContext(options) {
     return options.documentText || (options.blocks ?? []).map((block) => block.text).join('\n\n');
@@ -933,7 +935,11 @@ function createAiCommands(context) {
     const htmlMode = options.answerRenderMode === 'html';
     const systemPrompt = htmlMode
       ? buildHtmlVisualQaPrompt(options)
-      : `Answer questions about the paper. Respond in ${options.responseLanguage || 'the user language'}.`;
+      : [
+          `Answer questions about the paper. Respond in ${options.responseLanguage || 'the user language'}.`,
+          'Whenever a paragraph or bullet point explains, summarizes, or references a specific part of the paper (such as Introduction, Method, Figures, Tables, or Experiments), append a compact source anchor at the very end of that paragraph or bullet in the exact format [[p.<page>|<4-8 verbatim consecutive words copied from the paper>]] (for example: [[p.1|existing approaches struggle with]]).',
+          'Keep the quoted snippet strictly verbatim in the paper\'s original language (do not translate the snippet). If a paragraph is only general commentary not tied to a specific passage, omit the anchor. Also cite [n] when numbered citations are provided.',
+        ].join(' ');
 
     return [
       { role: 'system', content: systemPrompt },
@@ -942,6 +948,9 @@ function createAiCommands(context) {
         role: message.role,
         content: message.content,
         attachments: message.attachments,
+        ...(message.reasoningContent || message.reasoning_content
+          ? { reasoning_content: message.reasoningContent || message.reasoning_content }
+          : {}),
       })),
     ];
   }
@@ -1200,64 +1209,115 @@ function createAiCommands(context) {
       return pickChatText(await openAiChat(options, qaMessages(options)));
     },
 
+    async cancel_document_qa_stream({ requestId }) {
+      const controller = activeQaAbortControllers.get(requestId);
+      if (controller) {
+        controller.abort();
+        activeQaAbortControllers.delete(requestId);
+      }
+    },
+
     async ask_document_openai_compatible_stream({ requestId, options }, event) {
       const sender = event.sender;
-      if (isLocalCliOptions(options)) {
-        try {
-          let emittedAnyDelta = false;
-          const cliResult = await runLocalCliChat(options, qaMessages(options), {
-            ...buildQaSessionMeta(options),
-            onDelta(delta) {
-              if (!delta) return;
-              emittedAnyDelta = true;
-              sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'delta', text: delta });
-            },
-          });
-          if (!emittedAnyDelta && cliResult?.text) {
-            sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'delta', text: cliResult.text });
-          }
-          sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'done' });
-        } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error ?? 'Local CLI error');
-          sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'error', error: msg });
-        }
-        return;
-      }
-      const response = await openAiChat(options, qaMessages(options), { stream: true });
+      const abortController = new AbortController();
+      activeQaAbortControllers.set(requestId, abortController);
 
-      if (!response.ok || !response.body) {
-        const text = await response.text().catch(() => '');
-        sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'error', error: `HTTP ${response.status}: ${text}` });
-        return;
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() ?? '';
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-
-          const payload = trimmed.slice(5).trim();
-          if (payload === '[DONE]') continue;
-
+      try {
+        if (isLocalCliOptions(options)) {
           try {
-            const delta = pickStreamTextDelta(JSON.parse(payload), options.apiMode);
-            if (delta) sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'delta', text: delta });
-          } catch {}
+            let emittedAnyDelta = false;
+            const cliResult = await runLocalCliChat(options, qaMessages(options), {
+              ...buildQaSessionMeta(options),
+              signal: abortController.signal,
+              onDelta(delta) {
+                if (!delta || abortController.signal.aborted) return;
+                emittedAnyDelta = true;
+                sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'delta', text: delta });
+              },
+            });
+            if (abortController.signal.aborted) {
+              sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'aborted' });
+              return;
+            }
+            if (!emittedAnyDelta && cliResult?.text) {
+              sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'delta', text: cliResult.text });
+            }
+            sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'done' });
+          } catch (error) {
+            if (abortController.signal.aborted) {
+              sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'aborted' });
+              return;
+            }
+            const msg = error instanceof Error ? error.message : String(error ?? 'Local CLI error');
+            sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'error', error: msg });
+          }
+          return;
         }
-      }
 
-      sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'done' });
+        const response = await openAiChat(options, qaMessages(options), {
+          stream: true,
+          signal: abortController.signal,
+        });
+
+        if (!response.ok || !response.body) {
+          const text = await response.text().catch(() => '');
+          sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'error', error: `HTTP ${response.status}: ${text}` });
+          return;
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          if (abortController.signal.aborted) {
+            try { await reader.cancel(); } catch {}
+            sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'aborted' });
+            return;
+          }
+
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (abortController.signal.aborted) {
+            try { await reader.cancel(); } catch {}
+            sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'aborted' });
+            return;
+          }
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+
+            const payload = trimmed.slice(5).trim();
+            if (payload === '[DONE]') continue;
+
+            try {
+              const parsed = JSON.parse(payload);
+              const thinkingDelta = pickStreamThinkingDelta(parsed, options.apiMode);
+              if (thinkingDelta) {
+                sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'reasoning_delta', text: thinkingDelta });
+              }
+              const delta = pickStreamTextDelta(parsed, options.apiMode);
+              if (delta) sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'delta', text: delta });
+            } catch {}
+          }
+        }
+
+        sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'done' });
+      } catch (error) {
+        if (abortController.signal.aborted || error?.name === 'AbortError') {
+          sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'aborted' });
+          return;
+        }
+        const msg = error instanceof Error ? error.message : String(error ?? 'Stream failed');
+        sender.send('paperquay:event', QA_STREAM_EVENT, { requestId, kind: 'error', error: msg });
+      } finally {
+        activeQaAbortControllers.delete(requestId);
+      }
     },
 
     async rag_embed_text({ request }) {

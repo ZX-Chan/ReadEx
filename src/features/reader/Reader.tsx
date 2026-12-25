@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { ArrowLeftRight, X } from 'lucide-react';
 import { getCurrentWindow } from '../../platform/electron/window';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 
@@ -135,9 +136,13 @@ function Reader({ workspaceActive = true }: ReaderProps) {
   const appWindow = getCurrentWindow();
   const tabs = useTabsStore((state) => state.tabs);
   const activeTabId = useTabsStore((state) => state.activeTabId);
+  const splitTabId = useTabsStore((state) => state.splitTabId);
   const openTab = useTabsStore((state) => state.openTab);
   const setActiveTab = useTabsStore((state) => state.setActiveTab);
+  const clearSplitTab = useTabsStore((state) => state.clearSplitTab);
+  const swapSplitTabs = useTabsStore((state) => state.swapSplitTabs);
   const setHomeTabTitle = useTabsStore((state) => state.setHomeTabTitle);
+  const noopBridgeStateChange = useCallback(() => undefined, []);
 
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
@@ -145,6 +150,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
     configHydrated,
     l,
     librarySettings,
+    modelProviders,
     qaModelPresets,
     readerSecrets,
     settings,
@@ -154,6 +160,13 @@ function Reader({ workspaceActive = true }: ReaderProps) {
     syncNativeLibraryZoteroDir,
     translationModelPreset,
     updateNativeLibrarySettings,
+    addModelProvider,
+    updateModelProvider,
+    removeModelProvider,
+    addProviderModel,
+    removeProviderModel,
+    toggleProviderModel,
+    updateProviderModel,
     updateQaModelPreset,
     updateReaderSecret,
     updateSetting,
@@ -824,7 +837,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
   );
 
   const handleNotePaperClick = useCallback(
-    async (paperId: string) => {
+    async (paperId: string, options?: { splitMode?: boolean }) => {
       const normalizedPaperId = paperId.trim();
 
       if (!normalizedPaperId) {
@@ -846,7 +859,10 @@ function Reader({ workspaceActive = true }: ReaderProps) {
           ...current.filter((item) => item.workspaceId !== workspaceItem.workspaceId),
         ]);
         setSelectedLibraryItemId(workspaceItem.workspaceId);
-        openTab(workspaceItem.workspaceId, workspaceItem.title);
+        const openedTabId = openTab(workspaceItem.workspaceId, workspaceItem.title);
+        if (options?.splitMode) {
+          useTabsStore.getState().setSplitTab(openedTabId);
+        }
         return true;
       };
 
@@ -911,7 +927,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
         return;
       }
 
-      void handleNotePaperClick(detail.paperId);
+      void handleNotePaperClick(detail.paperId, { splitMode: detail.splitMode });
     };
     const handleJumpToNoteAnchorEvent = (event: Event) => {
       const detail = (event as CustomEvent<JumpToNoteAnchorEventDetail>).detail;
@@ -955,11 +971,18 @@ function Reader({ workspaceActive = true }: ReaderProps) {
         <div className="flex h-full min-h-0 flex-col bg-[var(--pq-bg-primary)]">
           <main ref={readerMainRef} className="relative flex min-h-0 flex-1 overflow-hidden">
             <div
-              className="relative h-full min-h-0 min-w-0 flex-1 overflow-hidden"
+              className={
+                activeTabId !== HOME_TAB_ID &&
+                splitTabId &&
+                splitTabId !== activeTabId &&
+                readerTabs.some((t) => t.id === splitTabId)
+                  ? 'relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden'
+                  : 'relative h-full min-h-0 min-w-0 flex-1 overflow-hidden'
+              }
               style={readerAssistantPanelResizing ? { pointerEvents: 'none' } : undefined}
             >
               <div
-                className="h-full min-h-0 overflow-hidden"
+                className="h-full min-h-0 w-full overflow-hidden"
                 hidden={!workspaceActive || activeTabId !== HOME_TAB_ID}
               >
                 <LiteratureLibraryView
@@ -988,12 +1011,61 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                 return null;
               }
 
+              const isSplitActive =
+                activeTabId !== HOME_TAB_ID &&
+                Boolean(splitTabId) &&
+                splitTabId !== activeTabId &&
+                readerTabs.some((candidate) => candidate.id === splitTabId);
+              const isPrimaryPane = tab.id === activeTabId;
+              const isSplitPane = isSplitActive && tab.id === splitTabId;
+              const isVisiblePane = isPrimaryPane || isSplitPane;
+
               return (
-                <div key={tab.id} className="h-full min-h-0 overflow-hidden" hidden={tab.id !== activeTabId}>
+                <div
+                  key={tab.id}
+                  className={
+                    !isVisiblePane
+                      ? 'hidden'
+                      : isSplitActive
+                        ? isSplitPane
+                          ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-[var(--pq-border)]'
+                          : 'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
+                        : 'flex h-full min-h-0 w-full flex-col overflow-hidden'
+                  }
+                  style={isSplitActive && isVisiblePane ? { order: isSplitPane ? 2 : 1 } : undefined}
+                  hidden={!isVisiblePane}
+                >
+                  {isSplitPane ? (
+                    <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--pq-border)] bg-[var(--pq-surface-2)]/70 px-2.5 text-[11.5px] text-[var(--pq-text-muted)]">
+                      <span className="truncate font-medium text-[var(--pq-text)]" title={item.title}>
+                        {l('对照阅读', 'Split view')}: {item.title}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={swapSplitTabs}
+                          title={l('交换左右论文', 'Swap panes')}
+                          className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                        >
+                          <ArrowLeftRight className="h-3 w-3" strokeWidth={1.8} />
+                          <span>{l('交换', 'Swap')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={clearSplitTab}
+                          title={l('关闭分屏对照', 'Close split view')}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                        >
+                          <X className="h-3.5 w-3.5" strokeWidth={1.9} />
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                  <div className="h-full min-h-0 flex-1 overflow-hidden">
                   <DocumentReaderTab
                     tabId={tab.id}
                     document={item}
-                    isActive={workspaceActive && tab.id === activeTabId}
+                    isActive={workspaceActive && isVisiblePane}
                     settings={settings}
                     zoteroLocalDataDir={zoteroLocalDataDir}
                     mineruApiToken={mineruApiToken}
@@ -1009,7 +1081,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                     onLibraryPreviewSync={handleLibraryPreviewSync}
                     onOpenPreferences={handleOpenPreferences}
                     onOpenStandalonePdf={handleReaderOpenStandalonePdf}
-                    onBridgeStateChange={handleBridgeStateChange}
+                    onBridgeStateChange={isSplitPane ? noopBridgeStateChange : handleBridgeStateChange}
                     onTranslationDisplayModeChange={handleReaderTranslationDisplayModeChange}
                     translationTargetLanguageLabel={translationTargetLanguageLabel}
                     assistantActivePanel={readerAssistantActivePanel}
@@ -1056,6 +1128,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                     onPendingNoteAnchorJumpHandled={handlePendingNoteAnchorJumpHandled}
                     translationSnapshot={libraryTranslationSnapshots[item.workspaceId] ?? null}
                   />
+                  </div>
                 </div>
               );
               })}
@@ -1126,6 +1199,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
           translationApiKey={translationApiKey}
           summaryApiKey={summaryApiKey}
           embeddingApiKey={embeddingApiKey}
+          modelProviders={modelProviders}
           qaModelPresets={qaModelPresets}
           zoteroApiKey={zoteroApiKey}
           zoteroUserId={zoteroUserId}
@@ -1151,6 +1225,13 @@ function Reader({ workspaceActive = true }: ReaderProps) {
           onSelectRemotePdfDownloadDir={() => void handleSelectRemotePdfDownloadDir()}
           onListLlmModels={handleListLlmModels}
           onTestLlmConnection={handleTestLlmConnection}
+          onModelProviderAdd={addModelProvider}
+          onModelProviderRemove={removeModelProvider}
+          onModelProviderChange={updateModelProvider}
+          onProviderModelAdd={addProviderModel}
+          onProviderModelRemove={removeProviderModel}
+          onProviderModelToggle={toggleProviderModel}
+          onProviderModelUpdate={updateProviderModel}
           onQaModelPresetAdd={addQaModelPreset}
           onQaModelPresetRemove={removeQaModelPreset}
           onQaModelPresetChange={updateQaModelPreset}

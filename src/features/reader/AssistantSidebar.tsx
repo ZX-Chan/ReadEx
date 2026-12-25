@@ -32,6 +32,7 @@ import type {
 import { cn } from '../../utils/cn';
 import { NotesSidebar } from '../notes/NotesSidebar';
 import { ChatPanel, ChatWorkspacePanel } from './assistantSidebarChat';
+import type { QaPassageHoverPayload } from './qaSourceLinkage';
 import {
   InfoDrawerContent,
   TranslateDrawerContent,
@@ -79,6 +80,10 @@ export interface AssistantSidebarCoreProps {
   chatLayoutMode?: 'compact' | 'workspace';
   onQaInputChange: (value: string) => void;
   onQaSubmit: (inputOverride?: string) => void;
+  onQaStop?: () => void;
+  onQaEditUserMessage?: (messageId: string, newContent: string) => void;
+  onQaRegenerateAssistantMessage?: (messageId: string) => void;
+  onSaveQaSessionAsNote?: () => void;
   onQaPresetChange: (presetId: string) => void;
   onQaRagEnabledChange: (value: boolean) => void;
   onQaAnswerRenderModeChange: (mode: DocumentChatRenderMode) => void;
@@ -91,6 +96,8 @@ export interface AssistantSidebarCoreProps {
   onCaptureScreenshot: () => void;
   onRemoveAttachment: (attachmentId: string) => void;
   onCitationClick: (citation: DocumentChatCitation) => void;
+  onQaPassageHover?: (payload: QaPassageHoverPayload | null) => void;
+  onQaPassageDoubleClick?: (payload: QaPassageHoverPayload) => void;
   onCreateStandaloneNote: () => void;
   onSelectNote: (note: Note) => void;
   onUpdateNote: (noteId: string, patch: UpdateNoteRequest, options?: { sourceId?: string }) => Note | void | Promise<Note | void>;
@@ -193,6 +200,10 @@ function AssistantSidebar({
   chatLayoutMode = 'compact',
   onQaInputChange,
   onQaSubmit,
+  onQaStop,
+  onQaEditUserMessage,
+  onQaRegenerateAssistantMessage,
+  onSaveQaSessionAsNote,
   onQaPresetChange,
   onQaRagEnabledChange,
   onQaAnswerRenderModeChange,
@@ -205,6 +216,8 @@ function AssistantSidebar({
   onCaptureScreenshot,
   onRemoveAttachment,
   onCitationClick,
+  onQaPassageHover,
+  onQaPassageDoubleClick,
   onCreateStandaloneNote,
   onSelectNote,
   onUpdateNote,
@@ -351,6 +364,10 @@ function AssistantSidebar({
                 layoutMode={chatLayoutMode}
                 onInputChange={onQaInputChange}
                 onSubmit={onQaSubmit}
+                onStop={onQaStop}
+                onEditUserMessage={onQaEditUserMessage}
+                onRegenerateAssistantMessage={onQaRegenerateAssistantMessage}
+                onSaveSessionAsNote={onSaveQaSessionAsNote}
                 onQaPresetChange={onQaPresetChange}
                 onQaRagEnabledChange={onQaRagEnabledChange}
                 onQaAnswerRenderModeChange={onQaAnswerRenderModeChange}
@@ -364,6 +381,8 @@ function AssistantSidebar({
                 onCaptureScreenshot={onCaptureScreenshot}
                 onRemoveAttachment={onRemoveAttachment}
                 onCitationClick={onCitationClick}
+                onQaPassageHover={onQaPassageHover}
+                onQaPassageDoubleClick={onQaPassageDoubleClick}
                 onSaveAssistantMessageAsNote={onSaveAssistantMessageAsNote}
                 onPinAssistantMessageToPdf={onPinAssistantMessageToPdf}
                 pinningMessageId={pinningMessageId}

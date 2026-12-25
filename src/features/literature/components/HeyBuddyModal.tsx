@@ -17,9 +17,9 @@ import {
   DEFAULT_QA_PRESET_ID,
   DEFAULT_SETTINGS,
   isModelPresetConfigured,
-  normalizeQaModelPresets,
   normalizeReaderSettings,
   resolveModelPreset,
+  resolveSecretsModelProvidersAndPresets,
   SECRETS_STORAGE_KEY,
   SETTINGS_STORAGE_KEY,
 } from '../../reader/readerShared';
@@ -83,7 +83,7 @@ async function resolveHeyModelPreset(): Promise<{
     ...(persisted?.secrets ?? {}),
     ...storedSecrets,
   };
-  const presets = normalizeQaModelPresets(secrets.qaModelPresets);
+  const presets = resolveSecretsModelProvidersAndPresets(secrets).qaModelPresets;
   const preset =
     (settings.heyModelPresetId ? resolveModelPreset(presets, settings.heyModelPresetId) : null) ??
     resolveModelPreset(presets, settings.agentModelPresetId) ??

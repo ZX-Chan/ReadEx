@@ -24,6 +24,7 @@ import {
 import {
   FOCUS_NOTES_SEARCH_EVENT,
   NOTE_CHANGED_EVENT,
+  consumePendingOpenNote,
   OPEN_NOTE_EVENT,
   emitJumpToNoteAnchor,
   type NoteChangedEventDetail,
@@ -939,12 +940,17 @@ export function NotesWorkspace() {
 
     const handleOpenNote = (event: Event) => {
       const detail = (event as CustomEvent<OpenNoteEventDetail>).detail;
+      consumePendingOpenNote();
       if (detail?.noteId) {
         void openNote(detail.noteId);
       }
     };
     window.addEventListener(NOTE_CHANGED_EVENT, handleNoteChanged);
     window.addEventListener(OPEN_NOTE_EVENT, handleOpenNote);
+    const pending = consumePendingOpenNote();
+    if (pending?.noteId) {
+      void openNote(pending.noteId);
+    }
     return () => {
       window.removeEventListener(NOTE_CHANGED_EVENT, handleNoteChanged);
       window.removeEventListener(OPEN_NOTE_EVENT, handleOpenNote);

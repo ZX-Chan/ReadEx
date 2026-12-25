@@ -32,7 +32,10 @@ export interface OpenNoteEventDetail {
   noteId: string;
 }
 
+let pendingOpenNoteDetail: OpenNoteEventDetail | null = null;
+
 export function emitOpenNote(noteId: string) {
+  pendingOpenNoteDetail = { noteId };
   window.dispatchEvent(
     new CustomEvent<OpenNoteEventDetail>(OPEN_NOTE_EVENT, {
       detail: { noteId },
@@ -40,17 +43,32 @@ export function emitOpenNote(noteId: string) {
   );
 }
 
+export function consumePendingOpenNote(): OpenNoteEventDetail | null {
+  const detail = pendingOpenNoteDetail;
+  pendingOpenNoteDetail = null;
+  return detail;
+}
+
 export interface SendToAgentEventDetail {
   paperIds: string[];
   instruction?: string;
 }
 
+let pendingSendToAgentDetail: SendToAgentEventDetail | null = null;
+
 export function emitSendToAgent(detail: SendToAgentEventDetail) {
+  pendingSendToAgentDetail = detail;
   window.dispatchEvent(
     new CustomEvent<SendToAgentEventDetail>(SEND_TO_AGENT_EVENT, {
       detail,
     }),
   );
+}
+
+export function consumePendingSendToAgent(): SendToAgentEventDetail | null {
+  const detail = pendingSendToAgentDetail;
+  pendingSendToAgentDetail = null;
+  return detail;
 }
 
 export interface LibraryLayoutStateDetail {
@@ -130,12 +148,13 @@ export function emitOpenStandalonePdf() {
 
 export interface OpenLibraryPaperEventDetail {
   paperId: string;
+  splitMode?: boolean;
 }
 
-export function emitOpenLibraryPaper(paperId: string) {
+export function emitOpenLibraryPaper(paperId: string, options?: { splitMode?: boolean }) {
   window.dispatchEvent(
     new CustomEvent<OpenLibraryPaperEventDetail>(OPEN_LIBRARY_PAPER_EVENT, {
-      detail: { paperId },
+      detail: { paperId, splitMode: options?.splitMode },
     }),
   );
 }

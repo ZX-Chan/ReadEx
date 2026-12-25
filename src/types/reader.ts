@@ -152,6 +152,8 @@ export interface OpenAICompatibleTranslateOptions {
   cliPath?: string;
   temperature?: number;
   reasoningEffort?: ModelReasoningEffort;
+  reasoningMode?: ModelReasoningMode;
+  reasoningMeta?: ModelReasoningMetadata;
   sourceLanguage: string;
   targetLanguage: string;
   blocks: TranslationBlockInput[];
@@ -169,6 +171,8 @@ export interface OpenAICompatibleTranslateTextOptions {
   cliPath?: string;
   temperature?: number;
   reasoningEffort?: ModelReasoningEffort;
+  reasoningMode?: ModelReasoningMode;
+  reasoningMeta?: ModelReasoningMetadata;
   sourceLanguage: string;
   targetLanguage: string;
   text: string;
@@ -205,6 +209,7 @@ export interface OpenAICompatibleModelInfo {
   id: string;
   ownedBy?: string;
   created?: number;
+  reasoning?: ModelReasoningMetadata;
 }
 
 export interface OpenAICompatibleModelListResult {
@@ -275,6 +280,53 @@ export interface RagReportDocumentIndexFailureRequest {
   retryAfterMs?: number | null;
 }
 
+export type ModelProviderKind = "api" | "local_cli";
+
+export type ModelReasoningLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export type ModelReasoningMode = "auto" | "none" | "toggle" | "levels";
+
+export type ModelReasoningProtocol =
+  | "none"
+  | "openai_effort"
+  | "thinking_toggle"
+  | "thinking_and_effort"
+  | "enable_thinking";
+
+export interface ModelReasoningMetadata {
+  supportsReasoning?: boolean;
+  supportedEfforts?: ModelReasoningLevel[];
+  protocol?: "openai_effort" | "thinking_toggle" | "thinking_and_effort" | "enable_thinking";
+}
+
+export interface ResolvedModelReasoningCapability {
+  mode: "none" | "builtin" | "toggle" | "levels";
+  levels: Array<"off" | "on" | ModelReasoningLevel>;
+  protocol: ModelReasoningProtocol;
+  source: "override" | "builtin" | "detected" | "rule" | "fallback";
+  fixedReasoning?: boolean;
+}
+
+export interface ModelProviderModelItem {
+  id: string;
+  model: string;
+  label?: string;
+  reasoningMode?: ModelReasoningMode;
+  reasoningMeta?: ModelReasoningMetadata;
+}
+
+export interface ModelProviderConfig {
+  id: string;
+  name: string;
+  kind: ModelProviderKind;
+  apiMode: OpenAICompatibleApiMode;
+  baseUrl: string;
+  apiKey: string;
+  cliKind?: LocalCliKind;
+  cliPath?: string;
+  models: ModelProviderModelItem[];
+}
+
 export interface QaModelPreset {
   id: string;
   label: string;
@@ -285,9 +337,22 @@ export interface QaModelPreset {
   cliKind?: LocalCliKind;
   cliPath?: string;
   labelCustomized?: boolean;
+  providerId?: string;
+  providerName?: string;
+  reasoningMode?: ModelReasoningMode;
+  reasoningMeta?: ModelReasoningMetadata;
 }
 
-export type ModelReasoningEffort = "auto" | "low" | "medium" | "high" | "xhigh";
+export type ModelReasoningEffort =
+  | "auto"
+  | "off"
+  | "on"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max";
 
 export type ModelRuntimeRole =
   | "translation"
@@ -416,6 +481,7 @@ export interface DocumentChatMessage {
   qaContext?: DocumentChatQaContext;
   citations?: DocumentChatCitation[];
   attachments?: DocumentChatAttachment[];
+  reasoningContent?: string;
 }
 
 export interface DocumentChatSession {
@@ -482,6 +548,8 @@ export interface OpenAICompatibleSummaryOptions {
   cliPath?: string;
   temperature?: number;
   reasoningEffort?: ModelReasoningEffort;
+  reasoningMode?: ModelReasoningMode;
+  reasoningMeta?: ModelReasoningMetadata;
   responseLanguage?: string;
   title: string;
   authors?: string;
@@ -501,6 +569,8 @@ export interface OpenAICompatibleQaOptions {
   answerRenderMode?: DocumentChatRenderMode;
   temperature?: number;
   reasoningEffort?: ModelReasoningEffort;
+  reasoningMode?: ModelReasoningMode;
+  reasoningMeta?: ModelReasoningMetadata;
   responseLanguage?: string;
   title: string;
   authors?: string;
@@ -671,6 +741,7 @@ export interface ReaderSecrets {
   zoteroApiKey: string;
   zoteroUserId: string;
   qaModelPresets: QaModelPreset[];
+  modelProviders?: ModelProviderConfig[];
 }
 
 export interface ReaderConfigFile {
