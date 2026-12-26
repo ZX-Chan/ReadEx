@@ -464,6 +464,34 @@ test('downloadReleaseAsset falls back to redirect:follow on Electron opaqueredir
   assert.equal(calls[1].redirect, 'follow');
 });
 
+test('uploadReleaseAsset omits forbidden Content-Length header for Electron net.fetch compatibility', async () => {
+  let capturedHeaders = null;
+  let capturedBodyLen = 0;
+  const mockFetch = async (_url, init = {}) => {
+    capturedHeaders = init.headers || {};
+    capturedBodyLen = init.body ? init.body.byteLength : 0;
+    return {
+      ok: true,
+      status: 201,
+      json: async () => ({ id: 42, name: 'pdf-test.pdf' }),
+    };
+  };
+
+  const client = new GithubSyncClient({
+    owner: 'alice',
+    repo: 'readex-sync',
+    token: 'ghp_test',
+    apiBase: 'http://mock.local',
+    fetchImpl: mockFetch,
+  });
+
+  await client.uploadReleaseAsset('http://mock.local/uploads{?name}', 'pdf-test.pdf', Buffer.from('%PDF-1.4 test'));
+  const headerKeys = Object.keys(capturedHeaders).map((k) => k.toLowerCase());
+  assert.equal(headerKeys.includes('content-length'), false);
+  assert.equal(capturedHeaders['Content-Type'], 'application/octet-stream');
+  assert.equal(capturedBodyLen, 13);
+});
+
 test('runGithubSync resolves PDFs via originalPath/relativePath fallback and warns when remote Release Asset is missing', async () => {
   const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'readex-gh-fallback-'));
   const dirA = path.join(tmpRoot, 'deviceA');

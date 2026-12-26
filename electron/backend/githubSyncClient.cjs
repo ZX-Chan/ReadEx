@@ -487,6 +487,11 @@ class GithubSyncClient {
       throw new Error('GitHub Release upload_url 缺失，无法上传 PDF 附件。');
     }
     const url = `${baseUploadUrl}?name=${encodeURIComponent(assetName)}`;
+    const payload = Buffer.isBuffer(buffer)
+      ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+      : buffer instanceof Uint8Array
+        ? buffer
+        : new Uint8Array(Buffer.from(buffer));
     const response = await fetchWithRetry(
       this.fetchImpl,
       url,
@@ -494,9 +499,8 @@ class GithubSyncClient {
         method: 'POST',
         headers: this.buildHeaders({
           'Content-Type': 'application/octet-stream',
-          'Content-Length': String(buffer.length),
         }),
-        body: buffer,
+        body: payload,
       },
       { timeoutMs: 90000, maxAttempts: 3 },
     );
