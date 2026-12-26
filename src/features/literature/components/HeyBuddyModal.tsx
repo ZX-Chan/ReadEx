@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpenText, LocateFixed, Sparkles, X } from 'lucide-react';
 import { emitOpenPreferences } from '../../../app/appEvents';
+import { ModelPresetPicker } from '../../../components/ModelPresetPicker';
 import { useLocaleText } from '../../../i18n/uiLanguage';
 import { loadPdfBinary } from '../../../services/desktop';
 import { listLibraryPapers } from '../../../services/library';
 import { askDocumentOpenAICompatible } from '../../../services/qa';
-import { readReaderConfigFile } from '../../../services/readerConfig';
+import { readReaderConfigFile, writeReaderConfigFile } from '../../../services/readerConfig';
 import { extractPdfTextByPdfJs } from '../../../services/summarySource';
 import type { LiteraturePaper } from '../../../types/library';
 import type { QaModelPreset, ReaderConfigFile, ReaderSecrets, ReaderSettings } from '../../../types/reader';
@@ -20,11 +21,13 @@ import {
   DEFAULT_SETTINGS,
   isModelPresetConfigured,
   loadSettings,
+  MODEL_PRESETS_UPDATED_EVENT,
   normalizeReaderSettings,
   resolveModelPreset,
   resolveSecretsModelProvidersAndPresets,
   SECRETS_STORAGE_KEY,
   SETTINGS_STORAGE_KEY,
+  SETTINGS_UPDATED_EVENT,
 } from '../../reader/readerShared';
 import { paperPdfPath } from '../literatureUi';
 
@@ -64,8 +67,9 @@ function readStorageJson<T>(key: string): Partial<T> {
   }
 }
 
-async function resolveHeyModelPreset(): Promise<{
+async function resolveHeyModelPreset(preferredPresetId?: string): Promise<{
   preset: QaModelPreset | null;
+  presets: QaModelPreset[];
   settings: ReaderSettings;
 }> {
   let persisted: Partial<ReaderConfigFile> | null = null;
@@ -88,6 +92,7 @@ async function resolveHeyModelPreset(): Promise<{
   };
   const presets = resolveSecretsModelProvidersAndPresets(secrets).qaModelPresets;
   const preset =
+    (preferredPresetId ? resolveModelPreset(presets, preferredPresetId) : null) ??
     (settings.heyModelPresetId ? resolveModelPreset(presets, settings.heyModelPresetId) : null) ??
     resolveModelPreset(presets, settings.agentModelPresetId) ??
     resolveModelPreset(presets, settings.qaActivePresetId) ??
@@ -96,7 +101,7 @@ async function resolveHeyModelPreset(): Promise<{
     presets.find((p) => isModelPresetConfigured(p)) ??
     null;
 
-  return { preset, settings };
+  return { preset, presets, settings };
 }
 
 function buildCompactCatalog(
@@ -245,7 +250,8 @@ export function HeyBuddyModal({
   const [input, setInput] = useState('');
   const [busyPhase, setBusyPhase] = useState<'idle' | 'scanning' | 'reading-pdf'>('idle');
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [activeModelLabel, setActiveModelLabel] = useState('');
+  const [availablePresets, setAvailablePresets] = useState<QaModelPreset[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = useState('');
   const [readingCount, setReadingCount] = useState(0);
   const [error, setError] = useState('');
   const [missingConfig, setMissingConfig] = useState(false);
@@ -257,6 +263,7 @@ export function HeyBuddyModal({
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
   const inspectedFullTextRef = useRef<Map<string, string>>(new Map());
   const catalogRef = useRef<{ papers: LiteraturePaper[]; json: string; validIds: Set<string> } | null>(null);
+  const selectedPresetIdRef = useRef('');
   const sessionNonceRef = useRef(0);
   const lastAutoQueryRef = useRef('');
 
@@ -359,14 +366,16 @@ export function HeyBuddyModal({
       setBusyPhase('scanning');
 
       try {
-        const { preset, settings } = await resolveHeyModelPreset();
+        const { preset, presets, settings } = await resolveHeyModelPreset(selectedPresetIdRef.current || undefined);
         if (sessionNonceRef.current !== nonce) return;
+        setAvailablePresets(presets);
         if (!preset || !isModelPresetConfigured(preset)) {
           setMissingConfig(true);
           setBusyPhase('idle');
           return;
         }
-        setActiveModelLabel(preset.label || preset.model || preset.cliKind || 'CLI');
+        selectedPresetIdRef.current = preset.id;
+        setSelectedPresetId(preset.id);
 
         if (!catalogRef.current) {
           const allPapers = await listLibraryPapers({ limit: 5000, sortBy: 'updatedAt', sortDirection: 'desc' });
@@ -513,11 +522,60 @@ export function HeyBuddyModal({
     [l, libraryStorageDir, locale],
   );
 
+  const syncPresetsFromConfig = useCallback(async () => {
+    const { preset, presets } = await resolveHeyModelPreset();
+    setAvailablePresets(presets);
+    if (preset) {
+      selectedPresetIdRef.current = preset.id;
+      setSelectedPresetId(preset.id);
+    }
+  }, []);
+
+  const handleSelectModelPreset = useCallback((nextPresetId: string) => {
+    selectedPresetIdRef.current = nextPresetId;
+    setSelectedPresetId(nextPresetId);
+    setMissingConfig(false);
+    try {
+      const currentSettings = loadSettings();
+      const updatedSettings = normalizeReaderSettings({
+        ...currentSettings,
+        heyModelPresetId: nextPresetId,
+      });
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updatedSettings));
+      window.dispatchEvent(new CustomEvent(SETTINGS_UPDATED_EVENT, { detail: updatedSettings }));
+      void readReaderConfigFile()
+        .then((persisted) => {
+          if (!persisted) return;
+          return writeReaderConfigFile({
+            ...persisted,
+            settings: { ...(persisted.settings ?? updatedSettings), heyModelPresetId: nextPresetId },
+          });
+        })
+        .catch(() => {});
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleRefresh = () => {
+      void syncPresetsFromConfig();
+    };
+    window.addEventListener(SETTINGS_UPDATED_EVENT, handleRefresh);
+    window.addEventListener(MODEL_PRESETS_UPDATED_EVENT, handleRefresh);
+    return () => {
+      window.removeEventListener(SETTINGS_UPDATED_EVENT, handleRefresh);
+      window.removeEventListener(MODEL_PRESETS_UPDATED_EVENT, handleRefresh);
+    };
+  }, [open, syncPresetsFromConfig]);
+
   useEffect(() => {
     if (!open) {
       lastAutoQueryRef.current = '';
       return;
     }
+    void syncPresetsFromConfig();
     window.requestAnimationFrame(() => inputRef.current?.focus());
     const clean = initialQuery.trim();
     if (!clean) {
@@ -540,7 +598,7 @@ export function HeyBuddyModal({
     setTurns([]);
     setPos(null);
     void runHeyQuery(clean, []);
-  }, [initialQuery, open, runHeyQuery]);
+  }, [initialQuery, open, runHeyQuery, syncPresetsFromConfig]);
 
   if (!open) {
     return null;
@@ -558,13 +616,19 @@ export function HeyBuddyModal({
       className="pq-popover-in fixed z-[10000] flex max-h-[min(560px,calc(100vh-110px))] w-[min(540px,calc(100vw-32px))] flex-col overflow-hidden rounded-[10px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
     >
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--pq-border-subtle)] bg-[var(--pq-sidebar)] px-3 select-none">
-        <div className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-[var(--pq-text)]">
+        <div className="flex min-w-0 items-center gap-2 text-[12.5px] font-medium text-[var(--pq-text)]">
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--pq-accent)]" strokeWidth={1.9} />
           <span>Buddy</span>
-          {activeModelLabel ? (
-            <span className="truncate text-[11px] font-normal text-[var(--pq-text-faint)]">
-              · {activeModelLabel}
-            </span>
+          {availablePresets.length > 0 ? (
+            <ModelPresetPicker
+              l={l}
+              presets={availablePresets}
+              selectedPresetId={selectedPresetId}
+              onChange={handleSelectModelPreset}
+              title={l('选择 /hey 模型', 'Select /hey Model')}
+              ghost
+              compact
+            />
           ) : null}
         </div>
         <button

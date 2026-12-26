@@ -204,7 +204,7 @@ export function ModelPresetPicker({
     <>
       <div
         ref={providerMenuRef}
-        className="pq-card pq-model-menu fixed z-[9999] flex origin-top flex-col overflow-hidden rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0 shadow-[var(--pq-shadow-dialog)]"
+        className="pq-card pq-model-menu fixed z-[10020] flex origin-top flex-col overflow-hidden rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0 shadow-[var(--pq-shadow-dialog)]"
         style={providerMenuStyle}
       >
         <div className="shrink-0 border-b border-[var(--pq-border-subtle)] px-2.5 py-1.5">
@@ -267,7 +267,7 @@ export function ModelPresetPicker({
       {activeProviderGroup ? (
         <div
           ref={modelMenuRef}
-          className="pq-card pq-model-menu fixed z-[10000] flex flex-col overflow-hidden rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0 shadow-[var(--pq-shadow-dialog)]"
+          className="pq-card pq-model-menu fixed z-[10021] flex flex-col overflow-hidden rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0 shadow-[var(--pq-shadow-dialog)]"
           style={modelMenuStyle}
         >
           <div className="shrink-0 border-b border-[var(--pq-border-subtle)] px-2.5 py-1.5">

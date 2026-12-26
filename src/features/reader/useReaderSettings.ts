@@ -239,10 +239,9 @@ export function useReaderSettings({
       const nextAgent = validIds.has(current.agentModelPresetId)
         ? current.agentModelPresetId
         : fallbackPresetId;
-      const nextHey =
-        current.heyModelPresetId && !validIds.has(current.heyModelPresetId)
-          ? ''
-          : current.heyModelPresetId;
+      const nextHey = validIds.has(current.heyModelPresetId)
+        ? current.heyModelPresetId
+        : nextAgent;
 
       if (
         nextQa === current.qaActivePresetId &&
@@ -570,8 +569,24 @@ export function useReaderSettings({
 
     window.addEventListener(LIBRARY_SETTINGS_UPDATED_EVENT, handleLibrarySettingsUpdated);
 
+    const handleExternalSettingsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<Partial<ReaderSettings>>).detail;
+      if (!detail || typeof detail.heyModelPresetId !== 'string') {
+        return;
+      }
+      const nextHeyId = detail.heyModelPresetId.trim();
+      setSettings((current) =>
+        current.heyModelPresetId === nextHeyId
+          ? current
+          : { ...current, heyModelPresetId: nextHeyId },
+      );
+    };
+
+    window.addEventListener(SETTINGS_UPDATED_EVENT, handleExternalSettingsUpdated);
+
     return () => {
       window.removeEventListener(LIBRARY_SETTINGS_UPDATED_EVENT, handleLibrarySettingsUpdated);
+      window.removeEventListener(SETTINGS_UPDATED_EVENT, handleExternalSettingsUpdated);
     };
   }, []);
 
@@ -738,6 +753,9 @@ export function useReaderSettings({
       resolveModelPreset(effectivePresets, settings.reviewModelPresetId)?.id ?? nextSummaryPresetId;
     const nextAgentPresetId =
       resolveModelPreset(effectivePresets, settings.agentModelPresetId)?.id ?? fallbackPresetId;
+    const nextHeyPresetId =
+      resolveModelPreset(effectivePresets, settings.heyModelPresetId || nextAgentPresetId)?.id ??
+      nextAgentPresetId;
     const nextQaPresetId =
       resolveModelPreset(effectivePresets, settings.qaActivePresetId)?.id ?? fallbackPresetId;
     const nextTranslationPreset =
@@ -775,6 +793,7 @@ export function useReaderSettings({
       settings.summaryModelPresetId !== nextSummaryPresetId ||
       settings.reviewModelPresetId !== nextReviewPresetId ||
       settings.agentModelPresetId !== nextAgentPresetId ||
+      settings.heyModelPresetId !== nextHeyPresetId ||
       settings.qaActivePresetId !== nextQaPresetId ||
       settings.translationBaseUrl !== nextTranslationPreset.baseUrl ||
       settings.translationModel !== nextTranslationPreset.model ||
@@ -790,6 +809,7 @@ export function useReaderSettings({
         summaryModelPresetId: nextSummaryPresetId,
         reviewModelPresetId: nextReviewPresetId,
         agentModelPresetId: nextAgentPresetId,
+        heyModelPresetId: nextHeyPresetId,
         qaActivePresetId: nextQaPresetId,
         translationBaseUrl: nextTranslationPreset.baseUrl,
         translationModel: nextTranslationPreset.model,
@@ -820,6 +840,9 @@ export function useReaderSettings({
       resolveModelPreset(qaModelPresets, settings.reviewModelPresetId)?.id ?? nextSummaryPresetId;
     const nextAgentPresetId =
       resolveModelPreset(qaModelPresets, settings.agentModelPresetId)?.id ?? fallbackPresetId;
+    const nextHeyPresetId =
+      resolveModelPreset(qaModelPresets, settings.heyModelPresetId || nextAgentPresetId)?.id ??
+      nextAgentPresetId;
     const nextQaPresetId =
       resolveModelPreset(qaModelPresets, settings.qaActivePresetId)?.id ?? fallbackPresetId;
     const nextTranslationPreset =
@@ -833,6 +856,7 @@ export function useReaderSettings({
       settings.summaryModelPresetId !== nextSummaryPresetId ||
       settings.reviewModelPresetId !== nextReviewPresetId ||
       settings.agentModelPresetId !== nextAgentPresetId ||
+      settings.heyModelPresetId !== nextHeyPresetId ||
       settings.qaActivePresetId !== nextQaPresetId ||
       settings.translationBaseUrl !== nextTranslationPreset.baseUrl ||
       settings.translationModel !== nextTranslationPreset.model ||
@@ -846,6 +870,7 @@ export function useReaderSettings({
         summaryModelPresetId: nextSummaryPresetId,
         reviewModelPresetId: nextReviewPresetId,
         agentModelPresetId: nextAgentPresetId,
+        heyModelPresetId: nextHeyPresetId,
         qaActivePresetId: nextQaPresetId,
         translationBaseUrl: nextTranslationPreset.baseUrl,
         translationModel: nextTranslationPreset.model,

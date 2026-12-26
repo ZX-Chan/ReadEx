@@ -788,8 +788,13 @@ export function ReaderPreferencesModelsSection({
         </h3>
         <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
           {modelRoleBindings.map((binding) => {
-            const selectedPresetId = settings[binding.settingKey];
-            const selectedPreset = resolveModelPreset(qaModelPresets, selectedPresetId);
+            const rawPresetId = settings[binding.settingKey];
+            const selectedPreset =
+              resolveModelPreset(
+                qaModelPresets,
+                rawPresetId || (binding.key === 'hey' ? settings.agentModelPresetId : ''),
+              ) ?? qaModelPresets[0];
+            const selectedPresetId = selectedPreset?.id ?? rawPresetId;
             const runtimeConfig = getModelRuntimeConfig(settings, binding.runtimeRole);
             const expanded = expandedModelConfigKey === binding.key;
             const reasoningCapability = resolveModelReasoningCapability(selectedPreset);
