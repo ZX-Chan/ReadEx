@@ -558,15 +558,31 @@ async function openAiChat(options, messages, extra = {}) {
       ? AbortSignal.any([extra.signal, timeoutSignal])
       : extra.signal || timeoutSignal;
 
-  const response = await fetch(completionEndpoint(options), {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${options.apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-    signal: combinedSignal,
-  });
+  const maxRateLimitRetries = 2;
+  let response = null;
+  for (let attempt = 0; attempt <= maxRateLimitRetries; attempt += 1) {
+    response = await fetch(completionEndpoint(options), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${options.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: combinedSignal,
+    });
+
+    if (response.status !== 429 || attempt === maxRateLimitRetries || combinedSignal?.aborted) {
+      break;
+    }
+
+    const retryAfterSec = Number(response.headers?.get?.('retry-after'));
+    const delayMs =
+      Number.isFinite(retryAfterSec) && retryAfterSec > 0
+        ? Math.min(8000, Math.round(retryAfterSec * 1000))
+        : 1500 * (attempt + 1);
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    if (combinedSignal?.aborted) break;
+  }
 
   if (extra.stream) return response;
   return readRequestJson(

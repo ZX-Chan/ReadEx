@@ -640,7 +640,6 @@ export function HeyBuddyModal({
             onChange={handleSelectModelPreset}
             title={l('选择 /hey 模型', 'Select /hey Model')}
             ghost
-            compact
           />
         </div>
         <button
