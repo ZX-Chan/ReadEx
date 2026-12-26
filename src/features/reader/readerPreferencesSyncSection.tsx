@@ -424,6 +424,23 @@ export function ReaderPreferencesSyncSection({ l }: ReaderPreferencesSyncSection
 
         <div className="flex items-center justify-between gap-6 py-3">
           <div>
+            <label htmlFor="pref-gh-sync-settings" className="text-[13px] font-medium text-[var(--pq-text)]">
+              {l('同步应用设置', 'Sync App Settings')}
+            </label>
+            <div className="text-[11.5px] text-[var(--pq-text-muted)]">
+              {l('同步外观、阅读偏好、自定义列与 Buddy 提示词；密钥、代理与本地路径不上传', 'Syncs appearance, preferences, custom columns, and Buddy prompts; keys, proxy, and local paths stay local')}
+            </div>
+          </div>
+          <SyncSwitch
+            id="pref-gh-sync-settings"
+            checked={config?.includeSettings !== false}
+            disabled={isBusy}
+            onChange={(next) => void persistForm({ includeSettings: next })}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-6 py-3">
+          <div>
             <label htmlFor="pref-gh-sync-startup" className="text-[13px] font-medium text-[var(--pq-text)]">
               {l('启动 ReadEx 时自动双向同步', 'Auto-Sync on Startup')}
             </label>

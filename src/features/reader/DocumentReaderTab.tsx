@@ -40,7 +40,7 @@ import {
 import {
   buildAnnotationSummaryPrompt,
   buildFallbackAnnotationNote,
-  READER_LENSES,
+  resolveReaderLensPrompt,
   type ReaderLensKey,
 } from './readerBuddyTools';
 import { resolveLocalRag } from '../../services/localRag';
@@ -151,6 +151,8 @@ import {
 } from '../notes/noteUtils';
 import {
   chunkItems,
+  DEFAULT_READER_QA_PROMPT_EN,
+  DEFAULT_READER_QA_PROMPT_ZH,
   getModelRuntimeConfig,
   isModelPresetConfigured,
   pickLocaleText,
@@ -3243,6 +3245,7 @@ function DocumentReaderTab({
             answer,
             quote: quoteWithBbox?.textContent ?? selectedExcerpt?.text ?? anyWithPage?.summary,
             locale: localeRef.current,
+            customInstruction: settings.buddyPrompts?.marginAnnotation,
           });
           distilledNote = (
             await askDocumentOpenAICompatible({
@@ -3772,13 +3775,11 @@ function DocumentReaderTab({
           );
         };
 
-        const activeLens = READER_LENSES.find((item) => item.key === readerLens);
-        const lensHint =
-          activeLens && activeLens.key !== 'default'
-            ? settings.uiLanguage === 'en-US'
-              ? activeLens.promptHintEn
-              : activeLens.promptHintZh
-            : '';
+        const lensHint = resolveReaderLensPrompt(
+          readerLens,
+          settings.uiLanguage,
+          settings.buddyPrompts?.lenses,
+        );
         const outgoingMessages = lensHint
           ? nextMessages.slice(-12).map((msg, idx, arr) =>
               idx === arr.length - 1 && msg.role === 'user'
@@ -3786,6 +3787,9 @@ function DocumentReaderTab({
                 : msg,
             )
           : nextMessages.slice(-12);
+        const customReaderQaPrompt =
+          settings.buddyPrompts?.readerQa?.trim() ||
+          (settings.uiLanguage === 'en-US' ? DEFAULT_READER_QA_PROMPT_EN : DEFAULT_READER_QA_PROMPT_ZH);
 
         const answer = await askDocumentOpenAICompatibleStream(
           {
@@ -3801,6 +3805,7 @@ function DocumentReaderTab({
             reasoningMode: activeQaPreset.reasoningMode,
             reasoningMeta: activeQaPreset.reasoningMeta,
             responseLanguage: settings.uiLanguage === 'en-US' ? 'English' : 'Simplified Chinese',
+            customSystemPrompt: customReaderQaPrompt,
             title: currentDocument.title,
             authors: currentDocument.creators || undefined,
             year: currentDocument.year || undefined,

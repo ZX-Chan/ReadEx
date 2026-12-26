@@ -41,7 +41,7 @@ import {
   buildRagSourceOptions,
   buildSummaryLanguageOptions,
   buildSummarySourceOptions,
-  DEFAULT_BUDDY_SYSTEM_PROMPT,
+  DEFAULT_BUDDY_PROMPTS,
   resolveModelPreset,
   type PreferencesSectionKey,
 } from './readerShared';
@@ -51,6 +51,10 @@ import {
   SettingsInput,
   SettingsSelect,
 } from './readerPreferencesPrimitives';
+import {
+  countCustomizedBuddyPrompts,
+  ReaderPreferencesBuddyPrompts,
+} from './readerPreferencesBuddyPrompts';
 import { ReaderPreferencesModelsSection } from './readerPreferencesModelsSection';
 import { ReaderPreferencesSyncSection } from './readerPreferencesSyncSection';
 import { ReaderPreferencesUpdateCard } from './readerPreferencesUpdateCard';
@@ -1058,12 +1062,20 @@ export function ReaderPreferencesContent({
   const setThemeMode = useThemeStore((state) => state.setMode);
   const [confirmResetPromptOpen, setConfirmResetPromptOpen] = useState(false);
 
+  const resetAllBuddyPrompts = () => {
+    onSettingChange('buddySystemPrompt', '');
+    onSettingChange('buddyPrompts', {
+      ...DEFAULT_BUDDY_PROMPTS,
+      lenses: { ...DEFAULT_BUDDY_PROMPTS.lenses },
+    });
+  };
+
   const handleRequestResetBuddyPrompt = () => {
     try {
       const raw = localStorage.getItem('readit-skip-confirm-v1');
       const map = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
       if (map['reset-buddy-prompt']) {
-        onSettingChange('buddySystemPrompt', '');
+        resetAllBuddyPrompts();
         return;
       }
     } catch {
@@ -1083,7 +1095,7 @@ export function ReaderPreferencesContent({
         // ignore
       }
     }
-    onSettingChange('buddySystemPrompt', '');
+    resetAllBuddyPrompts();
     setConfirmResetPromptOpen(false);
   };
 
@@ -1869,32 +1881,31 @@ export function ReaderPreferencesContent({
           ) : null}
 
           <CollapsiblePrefsGroup
-            title={l('Buddy 提示词', 'Buddy Prompt')}
-            summary={settings.buddySystemPrompt.trim() ? l('已自定义', 'Custom') : l('默认', 'Default')}
+            title={l('Buddy 提示词', 'Buddy Prompts')}
+            summary={(() => {
+              const customCount = countCustomizedBuddyPrompts(
+                settings.buddySystemPrompt,
+                settings.buddyPrompts,
+              );
+              return customCount > 0
+                ? l(`已自定义 ${customCount} 项`, `${customCount} Custom`)
+                : l('全部默认', 'All Default');
+            })()}
           >
-            <div className="space-y-2">
-              <textarea
-                value={settings.buddySystemPrompt || DEFAULT_BUDDY_SYSTEM_PROMPT}
-                onChange={(event) => onSettingChange('buddySystemPrompt', event.target.value)}
-                rows={10}
-                className="pq-input w-full resize-y px-2.5 py-2 text-[12.5px] leading-relaxed"
-              />
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleRequestResetBuddyPrompt}
-                  disabled={!settings.buddySystemPrompt.trim() || settings.buddySystemPrompt.trim() === DEFAULT_BUDDY_SYSTEM_PROMPT.trim()}
-                  className="pq-button h-7 px-2.5 text-[12px] disabled:opacity-40"
-                >
-                  {l('恢复默认', 'Reset Default')}
-                </button>
-              </div>
-            </div>
+            <ReaderPreferencesBuddyPrompts
+              l={l}
+              uiLanguage={settings.uiLanguage}
+              buddySystemPrompt={settings.buddySystemPrompt}
+              buddyPrompts={settings.buddyPrompts}
+              onBuddySystemPromptChange={(value) => onSettingChange('buddySystemPrompt', value)}
+              onBuddyPromptsChange={(next) => onSettingChange('buddyPrompts', next)}
+              onRequestResetAll={handleRequestResetBuddyPrompt}
+            />
           </CollapsiblePrefsGroup>
 
           <LibraryConfirmDialog
             open={confirmResetPromptOpen}
-            title={l('恢复默认 Buddy 提示词？', 'Reset Buddy prompt to default?')}
+            title={l('恢复全部 Buddy 默认提示词？', 'Reset all Buddy prompts to default?')}
             confirmLabel={l('恢复默认', 'Reset')}
             cancelLabel={l('取消', 'Cancel')}
             allowDontAskAgain

@@ -56,6 +56,8 @@ function updateGithubSyncSettings(store, patch = {}) {
     includePdfs: patch.includePdfs !== undefined ? Boolean(patch.includePdfs) : current.includePdfs !== false,
     includeDerived:
       patch.includeDerived !== undefined ? Boolean(patch.includeDerived) : current.includeDerived !== false,
+    includeSettings:
+      patch.includeSettings !== undefined ? Boolean(patch.includeSettings) : current.includeSettings !== false,
     autoSyncOnStartup:
       patch.autoSyncOnStartup !== undefined
         ? Boolean(patch.autoSyncOnStartup)

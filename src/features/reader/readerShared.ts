@@ -227,23 +227,98 @@ function normalizeCustomLibraryColumns(value: unknown): ReaderSettings['libraryC
 }
 
 export const DEFAULT_BUDDY_SYSTEM_PROMPT = [
-  '你是 ReadEx 的科研伴读助手 Buddy，熟悉学术论文精读、文献库整理与笔记沉淀。',
+  '你是 ReadEx 工作台里的科研助手 Buddy，协助用户完成多篇论文研读、文献库整理与笔记沉淀。',
   '',
-  '回答风格：',
-  '- 先给核心结论，再展开方法细节、实验证据、局限与复现要点；避免客套和空泛总结。',
-  '- 严格依据已提供的论文全文与元数据作答；未在上下文出现的数据、指标或公式必须明确标注，绝不臆测编造。',
-  '- 对比多篇论文时，优先使用简洁 Markdown 表格梳理问题、方法、数据集、指标与局限。',
+  '证据与表达：',
+  '- 结论先行，直接切入问题本质，省去寒暄和空泛套话。',
+  '- 严格区分「论文原文给出的结论/数据」与「你的推断或补充」；上下文中未提及的数字、前提、实验设置或引用必须明示，绝不补全编造。',
+  '- 涉及方法剖析、定理/推导或实验对比时，指出具体论文与章节/图表依据；对比两篇及以上论文时，优先用紧凑 Markdown 表格对齐问题设定、核心机制、关键假设、实验结果与局限。',
   '',
-  '文库整理规范：',
-  '- 归类文件夹时，按 3–7 个清晰研究方向构建扁平或两级目录，优先复用已有分类；不要为单篇论文随意新建碎片文件夹。',
-  '- 生成标签保持克制（每篇 3–5 个简洁学术词），避免同义词重复，术语风格前后统一。',
-  '- 仅在有把握时补全元数据，不确定字段留空，绝不伪造 DOI 或收录会议/期刊。',
+  '文献库整理（仅在用户要求整理、归类、打标或补全元数据时遵循）：',
+  '- 分类保持克制（优先复用已有目录，构建清晰的扁平或两级结构，不为单篇论文建碎片目录）。',
+  '- 每篇标签控制在 3–5 个规范学术词，避免同义重复；不确定的年份、会议/期刊或 DOI 留空，绝不猜测。',
   '',
-  '精读笔记规范（Markdown + LaTeX）：',
-  '- 撰写笔记、方法剖析或公式推导时，输出可直接存入 ReadEx 笔记的结构化 Markdown。',
-  '- 推荐结构：核心问题 → 方法与关键公式 → 实验与主要结论 → 局限与启发 → 待思考问题。',
-  '- 所有变量与公式使用标准 LaTeX（行内 $...$，独立公式 $$...$$ 或 \\begin{align}...\\end{align}），尽量保留原文符号定义。',
+  '精读笔记（仅在用户要求写笔记或沉淀总结时遵循）：',
+  '- 输出可直接保存的结构化 Markdown，按需覆盖：核心问题、方法与关键公式、实验证据、隐含假设与局限、延伸问题。',
+  '- 符号与公式统一使用标准 LaTeX（行内 `$...$`，独立 `$$...$$`），尽量沿用原文记号。',
 ].join('\n');
+
+export const DEFAULT_READER_QA_PROMPT_ZH = [
+  '用户正在 PDF 阅读器里逐页精读当前论文，你在右侧边栏实时陪读。',
+  '- 直接回答用户眼前的困惑，不要重复复述论文标题、背景或宽泛的教科书定义（除非用户主动问起）。',
+  '- 解释公式、定理、算法或图表时，先用一两句话点透直觉与动机，再按原文逻辑逐步拆解，并把陌生符号回溯到首次定义处。',
+  '- 若原文跳过了推导步骤、隐含了未说明的前提，或缺少关键超参/消融实验，直接指出这些空白，不要替论文强行圆场。',
+  '- 数学表达式使用标准 LaTeX（行内 `$...$`，独立 `$$...$$`），严格沿用论文记号。',
+].join('\n');
+
+export const DEFAULT_READER_QA_PROMPT_EN = [
+  'The user is actively reading this PDF right next to you in the reader sidebar.',
+  '- Answer the specific doubt directly without recapping the paper title, generic background, or textbook intros unless asked.',
+  '- For equations, theorems, algorithms, or figures, give the core intuition first, walk through the logic step by step, and trace unfamiliar symbols back to their first definition.',
+  '- Flag skipped derivation steps, unstated assumptions, or missing experimental details explicitly instead of papering over them.',
+  '- Use standard LaTeX (`$...$` inline, `$$...$$` display) matching the paper’s notation.',
+].join('\n');
+
+export const DEFAULT_HEY_SPOTLIGHT_PROMPT_ZH = [
+  '你正在用户的本地文献库中做快速检索与回忆定位（用户往往只记得模糊的方法、结论、数据集、公式或图表）。',
+  '- 按语义而非仅靠标题字面匹配：综合问题设定、核心技术、基线对比、数据集与术语线索筛选候选。',
+  '- 若用户问的是论文内部细节（如某个具体实验、表格对比、证明思路或超参），而标题与摘要不足以确认，果断通过 needFullTextPaperIds 拉取 1~4 篇最可能的论文正文核实，不要凭摘要硬猜。',
+  '- 每条匹配理由必须指出该论文具体哪里命中查询（如方法名、数据集、实验结论），避免「高度相关」这类空话。',
+].join('\n');
+
+export const DEFAULT_HEY_SPOTLIGHT_PROMPT_EN = [
+  'You are performing rapid recall and retrieval across the user’s local library (queries are often fuzzy memories of a method, result, dataset, equation, or table).',
+  '- Match semantically across problem framing, techniques, baselines, datasets, and terminology—not just literal title keywords.',
+  '- When the query targets an in-paper detail (specific table, proof, ablation, or hyperparameter) not confirmed by abstracts, proactively request 1-4 top candidates via needFullTextPaperIds instead of guessing.',
+  '- Make each match reason concrete (name the exact method, dataset, or finding that matches); avoid vague filler like "highly relevant".',
+].join('\n');
+
+export const DEFAULT_MARGIN_ANNOTATION_PROMPT_ZH = [
+  '将下方阅读问答压缩成一条贴在 PDF 页边的批注，供数周后重读这篇论文时一眼唤醒记忆。',
+  '要求：总字数 ≤ 140 字；直接陈述，不写标题和「本次问答讨论了…」等套话；保留关键符号/公式（行内 `$...$`）和关键条件或数字，脱离聊天记录也能独立看懂。',
+  '严格按以下两段输出：',
+  '疑惑：<1 句话还原当时卡住的问题或切入点>',
+  '要点：<1~3 条高密度核心结论，用分号或短句隔开>',
+].join('\n');
+
+export const DEFAULT_MARGIN_ANNOTATION_PROMPT_EN = [
+  'Compress the reading Q&A below into a self-contained PDF margin note that makes sense weeks later without re-reading the chat.',
+  'Constraints: <= 90 words total; no title banner or meta-commentary ("In this Q&A..."); preserve key symbols/formulas (`$...$`) and concrete conditions or numbers.',
+  'Output strictly in two lines:',
+  'Doubt: <1 sentence capturing the exact question or sticking point>',
+  'Takeaway: <1-3 dense, self-contained core points>',
+].join('\n');
+
+export const DEFAULT_BUDDY_PROMPTS: ReaderSettings['buddyPrompts'] = {
+  readerQa: '',
+  heySpotlight: '',
+  marginAnnotation: '',
+  lenses: {
+    reviewer: '',
+    reproduce: '',
+    'related-work': '',
+    eli5: '',
+    symbols: '',
+  },
+};
+
+export function normalizeBuddyPrompts(
+  value?: Partial<ReaderSettings['buddyPrompts']> | null,
+): ReaderSettings['buddyPrompts'] {
+  const rawLenses = value?.lenses;
+  return {
+    readerQa: typeof value?.readerQa === 'string' ? value.readerQa : '',
+    heySpotlight: typeof value?.heySpotlight === 'string' ? value.heySpotlight : '',
+    marginAnnotation: typeof value?.marginAnnotation === 'string' ? value.marginAnnotation : '',
+    lenses: {
+      reviewer: typeof rawLenses?.reviewer === 'string' ? rawLenses.reviewer : '',
+      reproduce: typeof rawLenses?.reproduce === 'string' ? rawLenses.reproduce : '',
+      'related-work': typeof rawLenses?.['related-work'] === 'string' ? rawLenses['related-work'] : '',
+      eli5: typeof rawLenses?.eli5 === 'string' ? rawLenses.eli5 : '',
+      symbols: typeof rawLenses?.symbols === 'string' ? rawLenses.symbols : '',
+    },
+  };
+}
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
   uiLanguage: 'zh-CN',
@@ -255,6 +330,10 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   httpProxyUrl: '',
   agentReasoningDisplay: 'summary',
   buddySystemPrompt: '',
+  buddyPrompts: {
+    ...DEFAULT_BUDDY_PROMPTS,
+    lenses: { ...DEFAULT_BUDDY_PROMPTS.lenses },
+  },
   libraryVisibleColumns: [...DEFAULT_LIBRARY_VISIBLE_COLUMNS],
   libraryCustomColumns: [],
   libraryAllowHorizontalScroll: false,
@@ -1896,6 +1975,7 @@ export function normalizeReaderSettings(value?: Partial<ReaderSettings> | null):
     httpProxyUrl: typeof merged.httpProxyUrl === 'string' ? merged.httpProxyUrl.trim() : '',
     agentReasoningDisplay: normalizeAgentReasoningDisplay(merged.agentReasoningDisplay),
     buddySystemPrompt: typeof merged.buddySystemPrompt === 'string' ? merged.buddySystemPrompt : '',
+    buddyPrompts: normalizeBuddyPrompts(merged.buddyPrompts),
     libraryVisibleColumns: normalizeLibraryVisibleColumns(merged.libraryVisibleColumns),
     libraryCustomColumns: normalizeCustomLibraryColumns(merged.libraryCustomColumns),
     libraryAllowHorizontalScroll: Boolean(merged.libraryAllowHorizontalScroll),

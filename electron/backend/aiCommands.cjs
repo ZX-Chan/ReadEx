@@ -933,13 +933,18 @@ function createAiCommands(context) {
 
   function qaMessages(options) {
     const htmlMode = options.answerRenderMode === 'html';
-    const systemPrompt = htmlMode
+    const baseSystemPrompt = htmlMode
       ? buildHtmlVisualQaPrompt(options)
       : [
           `Answer questions about the paper. Respond in ${options.responseLanguage || 'the user language'}.`,
           'Whenever a paragraph or bullet point explains, summarizes, or references a specific part of the paper (such as Introduction, Method, Figures, Tables, or Experiments), append a compact source anchor at the very end of that paragraph or bullet in the exact format [[p.<page>|<4-8 verbatim consecutive words copied from the paper>]] (for example: [[p.1|existing approaches struggle with]]).',
           'Keep the quoted snippet strictly verbatim in the paper\'s original language (do not translate the snippet). If a paragraph is only general commentary not tied to a specific passage, omit the anchor. Also cite [n] when numbered citations are provided.',
         ].join(' ');
+    const customSuffix =
+      typeof options.customSystemPrompt === 'string' && options.customSystemPrompt.trim()
+        ? `\n\nAdditional user instructions:\n${options.customSystemPrompt.trim()}`
+        : '';
+    const systemPrompt = `${baseSystemPrompt}${customSuffix}`;
 
     return [
       { role: 'system', content: systemPrompt },

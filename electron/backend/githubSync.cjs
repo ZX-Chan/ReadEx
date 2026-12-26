@@ -16,10 +16,149 @@ const SYNC_ROOT = 'readex-sync';
 const MANIFEST_PATH = `${SYNC_ROOT}/manifest.json`;
 const CATEGORIES_PATH = `${SYNC_ROOT}/categories.json`;
 const GRAPH_RELATIONS_PATH = `${SYNC_ROOT}/graph-relations.json`;
+const SETTINGS_PATH = `${SYNC_ROOT}/settings.json`;
 const PAPERS_PREFIX = `${SYNC_ROOT}/papers/`;
 const NOTES_PREFIX = `${SYNC_ROOT}/notes/`;
 const DERIVED_PREFIX = `${SYNC_ROOT}/derived/`;
 const RELATION_STORE_FILE = 'paperquay-knowledge-graph-relations.json';
+
+const SENSITIVE_KEY_PATTERN = /(api[_-]?key|token|password|secret|authorization|cookie|private[_-]?key)/i;
+
+// Explicit allowlist of safe, portable ReaderSettings keys (never includes API keys, tokens, proxy, or local paths).
+const SYNCABLE_READER_SETTINGS_KEYS = [
+  'uiLanguage',
+  'uiStyle',
+  'navLayout',
+  'uiFontFamily',
+  'uiFontSize',
+  'enableAnimations',
+  'agentReasoningDisplay',
+  'buddySystemPrompt',
+  'buddyPrompts',
+  'libraryVisibleColumns',
+  'libraryCustomColumns',
+  'libraryAllowHorizontalScroll',
+  'autoLoadSiblingJson',
+  'autoMineruParse',
+  'autoGenerateSummary',
+  'localRagEnabled',
+  'localRagTopK',
+  'ragSourceMode',
+  'libraryBatchConcurrency',
+  'showLibraryReadingHeatmap',
+  'enablePdfReadingHeatmap',
+  'enableSelectionTranslation',
+  'highlightSelectionTranslation',
+  'enablePdfParagraphTranslationPopover',
+  'autoTranslateSelection',
+  'autoTranslateImportedTitles',
+  'smoothScroll',
+  'compactReading',
+  'showBlockMeta',
+  'hidePageDecorationsInBlockView',
+  'softPageShadow',
+  'invertPdfInDarkMode',
+  'translationBatchSize',
+  'translationConcurrency',
+  'translationRequestsPerMinute',
+  'embeddingDimensions',
+  'embeddingRequestTimeoutSeconds',
+  'embeddingBatchSize',
+  'modelRuntimeConfigs',
+  'summarySourceMode',
+  'summaryOutputLanguage',
+  'qaSourceMode',
+  'translationProvider',
+  'selectionTranslationProvider',
+  'translationSourceLanguage',
+  'translationTargetLanguage',
+  'translationDisplayMode',
+];
+
+// Explicit allowlist of safe, portable library.settings keys (excludes storageDir, zoteroLocalDataDir, openAlexApiKey, openAlexMailto).
+const SYNCABLE_LIBRARY_SETTINGS_KEYS = [
+  'importMode',
+  'autoRenameFiles',
+  'fileNamingRule',
+  'createCategoryFolders',
+  'folderWatchEnabled',
+  'backupEnabled',
+  'preserveOriginalPath',
+  'openAlexEnabled',
+];
+
+function stripSensitiveFieldsDeep(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripSensitiveFieldsDeep(item));
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (SENSITIVE_KEY_PATTERN.test(key)) continue;
+      out[key] = stripSensitiveFieldsDeep(val);
+    }
+    return out;
+  }
+  return value;
+}
+
+function pickAllowlistedSettings(source, allowlist) {
+  if (!source || typeof source !== 'object') return {};
+  const out = {};
+  for (const key of allowlist) {
+    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined) {
+      out[key] = stripSensitiveFieldsDeep(source[key]);
+    }
+  }
+  return out;
+}
+
+function sanitizeSettingsForSync(readerConfig, librarySettings) {
+  const rawReaderSettings = readerConfig && typeof readerConfig === 'object' ? readerConfig.settings : null;
+  const readerSettings = pickAllowlistedSettings(rawReaderSettings, SYNCABLE_READER_SETTINGS_KEYS);
+  const safeLibrarySettings = pickAllowlistedSettings(librarySettings, SYNCABLE_LIBRARY_SETTINGS_KEYS);
+  const updatedAtMs = Number(readerConfig?.settingsUpdatedAtMs) || 0;
+  return {
+    schemaVersion: SYNC_SCHEMA_VERSION,
+    updatedAtMs,
+    readerSettings,
+    librarySettings: safeLibrarySettings,
+  };
+}
+
+function mergeSyncedSettings(localConfig, localLibrarySettings, remotePayload, mode = 'sync') {
+  if (!remotePayload || typeof remotePayload !== 'object') {
+    return { applied: false, nextConfig: localConfig, nextLibrarySettings: localLibrarySettings };
+  }
+  const remoteTs = Number(remotePayload.updatedAtMs) || 0;
+  const localTs = Number(localConfig?.settingsUpdatedAtMs) || 0;
+  const shouldApply = mode === 'pull' || remoteTs > localTs || (localTs === 0 && remoteTs > 0);
+  if (!shouldApply) {
+    return { applied: false, nextConfig: localConfig, nextLibrarySettings: localLibrarySettings };
+  }
+
+  const safeRemoteReader = pickAllowlistedSettings(remotePayload.readerSettings, SYNCABLE_READER_SETTINGS_KEYS);
+  const safeRemoteLibrary = pickAllowlistedSettings(remotePayload.librarySettings, SYNCABLE_LIBRARY_SETTINGS_KEYS);
+  const baseConfig = localConfig && typeof localConfig === 'object' ? localConfig : { version: 1, settings: {} };
+  const baseReaderSettings = baseConfig.settings && typeof baseConfig.settings === 'object' ? baseConfig.settings : {};
+  const nextConfig = {
+    ...baseConfig,
+    settings: {
+      ...baseReaderSettings,
+      ...safeRemoteReader,
+    },
+    settingsUpdatedAtMs: remoteTs || Date.now(),
+  };
+  const nextLibrarySettings = {
+    ...(localLibrarySettings && typeof localLibrarySettings === 'object' ? localLibrarySettings : {}),
+    ...safeRemoteLibrary,
+  };
+  return {
+    applied: true,
+    nextConfig,
+    nextLibrarySettings,
+  };
+}
 
 function gitBlobSha(contentUtf8) {
   const buf = Buffer.from(String(contentUtf8 ?? ''), 'utf8');
@@ -431,7 +570,9 @@ async function runGithubSync(context, client, options = {}) {
   const syncConfig = library.githubSync || {};
   const includePdfs = syncConfig.includePdfs !== false;
   const includeDerived = syncConfig.includeDerived !== false;
+  const includeSettings = syncConfig.includeSettings !== false;
   const storageDir = cleanString(library.settings?.storageDir) || path.join(appPaths.dataDir, 'paperquay-data');
+  let localReaderConfig = appPaths?.configPath ? readJson(appPaths.configPath, null) : null;
 
   emit('prepare', '正在扫描本地文献、笔记与附件校验和…');
   const localHashesUpdated = await ensureLocalAttachmentHashes(library, storageDir);
@@ -449,12 +590,17 @@ async function runGithubSync(context, client, options = {}) {
   const remotePapers = [];
   const remoteNotes = [];
   let remoteGraphRelations = [];
+  let remoteSettingsPayload = null;
   const remoteDerivedEntries = [];
 
   if (mode !== 'push' && remoteTree.size > 0) {
     const localShaByPath = new Map();
     localShaByPath.set(CATEGORIES_PATH, gitBlobSha(stableJson(library.categories)));
     localShaByPath.set(GRAPH_RELATIONS_PATH, gitBlobSha(stableJson(localGraphRelations)));
+    if (includeSettings) {
+      const localPortableSettings = sanitizeSettingsForSync(localReaderConfig, library.settings);
+      localShaByPath.set(SETTINGS_PATH, gitBlobSha(stableJson(localPortableSettings)));
+    }
     for (const paper of library.papers) {
       const pPath = `${PAPERS_PREFIX}${sanitizeEntitySegment(paper.id)}.json`;
       localShaByPath.set(pPath, gitBlobSha(stableJson(toPortablePaper(paper))));
@@ -475,6 +621,12 @@ async function runGithubSync(context, client, options = {}) {
       const entry = remoteTree.get(GRAPH_RELATIONS_PATH);
       if (localShaByPath.get(GRAPH_RELATIONS_PATH) !== entry.sha) {
         entriesToFetch.push({ kind: 'graph', entry });
+      }
+    }
+    if (includeSettings && remoteTree.has(SETTINGS_PATH)) {
+      const entry = remoteTree.get(SETTINGS_PATH);
+      if (localShaByPath.get(SETTINGS_PATH) !== entry.sha) {
+        entriesToFetch.push({ kind: 'settings', entry });
       }
     }
     for (const [remotePath, entry] of remoteTree.entries()) {
@@ -503,6 +655,8 @@ async function runGithubSync(context, client, options = {}) {
             remoteCategories = parsed;
           } else if (item.kind === 'graph' && Array.isArray(parsed)) {
             remoteGraphRelations = parsed;
+          } else if (item.kind === 'settings' && parsed && typeof parsed === 'object') {
+            remoteSettingsPayload = parsed;
           } else if (item.kind === 'paper' && parsed?.id) {
             remotePapers.push(parsed);
           } else if (item.kind === 'note' && parsed?.id) {
@@ -533,6 +687,24 @@ async function runGithubSync(context, client, options = {}) {
   const mergedGraphRelations = mode === 'push'
     ? localGraphRelations
     : mergeGraphRelations(localGraphRelations, remoteGraphRelations);
+
+  let settingsPulled = false;
+  if (mode !== 'push' && includeSettings && remoteSettingsPayload) {
+    const settingsMerge = mergeSyncedSettings(
+      localReaderConfig,
+      library.settings,
+      remoteSettingsPayload,
+      mode,
+    );
+    if (settingsMerge.applied) {
+      localReaderConfig = settingsMerge.nextConfig;
+      library.settings = settingsMerge.nextLibrarySettings;
+      if (appPaths?.configPath) {
+        writeJsonSync(appPaths.configPath, localReaderConfig);
+      }
+      settingsPulled = true;
+    }
+  }
 
   // Persist merged metadata & notes immediately so UI reflects pulled papers before PDFs finish downloading
   if (mode !== 'push') {
@@ -745,6 +917,10 @@ async function runGithubSync(context, client, options = {}) {
     const desiredFiles = new Map();
     desiredFiles.set(CATEGORIES_PATH, stableJson(mergedCategories));
     desiredFiles.set(GRAPH_RELATIONS_PATH, stableJson(mergedGraphRelations));
+    if (includeSettings) {
+      const portableSettings = sanitizeSettingsForSync(localReaderConfig, library.settings);
+      desiredFiles.set(SETTINGS_PATH, stableJson(portableSettings));
+    }
 
     for (const paper of paperMerge.papers) {
       const pPath = `${PAPERS_PREFIX}${sanitizeEntitySegment(paper.id)}.json`;
@@ -833,6 +1009,7 @@ async function runGithubSync(context, client, options = {}) {
     pdfDownloaded,
     pdfSkipped,
     derivedDownloaded,
+    settingsPulled,
     warnings,
     message: summaryMessage,
   };
@@ -844,7 +1021,9 @@ module.exports = {
   mergeGraphRelations,
   mergeNotes,
   mergePapers,
+  mergeSyncedSettings,
   pdfAssetName,
   runGithubSync,
+  sanitizeSettingsForSync,
   toPortablePaper,
 };

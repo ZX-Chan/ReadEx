@@ -572,6 +572,7 @@ export interface OpenAICompatibleQaOptions {
   reasoningMode?: ModelReasoningMode;
   reasoningMeta?: ModelReasoningMetadata;
   responseLanguage?: string;
+  customSystemPrompt?: string;
   title: string;
   authors?: string;
   year?: string;
@@ -666,6 +667,21 @@ export type LibraryColumnKey =
   | 'userNote'
   | `custom:${string}`;
 
+export interface BuddyLensPrompts {
+  reviewer: string;
+  reproduce: string;
+  'related-work': string;
+  eli5: string;
+  symbols: string;
+}
+
+export interface BuddyCustomPrompts {
+  readerQa: string;
+  heySpotlight: string;
+  marginAnnotation: string;
+  lenses: BuddyLensPrompts;
+}
+
 export interface ReaderSettings {
   uiLanguage: UiLanguage;
   uiStyle: UiStyle;
@@ -676,6 +692,7 @@ export interface ReaderSettings {
   httpProxyUrl: string;
   agentReasoningDisplay: AgentReasoningDisplayMode;
   buddySystemPrompt: string;
+  buddyPrompts: BuddyCustomPrompts;
   libraryVisibleColumns: LibraryColumnKey[];
   libraryCustomColumns: CustomLibraryColumn[];
   libraryAllowHorizontalScroll: boolean;
@@ -750,6 +767,7 @@ export interface ReaderConfigFile {
   secrets?: ReaderSecrets;
   zoteroLocalDataDir: string;
   leftSidebarCollapsed: boolean;
+  settingsUpdatedAtMs?: number;
 }
 
 export interface PaperHistoryRecord {

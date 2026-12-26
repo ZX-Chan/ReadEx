@@ -1,5 +1,5 @@
 import type { LiteraturePaper } from '../../types/library';
-import type { DocumentChatAttachment } from '../../types/reader';
+import type { BuddyLensPrompts, DocumentChatAttachment } from '../../types/reader';
 
 export type ReaderLensKey =
   | 'default'
@@ -30,47 +30,66 @@ export const READER_LENSES: ReaderLensOption[] = [
     labelZh: '审稿人',
     labelEn: 'Reviewer',
     promptHintZh:
-      '【视角：严格审稿人】优先核查核心 Claim 是否有充分实验支撑、对比基线是否偏弱、指标/消融是否缺失、隐含假设与潜在失败边界，引用页码（如 p.4）。',
+      '【视角：顶会审稿人】按严谨同行评审标准审视当前内容：逐项核对核心 Claim 与实验/证明证据是否闭环、基线是否公平且充分、消融与威胁有效性（threats to validity）是否缺失、哪些前提条件在实际场景可能失效；明确区分「硬伤」与「次要瑕疵」，并标注具体章节/图表与页码（如 p.4）。',
     promptHintEn:
-      '[Lens: Critical Reviewer] Verify whether each core claim is backed by solid experiments, check weak baselines, missing ablations, implicit assumptions, and failure cases. Cite page numbers like p.4.',
+      '[Lens: Top-Venue Reviewer] Audit this like a rigorous peer reviewer: check claim-to-evidence alignment, baseline fairness, missing ablations, hidden assumptions, and failure boundaries. Separate major flaws from minor issues, citing exact sections, tables, and pages (e.g., p.4).',
   },
   {
     key: 'reproduce',
     labelZh: '复现党',
     labelEn: 'Repro',
     promptHintZh:
-      '【视角：复现工程】重点提取实现细节、模型结构、超参数、数据集预处理、评估口径以及论文未交代清楚的暗坑，尽量条理化清单输出，附页码。',
+      '【视角：从零复现工程师】假设你现在要亲手复现该文：提取可直接落地的实现清单——架构/算法关键步骤、目标函数与超参数、数据预处理与划分、评估口径及算力开销；单独列出「论文未交代清楚的复现暗坑」，每项尽量附原文页码。',
     promptHintEn:
-      '[Lens: Reproducibility] Focus on architecture, hyperparameters, preprocessing, evaluation protocol, and missing/underspecified details as a crisp checklist with page citations.',
+      '[Lens: Reimplementation Engineer] Extract an actionable checklist to re-implement this from scratch: architecture/algorithm steps, losses and hyperparameters, data preprocessing/splits, evaluation protocol, and compute budget. Explicitly list underspecified details and reproduction traps with page citations.',
   },
   {
     key: 'related-work',
     labelZh: 'Related Work',
     labelEn: 'Related Work',
     promptHintZh:
-      '【视角：写 Related Work】提炼该文定位、方法特点、核心定量结果与局限性，便于直接改写进学术论文 Related Work 段落；语体客观克制。',
+      '【视角：撰写 Related Work】以客观克制的学术语体提炼可直接改写入论文 Related Work 的核心要素：该文解决的具体问题、核心技术路线（1–2 句）、代表性定量或理论结果、与同类方法的差异边界及明确局限。',
     promptHintEn:
-      '[Lens: Related Work] Summarize positioning, method, key quantitative results, and limitations concisely so it can be cited directly in a Related Work paragraph.',
+      '[Lens: Related Work Drafting] Distill publication-ready notes for citing this paper in a Related Work section: exact problem addressed, core mechanism in 1-2 sentences, headline quantitative/theoretical result, and concrete boundary or limitation relative to neighboring work. Keep tone neutral and concise.',
   },
   {
     key: 'eli5',
     labelZh: '通俗讲解',
     labelEn: 'Plain',
     promptHintZh:
-      '【视角：直觉讲解】先用一句话讲清本质直觉，再配合简单例子拆解复杂概念或公式，尽量少堆砌未解释术语。',
+      '【视角：跨领域直觉拆解】面向聪明但非本细分方向的读者：第一句话点破核心直觉（「它到底巧妙在哪里」），随后用一个极简具体小例子把关键机制或公式走一遍，最后再映射回论文原本的正式记号；不堆砌未解释的术语。',
     promptHintEn:
-      '[Lens: Intuitive] Start with a one-sentence intuition, then unpack math/concepts with a concrete small example avoiding unexplained jargon.',
+      '[Lens: Intuitive Unpacking] Explain for a sharp reader outside this subfield: open with one sentence stating the core insight (what is the real trick?), walk through the mechanism or equation using a tiny concrete example, then map it back to the paper’s formal notation. No unexplained jargon.',
   },
   {
     key: 'symbols',
     labelZh: '符号词典',
     labelEn: 'Symbols',
     promptHintZh:
-      '【视角：符号词典】优先回溯文中符号/公式的首次定义位置、含义、维度/取值范围及相互关系，用简洁 Markdown 表格呈现并标明页码（如 p.3）。',
+      '【视角：符号速查表】梳理当前段落或公式涉及的全部关键符号与算子，逐一回溯它们在文中的首次定义，用紧凑 Markdown 表格输出：符号（`$...$`）| 含义 | 类型/维度/取值范围 | 与其他变量的关系 | 首次定义页码（如 p.3）。',
     promptHintEn:
-      '[Lens: Symbol Sheet] Trace each symbol/notation back to its first definition, meaning, shape/domain, and relation to others in a compact table with page numbers like p.3.',
+      '[Lens: Notation Reference] List every key symbol and operator in the passage/formula, traced back to its first definition in a compact Markdown table: Symbol (`$...$`) | Meaning | Type/Shape/Domain | Role & Relations | First Defined (e.g., p.3).',
   },
 ];
+
+export function resolveReaderLensPrompt(
+  lensKey: ReaderLensKey,
+  locale: 'zh-CN' | 'en-US',
+  customLenses?: Partial<BuddyLensPrompts> | null,
+): string {
+  if (lensKey === 'default') {
+    return '';
+  }
+  const custom = customLenses?.[lensKey]?.trim();
+  if (custom) {
+    return custom;
+  }
+  const option = READER_LENSES.find((item) => item.key === lensKey);
+  if (!option) {
+    return '';
+  }
+  return locale === 'en-US' ? option.promptHintEn : option.promptHintZh;
+}
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were', 'been',
@@ -404,14 +423,24 @@ export function buildAnnotationSummaryPrompt(input: {
   answer: string;
   quote?: string;
   locale: 'zh-CN' | 'en-US';
+  customInstruction?: string;
 }): string {
-  const quoteBlock = input.quote?.trim() ? `\n原文/引文：\n${input.quote.trim().slice(0, 800)}` : '';
+  const customHeader = input.customInstruction?.trim();
+  const quoteBlock = input.quote?.trim()
+    ? input.locale === 'en-US'
+      ? `\nQuote:\n${input.quote.trim().slice(0, 800)}`
+      : `\n原文/引文：\n${input.quote.trim().slice(0, 800)}`
+    : '';
   if (input.locale === 'en-US') {
+    const header = customHeader || [
+      'Compress the reading Q&A below into a self-contained PDF margin note that makes sense weeks later without re-reading the chat.',
+      'Constraints: <= 90 words total; no title banner or meta-commentary ("In this Q&A..."); preserve key symbols/formulas (`$...$`) and concrete conditions or numbers.',
+      'Output strictly in two lines:',
+      'Doubt: <1 sentence capturing the exact question or sticking point>',
+      'Takeaway: <1-3 dense, self-contained core points>',
+    ].join('\n');
     return [
-      'Distill this reading Q&A into a very concise PDF margin annotation (plain text, <= 90 words total, no title banner, no fluff).',
-      'Use exactly two lines/blocks:',
-      'Doubt: <1 sentence capturing the user question/confusion>',
-      'Takeaway: <1-3 concise core points>',
+      header,
       quoteBlock,
       `\nQuestion:\n${input.question.slice(0, 600)}`,
       `\nAnswer:\n${input.answer.slice(0, 2200)}`,
@@ -420,11 +449,15 @@ export function buildAnnotationSummaryPrompt(input: {
       .join('\n');
   }
 
+  const header = customHeader || [
+    '将下方阅读问答压缩成一条贴在 PDF 页边的批注，供数周后重读这篇论文时一眼唤醒记忆。',
+    '要求：总字数 ≤ 140 字；直接陈述，不写标题和「本次问答讨论了…」等套话；保留关键符号/公式（行内 `$...$`）和关键条件或数字，脱离聊天记录也能独立看懂。',
+    '严格按以下两段输出：',
+    '疑惑：<1 句话还原当时卡住的问题或切入点>',
+    '要点：<1~3 条高密度核心结论，用分号或短句隔开>',
+  ].join('\n');
   return [
-    '把下面这次读论文的问答提炼成一条极简的 PDF 批注（支持 Markdown 与 LaTeX 公式 `$...$` / `$$...$$`，总字数 ≤ 140 字，不要标题、不要客套话）。',
-    '严格按两行/两段输出：',
-    '疑惑：<1 句话概括我当时困惑或提问的点>',
-    '要点：<2~3 条核心结论，简洁准确，可用 LaTeX 行内公式 $...$>',
+    header,
     quoteBlock,
     `\n提问：\n${input.question.slice(0, 600)}`,
     `\n回答：\n${input.answer.slice(0, 2200)}`,

@@ -14,9 +14,12 @@ import { ccfBadgeClassName, formatVenueShortName, lookupCcfRank } from '../../..
 import { cn } from '../../../utils/cn';
 import { loadCustomFieldValues } from '../../../utils/customColumns';
 import {
+  DEFAULT_HEY_SPOTLIGHT_PROMPT_EN,
+  DEFAULT_HEY_SPOTLIGHT_PROMPT_ZH,
   DEFAULT_QA_PRESET_ID,
   DEFAULT_SETTINGS,
   isModelPresetConfigured,
+  loadSettings,
   normalizeReaderSettings,
   resolveModelPreset,
   resolveSecretsModelProvidersAndPresets,
@@ -202,8 +205,11 @@ function parseHeyDecision(raw: string, validIds: Set<string>): HeyDecision {
   return { status, answer, matchedPaperIds, reasons, needFullTextPaperIds, followUpQuestion };
 }
 
-function buildHeySystemPrompt(locale: 'zh-CN' | 'en-US'): string {
+function buildHeySystemPrompt(locale: 'zh-CN' | 'en-US', customPrompt?: string): string {
   const langRule = locale === 'en-US' ? 'Respond in English inside JSON fields.' : 'JSON 里的说明文字用简洁自然的简体中文。';
+  const customBlock = customPrompt?.trim()
+    ? `\n\nAdditional user instructions (keep the exact JSON schema above):\n${customPrompt.trim()}`
+    : '';
   return [
     'You are ReadEx Buddy running inside the Library spotlight search (/hey).',
     'You autonomously decide what context to inspect from the user’s local paper library to find papers or answer their question.',
@@ -222,7 +228,7 @@ function buildHeySystemPrompt(locale: 'zh-CN' | 'en-US'): string {
     '- If the user asks about a detail likely buried inside a paper (datasets, equations, ablation, specific terms) and you have 1-4 plausible candidates not yet in FULL_TEXT_CONTEXT, put them in needFullTextPaperIds and leave matchedPaperIds empty so the host fetches their PDF text automatically.',
     '- If you can answer confidently from the catalog (or FULL_TEXT_CONTEXT), set status="found" and fill matchedPaperIds + reasons.',
     '- If truly unclear, ask one short targeted followUpQuestion so the user can narrow it down right here.',
-  ].join('\n');
+  ].join('\n') + customBlock;
 }
 
 export function HeyBuddyModal({
@@ -421,7 +427,7 @@ export function HeyBuddyModal({
                   {
                     id: `hey-msg-${Date.now()}`,
                     role: 'user',
-                    content: `${buildHeySystemPrompt(locale)}\n\nConversation:\n${conversationText}\n\nRespond ONLY with the JSON object.`,
+                    content: `${buildHeySystemPrompt(locale, loadSettings().buddyPrompts?.heySpotlight?.trim() || (locale === 'en-US' ? DEFAULT_HEY_SPOTLIGHT_PROMPT_EN : DEFAULT_HEY_SPOTLIGHT_PROMPT_ZH))}\n\nConversation:\n${conversationText}\n\nRespond ONLY with the JSON object.`,
                     createdAt: Date.now(),
                   },
                 ],

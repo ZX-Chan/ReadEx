@@ -16,8 +16,10 @@ const {
   mergeGraphRelations,
   mergeNotes,
   mergePapers,
+  mergeSyncedSettings,
   pdfAssetName,
   runGithubSync,
+  sanitizeSettingsForSync,
 } = require('../electron/backend/githubSync.cjs');
 
 test('parseOwnerRepoInput splits owner/repo and strips .git suffix', () => {
@@ -594,4 +596,123 @@ test('runGithubSync resolves PDFs via originalPath/relativePath fallback and war
   assert.ok(pullRes.warnings.some((w) => w.includes('missing-in-cloud.pdf') && w.includes('云端 Release 未找到 PDF')));
 
   await fs.rm(tmpRoot, { recursive: true, force: true });
+});
+
+test('sanitizeSettingsForSync strips API keys, tokens, proxy, and local paths while keeping Buddy prompts & UI prefs', () => {
+  const localConfig = {
+    version: 3,
+    settingsUpdatedAtMs: 5000,
+    settings: {
+      uiStyle: 'nord',
+      uiFontSize: 15,
+      buddySystemPrompt: 'Custom workspace Buddy prompt',
+      buddyPrompts: {
+        readerQa: 'Custom reader QA prompt',
+        heySpotlight: 'Custom /hey prompt',
+        marginAnnotation: 'Custom margin note prompt',
+        lenses: { reviewer: 'Strict reviewer prompt', reproduce: '', 'related-work': '', eli5: '', symbols: '' },
+      },
+      httpProxyUrl: 'http://mock.local',
+      mineruCacheDir: 'D:\\local\\mineru',
+      remotePdfDownloadDir: 'D:\\local\\downloads',
+      qaActivePresetId: 'local-preset-1',
+      agentModelPresetId: 'local-preset-2',
+      apiKey: 'sk-should-never-leak',
+    },
+    secrets: {
+      mineruApiToken: 'mineru-secret-token',
+      translationApiKey: 'sk-trans-secret',
+      qaModelPresets: [{ id: 'local-preset-1', apiKey: 'sk-preset-secret' }],
+    },
+  };
+  const localLibrarySettings = {
+    storageDir: 'D:\\CZX\\Papers',
+    zoteroLocalDataDir: 'C:\\Users\\Me\\Zotero',
+    openAlexApiKey: 'oa-secret-key',
+    openAlexMailto: 'me@example.com',
+    openAlexEnabled: true,
+    autoRenameFiles: true,
+    fileNamingRule: '{year}_{title}',
+  };
+
+  const portable = sanitizeSettingsForSync(localConfig, localLibrarySettings);
+  const serialized = JSON.stringify(portable);
+
+  assert.equal(portable.updatedAtMs, 5000);
+  assert.equal(portable.readerSettings.uiStyle, 'nord');
+  assert.equal(portable.readerSettings.buddySystemPrompt, 'Custom workspace Buddy prompt');
+  assert.equal(portable.readerSettings.buddyPrompts.readerQa, 'Custom reader QA prompt');
+  assert.equal(portable.readerSettings.buddyPrompts.lenses.reviewer, 'Strict reviewer prompt');
+  assert.equal(portable.librarySettings.fileNamingRule, '{year}_{title}');
+  assert.equal(portable.librarySettings.openAlexEnabled, true);
+
+  // Strictly excluded: secrets, API keys, tokens, proxy, local paths, local preset IDs
+  assert.equal(serialized.includes('sk-'), false);
+  assert.equal(serialized.includes('mineru-secret-token'), false);
+  assert.equal(serialized.includes('oa-secret-key'), false);
+  assert.equal(serialized.includes('me@example.com'), false);
+  assert.equal(serialized.includes('mock.local'), false);
+  assert.equal(serialized.includes('D:\\\\CZX'), false);
+  assert.equal(serialized.includes('Zotero'), false);
+  assert.equal(serialized.includes('local-preset-1'), false);
+  assert.equal('secrets' in portable, false);
+});
+
+test('mergeSyncedSettings applies newer remote settings while preserving local secrets and device paths', () => {
+  const localConfig = {
+    version: 3,
+    settingsUpdatedAtMs: 1000,
+    settings: {
+      uiStyle: 'current',
+      httpProxyUrl: 'http://mock.local',
+      qaActivePresetId: 'device-b-preset',
+      buddySystemPrompt: '',
+    },
+    secrets: {
+      mineruApiToken: 'device-b-token',
+      translationApiKey: 'sk-device-b-key',
+    },
+  };
+  const localLibSettings = {
+    storageDir: 'E:\\DeviceB\\Papers',
+    zoteroLocalDataDir: 'E:\\Zotero',
+    openAlexApiKey: 'oa-device-b',
+    fileNamingRule: '{author}_{year}_{title}',
+  };
+  const remotePayload = {
+    schemaVersion: 1,
+    updatedAtMs: 5000,
+    readerSettings: {
+      uiStyle: 'forest',
+      buddySystemPrompt: 'Synced Buddy prompt',
+      buddyPrompts: {
+        readerQa: 'Synced Reader QA',
+        heySpotlight: '',
+        marginAnnotation: '',
+        lenses: { reviewer: 'Synced Reviewer', reproduce: '', 'related-work': '', eli5: '', symbols: '' },
+      },
+      // Even if a tampered remote tried to inject forbidden keys, allowlist blocks them
+      httpProxyUrl: 'tampered-proxy',
+      qaActivePresetId: 'device-a-preset',
+    },
+    librarySettings: {
+      fileNamingRule: '{year}_{author}_{title}',
+      storageDir: '/tampered/path',
+      openAlexApiKey: 'tampered-key',
+    },
+  };
+
+  const merged = mergeSyncedSettings(localConfig, localLibSettings, remotePayload, 'sync');
+  assert.equal(merged.applied, true);
+  assert.equal(merged.nextConfig.settingsUpdatedAtMs, 5000);
+  assert.equal(merged.nextConfig.settings.uiStyle, 'forest');
+  assert.equal(merged.nextConfig.settings.buddySystemPrompt, 'Synced Buddy prompt');
+  assert.equal(merged.nextConfig.settings.buddyPrompts.lenses.reviewer, 'Synced Reviewer');
+  // Local-only fields & secrets preserved untouched
+  assert.equal(merged.nextConfig.settings.httpProxyUrl, 'http://mock.local');
+  assert.equal(merged.nextConfig.settings.qaActivePresetId, 'device-b-preset');
+  assert.equal(merged.nextConfig.secrets.translationApiKey, 'sk-device-b-key');
+  assert.equal(merged.nextLibrarySettings.storageDir, 'E:\\DeviceB\\Papers');
+  assert.equal(merged.nextLibrarySettings.openAlexApiKey, 'oa-device-b');
+  assert.equal(merged.nextLibrarySettings.fileNamingRule, '{year}_{author}_{title}');
 });

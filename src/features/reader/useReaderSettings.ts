@@ -22,6 +22,7 @@ import {
   getLibrarySettings,
   updateLibrarySettings,
 } from '../../services/library';
+import { READER_SETTINGS_SYNCED_EVENT } from '../../services/githubSync';
 import type {
   ModelProviderConfig,
   ModelProviderKind,
@@ -81,6 +82,7 @@ export function useReaderSettings({
   setStatusMessage,
 }: UseReaderSettingsOptions) {
   const legacyModelPresetMigrationDoneRef = useRef(false);
+  const settingsUpdatedAtMsRef = useRef<number>(0);
 
   const [settings, setSettings] = useState<ReaderSettings>(loadSettings);
   const [readerSecrets, setReaderSecrets] = useState<ReaderSecrets>(DEFAULT_SECRETS);
@@ -197,7 +199,12 @@ export function useReaderSettings({
         [key]: value,
       });
 
-      return Object.is(current[key], nextSettings[key]) ? current : nextSettings;
+      if (Object.is(current[key], nextSettings[key])) {
+        return current;
+      }
+
+      settingsUpdatedAtMsRef.current = Date.now();
+      return nextSettings;
     });
   }, []);
 
@@ -481,6 +488,9 @@ export function useReaderSettings({
         try {
           const parsedConfig = await readReaderConfigFile(defaultPaths);
           if (parsedConfig) {
+            if (typeof parsedConfig.settingsUpdatedAtMs === 'number' && parsedConfig.settingsUpdatedAtMs > 0) {
+              settingsUpdatedAtMsRef.current = parsedConfig.settingsUpdatedAtMs;
+            }
             nextConfig = mergeReaderConfigWithDefaults(
               parsedConfig,
               loadSettings(),
@@ -566,6 +576,42 @@ export function useReaderSettings({
   }, []);
 
   useEffect(() => {
+    if (!configHydrated || !appDefaultPaths) {
+      return undefined;
+    }
+
+    const handleSettingsSynced = () => {
+      void (async () => {
+        try {
+          const parsedConfig = await readReaderConfigFile(appDefaultPaths);
+          const remoteTs = Number(parsedConfig?.settingsUpdatedAtMs) || 0;
+          if (parsedConfig?.settings && remoteTs > settingsUpdatedAtMsRef.current) {
+            settingsUpdatedAtMsRef.current = remoteTs;
+            setSettings((current) =>
+              normalizeReaderSettings({
+                ...current,
+                ...parsedConfig.settings,
+              }),
+            );
+          }
+          const latestLibSettings = await getLibrarySettings().catch(() => null);
+          if (latestLibSettings) {
+            setLibrarySettings(latestLibSettings);
+            emitLibrarySettingsUpdated(latestLibSettings, 'github-sync');
+          }
+        } catch {
+          // Ignore transient read errors during sync
+        }
+      })();
+    };
+
+    window.addEventListener(READER_SETTINGS_SYNCED_EVENT, handleSettingsSynced);
+    return () => {
+      window.removeEventListener(READER_SETTINGS_SYNCED_EVENT, handleSettingsSynced);
+    };
+  }, [appDefaultPaths, configHydrated]);
+
+  useEffect(() => {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
     window.dispatchEvent(new CustomEvent(SETTINGS_UPDATED_EVENT, { detail: settings }));
     emitUiLanguageChanged(settings.uiLanguage);
@@ -636,6 +682,7 @@ export function useReaderSettings({
         secrets: readerSecrets,
         zoteroLocalDataDir,
         leftSidebarCollapsed: false,
+        settingsUpdatedAtMs: settingsUpdatedAtMsRef.current || Date.now(),
       };
 
       void writeReaderConfigFile(nextConfig, appDefaultPaths)

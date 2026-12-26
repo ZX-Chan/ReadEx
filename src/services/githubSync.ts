@@ -4,6 +4,7 @@ import { listen } from '../platform/electron/event';
 export const GITHUB_SYNC_PROGRESS_EVENT = 'paperquay://github-sync-progress';
 export const GITHUB_SYNC_COMPLETED_EVENT = 'readex:github-sync-completed';
 export const GITHUB_SYNC_SETTINGS_CHANGED_EVENT = 'readex:github-sync-settings-changed';
+export const READER_SETTINGS_SYNCED_EVENT = 'readex:reader-settings-synced';
 const LIBRARY_DATA_UPDATED_EVENT = 'paperquay:library-data-updated';
 const NOTE_CHANGED_EVENT = 'paperquay:note-changed';
 
@@ -25,6 +26,7 @@ export interface GithubSyncSettingsView {
   releaseTag: string;
   includePdfs: boolean;
   includeDerived: boolean;
+  includeSettings: boolean;
   autoSyncOnStartup: boolean;
   autoSyncIntervalMinutes: number;
   lastSyncedAtMs: number;
@@ -45,6 +47,7 @@ export interface GithubSyncSettingsPatch {
   releaseTag?: string;
   includePdfs?: boolean;
   includeDerived?: boolean;
+  includeSettings?: boolean;
   autoSyncOnStartup?: boolean;
   autoSyncIntervalMinutes?: number;
 }
@@ -82,6 +85,7 @@ export interface GithubSyncRunResult {
   pdfDownloaded: number;
   pdfSkipped: number;
   derivedDownloaded: number;
+  settingsPulled?: boolean;
   warnings: string[];
   message: string;
 }
@@ -118,6 +122,7 @@ function notifyWorkspaceDataRefreshed() {
     new CustomEvent(LIBRARY_DATA_UPDATED_EVENT, { detail: { source: 'github-sync' } }),
   );
   window.dispatchEvent(new CustomEvent(NOTE_CHANGED_EVENT));
+  window.dispatchEvent(new CustomEvent(READER_SETTINGS_SYNCED_EVENT));
 }
 
 function ensureGlobalProgressListener() {
