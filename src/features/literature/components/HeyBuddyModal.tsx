@@ -558,17 +558,31 @@ export function HeyBuddyModal({
   }, []);
 
   useEffect(() => {
-    if (!open) return undefined;
-    const handleRefresh = () => {
+    void syncPresetsFromConfig();
+    const handleSettingsRefresh = () => {
       void syncPresetsFromConfig();
     };
-    window.addEventListener(SETTINGS_UPDATED_EVENT, handleRefresh);
-    window.addEventListener(MODEL_PRESETS_UPDATED_EVENT, handleRefresh);
-    return () => {
-      window.removeEventListener(SETTINGS_UPDATED_EVENT, handleRefresh);
-      window.removeEventListener(MODEL_PRESETS_UPDATED_EVENT, handleRefresh);
+    const handlePresetsRefresh = (event: Event) => {
+      const detail = (event as CustomEvent<QaModelPreset[]>).detail;
+      if (Array.isArray(detail) && detail.length > 0) {
+        setAvailablePresets(detail);
+        const currentId = selectedPresetIdRef.current || loadSettings().heyModelPresetId;
+        const matched = resolveModelPreset(detail, currentId) ?? detail[0];
+        if (matched) {
+          selectedPresetIdRef.current = matched.id;
+          setSelectedPresetId(matched.id);
+        }
+      } else {
+        void syncPresetsFromConfig();
+      }
     };
-  }, [open, syncPresetsFromConfig]);
+    window.addEventListener(SETTINGS_UPDATED_EVENT, handleSettingsRefresh);
+    window.addEventListener(MODEL_PRESETS_UPDATED_EVENT, handlePresetsRefresh);
+    return () => {
+      window.removeEventListener(SETTINGS_UPDATED_EVENT, handleSettingsRefresh);
+      window.removeEventListener(MODEL_PRESETS_UPDATED_EVENT, handlePresetsRefresh);
+    };
+  }, [syncPresetsFromConfig]);
 
   useEffect(() => {
     if (!open) {
@@ -619,17 +633,15 @@ export function HeyBuddyModal({
         <div className="flex min-w-0 items-center gap-2 text-[12.5px] font-medium text-[var(--pq-text)]">
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--pq-accent)]" strokeWidth={1.9} />
           <span>Buddy</span>
-          {availablePresets.length > 0 ? (
-            <ModelPresetPicker
-              l={l}
-              presets={availablePresets}
-              selectedPresetId={selectedPresetId}
-              onChange={handleSelectModelPreset}
-              title={l('选择 /hey 模型', 'Select /hey Model')}
-              ghost
-              compact
-            />
-          ) : null}
+          <ModelPresetPicker
+            l={l}
+            presets={availablePresets}
+            selectedPresetId={selectedPresetId}
+            onChange={handleSelectModelPreset}
+            title={l('选择 /hey 模型', 'Select /hey Model')}
+            ghost
+            compact
+          />
         </div>
         <button
           type="button"
