@@ -9,6 +9,7 @@ const {
   toError,
   writeJsonSync,
 } = require('./utils.cjs');
+const { recordLocalTombstones } = require('./syncTombstones.cjs');
 
 const NATIVE_LIBRARY_PREFIX = 'native-library:';
 const PAPER_NODE_PREFIX = 'paper:';
@@ -1119,7 +1120,11 @@ function createKnowledgeGraphCommands(context) {
       const store = readRelationStore(context.appPaths);
       const nextRelations = store.relations.filter((item) => cleanString(item.id) !== targetId);
       writeRelationStore(context.appPaths, { version: 1, relations: nextRelations });
-      return { deleted: nextRelations.length !== store.relations.length };
+      const deleted = nextRelations.length !== store.relations.length;
+      if (deleted) {
+        recordLocalTombstones(context.appPaths, 'graphRelations', [targetId]);
+      }
+      return { deleted };
     },
     knowledge_graph_suggest_relations: async ({ request = {}, options = {} }) => {
       try {

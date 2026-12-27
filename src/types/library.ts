@@ -208,6 +208,7 @@ export interface UpdatePaperRequest {
   userNote?: string | null;
   aiSummary?: string | null;
   citation?: string | null;
+  categoryIds?: string[] | null;
   isFavorite?: boolean | null;
 }
 

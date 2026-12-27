@@ -176,6 +176,9 @@ function TabBar({ tabs, activeTabId, splitTabId = null, onSelect, onClose, onSpl
       ? tabs.slice(targetIndex + 1).filter((tab) => tab.type !== 'library')
       : [];
     const isSplitTarget = splitTabId === targetTab.id;
+    const otherReaderTab = tabs.find(
+      (tab) => tab.type === 'reader' && tab.id !== targetTab.id,
+    );
 
     const splitEntry: ContextMenuEntry[] =
       onSplitTab && targetTab.type === 'reader' && readerTabsCount >= 2
@@ -184,10 +187,22 @@ function TabBar({ tabs, activeTabId, splitTabId = null, onSelect, onClose, onSpl
               id: 'split-tab',
               label: isSplitTarget
                 ? l('取消分屏对照', 'Close split comparison')
-                : l('在右侧分屏对照', 'Compare in split view'),
-              disabled: !isSplitTarget && targetTab.id === activeTabId,
+                : targetTab.id === activeTabId && otherReaderTab
+                  ? l(`与「${otherReaderTab.title}」分屏对照`, `Split with "${otherReaderTab.title}"`)
+                  : l('在右侧分屏对照', 'Compare in split view'),
+              disabled: !isSplitTarget && targetTab.id === activeTabId && !otherReaderTab,
               icon: <Columns2 className="h-4 w-4" strokeWidth={1.8} />,
-              onSelect: () => onSplitTab(isSplitTarget ? null : targetTab.id),
+              onSelect: () => {
+                if (isSplitTarget) {
+                  onSplitTab(null);
+                  return;
+                }
+                if (targetTab.id === activeTabId && otherReaderTab) {
+                  onSplitTab(otherReaderTab.id);
+                  return;
+                }
+                onSplitTab(targetTab.id);
+              },
             },
           ]
         : [];
@@ -257,6 +272,7 @@ function TabBar({ tabs, activeTabId, splitTabId = null, onSelect, onClose, onSpl
               key={tab.id}
               tab={tab}
               active={isActive}
+              isSplit={tab.id === splitTabId}
               showDividerAfter={showDividerAfter}
               dragging={draggingTabId === tab.id}
               dropPosition={dropTarget?.tabId === tab.id ? dropTarget.position : null}

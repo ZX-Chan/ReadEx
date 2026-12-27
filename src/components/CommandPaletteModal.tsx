@@ -319,7 +319,7 @@ export function CommandPaletteModal({
 
   return (
     <div
-      className="fixed inset-0 z-[10050] flex items-start justify-center bg-black/35 px-4 pt-[12vh] backdrop-blur-[2px]"
+      className="pq-fade-in fixed inset-0 z-[70] flex items-start justify-center bg-black/35 px-4 pt-[12vh] dark:bg-black/60"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -327,7 +327,7 @@ export function CommandPaletteModal({
       }}
     >
       <div
-        className="pq-popover-in w-full max-w-[560px] overflow-hidden rounded-[12px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] shadow-[var(--pq-shadow-dialog)]"
+        className="pq-popover-in w-full max-w-[560px] overflow-hidden rounded-[var(--pq-radius-lg)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] shadow-[var(--pq-shadow-dialog)]"
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             event.preventDefault();
@@ -370,7 +370,7 @@ export function CommandPaletteModal({
               '搜索论文、笔记、已打开标签或快捷指令…',
               'Search papers, notes, open tabs, or commands…',
             )}
-            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+            className="min-w-0 flex-1 bg-transparent text-pq-base text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
           />
           {query ? (
             <button
@@ -381,7 +381,7 @@ export function CommandPaletteModal({
               <X className="h-3.5 w-3.5" />
             </button>
           ) : (
-            <kbd className="rounded border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--pq-text-faint)]">
+            <kbd className="rounded border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
               ESC
             </kbd>
           )}
@@ -389,11 +389,11 @@ export function CommandPaletteModal({
 
         <div ref={listRef} className="max-h-[54vh] overflow-y-auto p-1.5">
           {loading && filteredItems.length === 0 ? (
-            <div className="px-3 py-6 text-center text-[12.5px] text-[var(--pq-text-faint)]">
+            <div className="px-3 py-6 text-center text-pq-base text-[var(--pq-text-faint)]">
               {l('加载中…', 'Loading…')}
             </div>
           ) : filteredItems.length === 0 ? (
-            <div className="px-3 py-6 text-center text-[12.5px] text-[var(--pq-text-faint)]">
+            <div className="px-3 py-6 text-center text-pq-base text-[var(--pq-text-faint)]">
               {l('没有找到匹配项', 'No matching results')}
             </div>
           ) : (
@@ -405,7 +405,7 @@ export function CommandPaletteModal({
               return (
                 <div key={item.id}>
                   {showGroupHeader ? (
-                    <div className="px-2.5 pb-1 pt-2 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--pq-text-faint)]">
+                    <div className="px-2.5 pb-1 pt-2 text-pq-xs font-medium text-[var(--pq-text-muted)]">
                       {groupLabel(item.group)}
                     </div>
                   ) : null}
@@ -415,18 +415,18 @@ export function CommandPaletteModal({
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => item.run()}
                     className={cn(
-                      'flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-left transition-colors',
+                      'flex w-full items-center gap-2.5 rounded-[var(--pq-radius-md)] px-2.5 py-1.5 text-left transition-colors',
                       selected
                         ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-text)]'
                         : 'text-[var(--pq-text)] hover:bg-[var(--pq-hover)]',
                     )}
                   >
                     <span className="shrink-0">{renderIcon(item.icon)}</span>
-                    <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">
+                    <span className="min-w-0 flex-1 truncate text-pq-base font-medium">
                       {item.title}
                     </span>
                     {item.subtitle ? (
-                      <span className="max-w-[200px] shrink-0 truncate text-[11px] text-[var(--pq-text-faint)]">
+                      <span className="max-w-[200px] shrink-0 truncate text-pq-xs text-[var(--pq-text-faint)]">
                         {item.subtitle}
                       </span>
                     ) : null}

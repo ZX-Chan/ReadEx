@@ -478,7 +478,7 @@ export default function LiteratureCategorySidebar({
             }
           }}
           className={clsx(
-            'flex h-8 min-w-0 flex-1 items-center justify-between rounded-[6px] pr-2.5 text-left text-[13.5px] transition-colors',
+            'flex h-8 min-w-0 flex-1 items-center justify-between rounded-[var(--pq-radius-sm)] pr-2.5 text-left text-pq-base transition-colors',
             !category.isSystem && 'cursor-grab active:cursor-grabbing',
             draggingCategoryId === category.id && 'opacity-40',
             dragOver
@@ -510,7 +510,7 @@ export default function LiteratureCategorySidebar({
                   }}
                   title={collapsed ? l('展开', 'Expand') : l('折叠', 'Collapse')}
                   className={clsx(
-                    'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--pq-active)]',
+                    'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] transition-colors hover:bg-[var(--pq-active)]',
                     isSelected ? 'text-[var(--pq-accent)]' : 'text-[var(--pq-text-faint)]',
                   )}
                 >
@@ -558,7 +558,7 @@ export default function LiteratureCategorySidebar({
           </span>
           <span
             className={clsx(
-              'ml-2 shrink-0 text-[12px] tabular-nums',
+              'ml-2 shrink-0 text-pq-sm tabular-nums',
               isSelected
                 ? 'font-medium text-[var(--pq-accent)]'
                 : category.paperCount > 0
@@ -585,7 +585,7 @@ export default function LiteratureCategorySidebar({
       >
         <div className="mb-4">
           <div className="mb-1.5 flex items-center justify-between px-2.5">
-            <span className="text-[12px] font-medium text-[var(--pq-text-faint)]">
+            <span className="text-pq-sm font-medium text-[var(--pq-text-faint)]">
               {l('文库', 'Library')}
             </span>
             {onClose ? (
@@ -608,7 +608,7 @@ export default function LiteratureCategorySidebar({
         {savedViews.length > 0 && onApplySavedView ? (
           <div className="mb-4">
             <div className="mb-1.5 flex items-center justify-between px-2.5">
-              <span className="text-[12px] font-medium text-[var(--pq-text-faint)]">
+              <span className="text-pq-sm font-medium text-[var(--pq-text-faint)]">
                 {l('智能视图', 'Saved Views')}
               </span>
             </div>
@@ -624,7 +624,7 @@ export default function LiteratureCategorySidebar({
                     setContextMenu(null);
                     setViewContextMenu({ x: event.clientX, y: event.clientY, view });
                   }}
-                  className="flex h-8 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 text-left text-[13.5px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                  className="flex h-8 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 text-left text-pq-base text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                 >
                   <Bookmark className="h-[14px] w-[14px] shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.75} />
                   <span className="truncate">{view.name}</span>
@@ -655,7 +655,7 @@ export default function LiteratureCategorySidebar({
           onContextMenu={(event) => openContextMenu(event, null)}
         >
           <div className="mb-1.5 flex items-center justify-between px-2.5">
-            <span className="text-[12px] font-medium text-[var(--pq-text-faint)]">
+            <span className="text-pq-sm font-medium text-[var(--pq-text-faint)]">
               {l('研究分类', 'Collections')}
             </span>
             <button
@@ -676,7 +676,7 @@ export default function LiteratureCategorySidebar({
             <button
               type="button"
               onClick={() => onCreateCategory(null)}
-              className="w-full rounded-[10px] px-2.5 py-2 text-left text-[11.5px] text-[var(--pq-text-faint)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text-muted)]"
+              className="w-full rounded-[var(--pq-radius-lg)] px-2.5 py-2 text-left text-pq-sm text-[var(--pq-text-faint)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text-muted)]"
             >
               {l('右键或点击 + 新建分类', 'Right-click or + to add')}
             </button>
@@ -704,7 +704,7 @@ export default function LiteratureCategorySidebar({
                     }
                     closeContextMenu();
                   }}
-                  className="flex w-full items-center gap-2 rounded-[10px] px-3 py-2 text-left text-[13px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                  className="flex w-full items-center gap-2 rounded-[var(--pq-radius-lg)] px-3 py-2 text-left text-pq-base text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
                 >
                   <FolderPlus className="h-4 w-4 text-[var(--pq-accent)]" strokeWidth={1.9} />
                   {l('新建子分类', 'New Subcategory')}
@@ -720,7 +720,7 @@ export default function LiteratureCategorySidebar({
                       }
                       closeContextMenu();
                     }}
-                    className="flex w-full items-center gap-2 rounded-[10px] px-3 py-2 text-left text-[13px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-lg)] px-3 py-2 text-left text-pq-base text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
                   >
                     <ChevronRight
                       className={clsx(
@@ -744,7 +744,7 @@ export default function LiteratureCategorySidebar({
                     }
                     closeContextMenu();
                   }}
-                  className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[13px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                  className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-base text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
                 >
                   <Pencil className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                   {l('重命名分类', 'Rename Category')}
@@ -762,7 +762,7 @@ export default function LiteratureCategorySidebar({
                         }
                         closeContextMenu();
                       }}
-                      className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[13px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)] disabled:opacity-40 disabled:hover:bg-transparent"
+                      className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-base text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)] disabled:opacity-40 disabled:hover:bg-transparent"
                     >
                       <ArrowUp className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                       {l('上移', 'Move Up')}
@@ -777,7 +777,7 @@ export default function LiteratureCategorySidebar({
                         }
                         closeContextMenu();
                       }}
-                      className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[13px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)] disabled:opacity-40 disabled:hover:bg-transparent"
+                      className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-base text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)] disabled:opacity-40 disabled:hover:bg-transparent"
                     >
                       <ArrowDown className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                       {l('下移', 'Move Down')}
@@ -794,7 +794,7 @@ export default function LiteratureCategorySidebar({
                       }
                       closeContextMenu();
                     }}
-                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[13px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-base text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
                   >
                     <CornerUpLeft className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                     {l('移至顶层分类', 'Move to Top Level')}
@@ -811,7 +811,7 @@ export default function LiteratureCategorySidebar({
                       closeContextMenu();
                     }}
                     className={clsx(
-                      'flex h-4 w-4 items-center justify-center rounded-full border text-[9px] text-[var(--pq-text-faint)] transition-transform hover:scale-110',
+                      'flex h-4 w-4 items-center justify-center rounded-full border text-pq-xs text-[var(--pq-text-faint)] transition-transform hover:scale-110',
                       contextMenu.category && !categoryColors[contextMenu.category.id]
                         ? 'border-[var(--pq-text)] ring-1 ring-[var(--pq-accent)]'
                         : 'border-[var(--pq-border-strong)]',
@@ -851,7 +851,7 @@ export default function LiteratureCategorySidebar({
                       }
                       closeContextMenu();
                     }}
-                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[13px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-base text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
                   >
                     <FileDown className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                     {l('导出 .bib', 'Export .bib')}
@@ -867,7 +867,7 @@ export default function LiteratureCategorySidebar({
                     }
                     closeContextMenu();
                   }}
-                  className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[13px] text-[var(--pq-danger)] transition hover:bg-[var(--pq-error-bg)]"
+                  className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-base text-[var(--pq-danger)] transition hover:bg-[var(--pq-error-bg)]"
                 >
                   <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />
                   {l('删除分类', 'Delete Category')}
@@ -880,7 +880,7 @@ export default function LiteratureCategorySidebar({
                   onCreateCategory(null);
                   closeContextMenu();
                 }}
-                className="flex w-full items-center gap-2 rounded-[10px] px-3 py-2 text-left text-[13px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                className="flex w-full items-center gap-2 rounded-[var(--pq-radius-lg)] px-3 py-2 text-left text-pq-base text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
               >
                 <FolderPlus className="h-4 w-4 text-[var(--pq-accent)]" strokeWidth={1.9} />
                 {l('新建顶层分类', 'New Root Category')}
@@ -894,7 +894,7 @@ export default function LiteratureCategorySidebar({
           x={viewContextMenu.x}
           y={viewContextMenu.y}
           onClose={() => setViewContextMenu(null)}
-          className="pq-popover-in w-40 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
+          className="pq-popover-in w-40 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
         >
           <button
             type="button"
@@ -902,7 +902,7 @@ export default function LiteratureCategorySidebar({
               onDeleteSavedView(viewContextMenu.view.id);
               setViewContextMenu(null);
             }}
-            className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-danger)] transition-colors hover:bg-[var(--pq-error-bg)]"
+            className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-danger)] transition-colors hover:bg-[var(--pq-error-bg)]"
           >
             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />
             <span>{l('删除视图', 'Delete View')}</span>
@@ -912,7 +912,7 @@ export default function LiteratureCategorySidebar({
 
       {dragGhost && typeof document !== 'undefined' ? createPortal(
         <div
-          className="pointer-events-none fixed z-[10001] inline-flex max-w-[200px] items-center gap-1.5 rounded-[6px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] px-2.5 py-1 text-[12px] font-medium text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
+          className="pointer-events-none fixed z-[10001] inline-flex max-w-[200px] items-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] px-2.5 py-1 text-pq-sm font-medium text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
           style={{ left: dragGhost.x, top: dragGhost.y }}
         >
           <Folder

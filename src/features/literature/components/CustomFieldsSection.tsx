@@ -33,14 +33,14 @@ export function CustomFieldsSection({ paperId, customColumns }: CustomFieldsSect
         if (col.type === 'checkbox') {
           const checked = Boolean(rawValue);
           return (
-            <label key={col.id} className="flex items-center justify-between gap-2 text-[12px]">
+            <label key={col.id} className="flex items-center justify-between gap-2 text-pq-sm">
               <span className="truncate text-[var(--pq-text-muted)]">{col.name}</span>
               <button
                 type="button"
                 aria-pressed={checked}
                 onClick={() => setPaperCustomFieldValue(paperId, col.id, !checked)}
                 className={[
-                  'flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border transition-colors',
+                  'flex h-4 w-4 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors',
                   checked
                     ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
                     : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-transparent',
@@ -56,12 +56,12 @@ export function CustomFieldsSection({ paperId, customColumns }: CustomFieldsSect
           const strVal = typeof rawValue === 'string' ? rawValue : '';
           const options = collectCustomColumnOptionPool(col, valuesMap);
           return (
-            <div key={col.id} className="flex items-center justify-between gap-2 text-[12px]">
+            <div key={col.id} className="flex items-center justify-between gap-2 text-pq-sm">
               <span className="shrink-0 truncate text-[var(--pq-text-muted)]">{col.name}</span>
               <select
                 value={strVal}
                 onChange={(event) => setPaperCustomFieldValue(paperId, col.id, event.target.value)}
-                className="h-7 max-w-[168px] min-w-[96px] rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-[12px] text-[var(--pq-text)] outline-none focus:border-[var(--pq-border-strong)]"
+                className="h-7 max-w-[168px] min-w-[96px] rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm text-[var(--pq-text)] outline-none focus:border-[var(--pq-border-strong)]"
               >
                 <option value="">{l('未设置', 'None')}</option>
                 {options.map((opt) => (
@@ -91,7 +91,7 @@ export function CustomFieldsSection({ paperId, customColumns }: CustomFieldsSect
           };
 
           return (
-            <div key={col.id} className="space-y-1 text-[12px]">
+            <div key={col.id} className="space-y-1 text-pq-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-[var(--pq-text-muted)]">{col.name}</span>
                 <button
@@ -100,7 +100,7 @@ export function CustomFieldsSection({ paperId, customColumns }: CustomFieldsSect
                     setOpenTagColId(isPickerOpen ? null : col.id);
                     setTagDraft('');
                   }}
-                  className="inline-flex h-5 items-center gap-0.5 rounded-[4px] border border-dashed border-[var(--pq-border-strong)] bg-transparent px-1.5 text-[10.5px] text-[var(--pq-text-muted)] hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
+                  className="inline-flex h-5 items-center gap-0.5 rounded-[var(--pq-radius-sm)] border border-dashed border-[var(--pq-border-strong)] bg-transparent px-1.5 text-pq-xs text-[var(--pq-text-muted)] hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
                 >
                   <Plus className="h-2.5 w-2.5" />
                   <span>{l('添加', 'Add')}</span>
@@ -112,7 +112,7 @@ export function CustomFieldsSection({ paperId, customColumns }: CustomFieldsSect
                     <span
                       key={tag}
                       style={tagBadgeStyle(hueMap.get(tag) ?? 210)}
-                      className="pq-tag-badge inline-flex items-center gap-1 rounded-[4px] px-1.5 py-[2px] text-[11px] font-medium"
+                      className="pq-tag-badge inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] px-1.5 py-[2px] text-pq-xs font-medium"
                     >
                       <span>{tag}</span>
                       <button
@@ -134,7 +134,7 @@ export function CustomFieldsSection({ paperId, customColumns }: CustomFieldsSect
                 </div>
               ) : null}
               {isPickerOpen ? (
-                <div className="rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-1.5">
+                <div className="rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-1.5">
                   <form
                     onSubmit={(event) => {
                       event.preventDefault();
@@ -147,11 +147,11 @@ export function CustomFieldsSection({ paperId, customColumns }: CustomFieldsSect
                       value={tagDraft}
                       onChange={(event) => setTagDraft(event.target.value)}
                       placeholder={l('输入新值回车添加', 'New value…')}
-                      className="h-6 min-w-0 flex-1 rounded-[4px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-[11.5px] text-[var(--pq-text)] outline-none"
+                      className="h-6 min-w-0 flex-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm text-[var(--pq-text)] outline-none"
                     />
                     <button
                       type="submit"
-                      className="h-6 rounded-[4px] bg-[var(--pq-accent)] px-2 text-[11px] font-medium text-[var(--pq-accent-text)]"
+                      className="h-6 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] px-2 text-pq-xs font-medium text-[var(--pq-accent-text)]"
                     >
                       {l('加', 'Add')}
                     </button>
@@ -169,7 +169,7 @@ export function CustomFieldsSection({ paperId, customColumns }: CustomFieldsSect
                             key={opt}
                             type="button"
                             onClick={() => addTag(opt)}
-                            className="rounded-[4px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-1.5 py-0.5 text-[11px] text-[var(--pq-text-muted)] hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
+                            className="rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-1.5 py-0.5 text-pq-xs text-[var(--pq-text-muted)] hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
                           >
                             {opt}
                           </button>
@@ -184,7 +184,7 @@ export function CustomFieldsSection({ paperId, customColumns }: CustomFieldsSect
 
         const isNumber = col.type === 'number';
         return (
-          <div key={col.id} className="flex items-center justify-between gap-2 text-[12px]">
+          <div key={col.id} className="flex items-center justify-between gap-2 text-pq-sm">
             <span className="shrink-0 truncate text-[var(--pq-text-muted)]">{col.name}</span>
             <input
               type={isNumber ? 'number' : 'text'}
@@ -203,7 +203,7 @@ export function CustomFieldsSection({ paperId, customColumns }: CustomFieldsSect
                 }
               }}
               placeholder={l('未填', 'Empty')}
-              className="h-7 max-w-[168px] min-w-[96px] rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-[12px] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)] focus:border-[var(--pq-border-strong)]"
+              className="h-7 max-w-[168px] min-w-[96px] rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)] focus:border-[var(--pq-border-strong)]"
             />
           </div>
         );

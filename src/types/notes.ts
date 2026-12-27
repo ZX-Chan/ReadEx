@@ -75,6 +75,16 @@ export interface NoteTagSummary {
   count: number;
 }
 
+export interface NoteFolderRecord {
+  id: string;
+  name: string;
+  parentId: string | null;
+  sortOrder?: number;
+  createdAt?: number;
+  updatedAt?: number;
+  deletedAt?: number | null;
+}
+
 export interface ListNotesRequest {
   paperId?: string | null;
   linkedPaperId?: string | null;

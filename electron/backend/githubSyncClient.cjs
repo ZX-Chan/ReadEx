@@ -1,4 +1,5 @@
-const { cleanString } = require('./utils.cjs');
+const { cleanString, parseRetryAfterMs } = require('./utils.cjs');
+const { resolveAppFetch } = require('./networkFetch.cjs');
 
 const GITHUB_API_HOST = 'api.github.com';
 const API_VERSION = '2022-11-28';
@@ -68,15 +69,7 @@ function parseOwnerRepoInput(rawOwner, rawRepo) {
 }
 
 function resolveDefaultFetch() {
-  try {
-    const electron = require('electron');
-    if (electron?.net && typeof electron.net.fetch === 'function') {
-      return (url, init) => electron.net.fetch(url, init);
-    }
-  } catch {
-    // Fallback to global fetch outside Electron runtime (e.g. unit tests).
-  }
-  return globalThis.fetch;
+  return resolveAppFetch();
 }
 
 async function runWithConcurrency(items, concurrency, worker) {
@@ -115,10 +108,10 @@ async function fetchWithRetry(fetchImpl, url, init = {}, options = {}) {
         signal: controller.signal,
       });
       if (RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < maxAttempts) {
-        const retryAfterHeader = response.headers?.get?.('retry-after');
-        const retryAfterSec = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : NaN;
-        const delayMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
-          ? Math.min(10000, retryAfterSec * 1000)
+        await response.body?.cancel?.().catch(() => {});
+        const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'), Date.now(), 10_000);
+        const delayMs = retryAfterMs !== null
+          ? retryAfterMs
           : Math.min(6000, 450 * Math.pow(2, attempt - 1) + Math.round(Math.random() * 200));
         await sleepMs(delayMs);
         continue;
@@ -267,6 +260,9 @@ class GithubSyncClient {
       `/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}/git/trees/${treeSha}?recursive=1`,
     );
     const map = new Map();
+    if (data?.truncated) {
+      console.warn('[readex-sync] GitHub tree response was truncated; large repositories may require incremental sync.');
+    }
     for (const entry of data?.tree ?? []) {
       if (entry.type === 'blob' && entry.path && entry.sha) {
         map.set(entry.path, {
@@ -492,6 +488,10 @@ class GithubSyncClient {
       : buffer instanceof Uint8Array
         ? buffer
         : new Uint8Array(Buffer.from(buffer));
+    const uploadTimeoutMs = Math.max(
+      90_000,
+      Math.min(600_000, Math.ceil((payload.byteLength / (64 * 1024)) * 1000)),
+    );
     const response = await fetchWithRetry(
       this.fetchImpl,
       url,
@@ -502,7 +502,7 @@ class GithubSyncClient {
         }),
         body: payload,
       },
-      { timeoutMs: 90000, maxAttempts: 3 },
+      { timeoutMs: uploadTimeoutMs, maxAttempts: 3 },
     );
     if (!response.ok) {
       const errText = await response.text().catch(() => '');

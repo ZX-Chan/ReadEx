@@ -1,6 +1,5 @@
-import { useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { useEffect, useMemo, useState } from 'react';
+import { MarkdownPreview } from '../reader/assistantSidebarPrimitives';
 import {
   BookOpen,
   Check,
@@ -16,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { emitOpenPreferences } from '../../app/appEvents';
+import { MODEL_PRESETS_UPDATED_EVENT } from '../reader/readerShared';
 import { useAppLocale, useLocaleText } from '../../i18n/uiLanguage';
 import type { LiteratureCategory, LiteraturePaper } from '../../types/library';
 import { ccfBadgeClassName } from '../../utils/ccfRank';
@@ -43,7 +43,10 @@ type EditableColumnKey = 'problem' | 'method' | 'benchmark' | 'limitations';
 
 type RowOverrideMap = Record<
   string,
-  Partial<Pick<MatrixRowData, EditableColumnKey>> & { aiEnhanced?: boolean }
+  Partial<Pick<MatrixRowData, EditableColumnKey>> & {
+    aiEnhanced?: boolean;
+    manualFields?: Partial<Record<EditableColumnKey, boolean>>;
+  }
 >;
 
 export function MatrixView({
@@ -65,6 +68,12 @@ export function MatrixView({
   const [aiWorking, setAiWorking] = useState(false);
   const [aiError, setAiError] = useState('');
   const [missingModel, setMissingModel] = useState(false);
+
+  useEffect(() => {
+    const clearMissing = () => setMissingModel(false);
+    window.addEventListener(MODEL_PRESETS_UPDATED_EVENT, clearMissing);
+    return () => window.removeEventListener(MODEL_PRESETS_UPDATED_EVENT, clearMissing);
+  }, []);
   const [copied, setCopied] = useState(false);
   const [editingCell, setEditingCell] = useState<{ paperId: string; col: EditableColumnKey } | null>(null);
   const [editingValue, setEditingValue] = useState('');
@@ -155,11 +164,19 @@ export function MatrixView({
       setRowOverrides((prev) => {
         const next: RowOverrideMap = { ...prev };
         for (const [paperId, update] of Object.entries(result.rows)) {
-          next[paperId] = {
-            ...prev[paperId],
-            ...update,
+          const prevRow = prev[paperId];
+          const manualFields = prevRow?.manualFields ?? {};
+          const merged: RowOverrideMap[string] = {
+            ...prevRow,
             aiEnhanced: true,
+            manualFields,
           };
+          for (const col of ['problem', 'method', 'benchmark', 'limitations'] as EditableColumnKey[]) {
+            if (!manualFields[col] && update[col] !== undefined) {
+              merged[col] = update[col];
+            }
+          }
+          next[paperId] = merged;
         }
         return next;
       });
@@ -211,6 +228,10 @@ export function MatrixView({
       [paperId]: {
         ...prev[paperId],
         [col]: editingValue.trim(),
+        manualFields: {
+          ...prev[paperId]?.manualFields,
+          [col]: true,
+        },
       },
     }));
     setEditingCell(null);
@@ -230,9 +251,9 @@ export function MatrixView({
         <aside className="flex w-[276px] shrink-0 flex-col border-r border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
           <div className="border-b border-[var(--pq-border-subtle)] p-3">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-[12.5px] font-semibold text-[var(--pq-text)]">
+              <div className="text-pq-base font-semibold text-[var(--pq-text)]">
                 {l('勾选待对比文献', 'Select Papers')}
-                <span className="ml-1.5 text-[11px] font-normal tabular-nums text-[var(--pq-text-faint)]">
+                <span className="ml-1.5 text-pq-xs font-normal tabular-nums text-[var(--pq-text-faint)]">
                   ({selectedPaperIds.length})
                 </span>
               </div>
@@ -246,13 +267,13 @@ export function MatrixView({
               </button>
             </div>
 
-            <label className="pq-input mt-2 flex h-7.5 items-center gap-1.5 px-2">
+            <label className="pq-input mt-2 flex h-7 items-center gap-1.5 px-2">
               <Search className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-faint)]" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={l('搜索文库文献…', 'Search library…')}
-                className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+                className="min-w-0 flex-1 bg-transparent text-pq-sm text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
               />
             </label>
 
@@ -260,7 +281,7 @@ export function MatrixView({
               <select
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
-                className="pq-input mt-1.5 h-7 w-full px-2 text-[11.5px] text-[var(--pq-text)]"
+                className="pq-input mt-1.5 h-7 w-full px-2 text-pq-sm text-[var(--pq-text)]"
               >
                 <option value="all">{l('全部文件夹', 'All folders')}</option>
                 {userCategories.map((cat) => (
@@ -276,7 +297,7 @@ export function MatrixView({
                 <button
                   type="button"
                   onClick={importFromEgo}
-                  className="pq-button h-6 px-2 text-[10.5px]"
+                  className="pq-button h-6 px-2 text-pq-xs"
                 >
                   {l(`导入图谱子图 (${egoPaperIds.length})`, `Import Ego (${egoPaperIds.length})`)}
                 </button>
@@ -284,7 +305,7 @@ export function MatrixView({
               <button
                 type="button"
                 onClick={selectRecentPapers}
-                className="pq-button h-6 px-2 text-[10.5px]"
+                className="pq-button h-6 px-2 text-pq-xs"
               >
                 {l('最近 4 篇', 'Recent 4')}
               </button>
@@ -292,7 +313,7 @@ export function MatrixView({
                 <button
                   type="button"
                   onClick={() => onChangeSelectedPaperIds([])}
-                  className="pq-button h-6 px-2 text-[10.5px] text-[var(--pq-text-muted)]"
+                  className="pq-button h-6 px-2 text-pq-xs text-[var(--pq-text-muted)]"
                 >
                   {l('清空', 'Clear')}
                 </button>
@@ -302,7 +323,7 @@ export function MatrixView({
 
           <div className="min-h-0 flex-1 overflow-y-auto p-2">
             {filteredPickerPapers.length === 0 ? (
-              <div className="px-2 py-6 text-center text-[11.5px] text-[var(--pq-text-faint)]">
+              <div className="px-2 py-6 text-center text-pq-sm text-[var(--pq-text-faint)]">
                 {l('无匹配文献', 'No matching papers')}
               </div>
             ) : (
@@ -314,7 +335,7 @@ export function MatrixView({
                     <label
                       key={paper.id}
                       className={cn(
-                        'flex cursor-pointer items-start gap-2 rounded-[7px] border px-2.5 py-2 transition-colors',
+                        'flex cursor-pointer items-start gap-2 rounded-[var(--pq-radius-md)] border px-2.5 py-2 transition-colors',
                         checked
                           ? 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)]'
                           : 'border-transparent hover:bg-[var(--pq-hover)]',
@@ -327,11 +348,11 @@ export function MatrixView({
                         className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--pq-accent)]"
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="line-clamp-2 text-[11.5px] font-medium leading-[1.35] text-[var(--pq-text)]">
+                        <div className="line-clamp-2 text-pq-sm font-medium leading-[1.35] text-[var(--pq-text)]">
                           {paper.title}
                         </div>
                         {badge.compactBadge ? (
-                          <div className="mt-0.5 truncate text-[10px] text-[var(--pq-text-faint)]">
+                          <div className="mt-0.5 truncate text-pq-xs text-[var(--pq-text-faint)]">
                             {badge.compactBadge}
                           </div>
                         ) : null}
@@ -354,16 +375,16 @@ export function MatrixView({
               <button
                 type="button"
                 onClick={() => setPickerOpen(true)}
-                className="pq-button h-7 gap-1.5 px-2.5 text-[11.5px]"
+                className="pq-button h-7 gap-1.5 px-2.5 text-pq-sm"
               >
                 <PanelLeftOpen className="h-3.5 w-3.5" />
                 <span>{l('选择文献', 'Pick Papers')}</span>
               </button>
             ) : null}
-            <span className="text-[12px] font-medium text-[var(--pq-text)]">
+            <span className="text-pq-sm font-medium text-[var(--pq-text)]">
               {l(`已选 ${rows.length} 篇文献`, `${rows.length} papers selected`)}
             </span>
-            <span className="hidden text-[11px] text-[var(--pq-text-faint)] sm:inline">
+            <span className="hidden text-pq-xs text-[var(--pq-text-faint)] sm:inline">
               {l('· 双击任意单元格可手动微调', '· Double-click any cell to edit')}
             </span>
           </div>
@@ -373,7 +394,7 @@ export function MatrixView({
               type="button"
               disabled={aiWorking || rows.length < 2}
               onClick={() => void handleRunAiComparison()}
-              className="pq-button-primary h-7 gap-1.5 px-3 text-[11.5px] disabled:opacity-45"
+              className="pq-button-primary h-7 gap-1.5 px-3 text-pq-sm disabled:opacity-45"
             >
               {aiWorking ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -391,9 +412,9 @@ export function MatrixView({
               type="button"
               disabled={rows.length === 0}
               onClick={() => void handleCopyMarkdown()}
-              className="pq-button h-7 gap-1.5 px-2.5 text-[11.5px] disabled:opacity-40"
+              className="pq-button h-7 gap-1.5 px-2.5 text-pq-sm disabled:opacity-40"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? <Check className="h-3.5 w-3.5 text-[var(--pq-success)]" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copied ? l('已复制', 'Copied') : l('复制 Markdown', 'Copy MD')}</span>
             </button>
 
@@ -401,7 +422,7 @@ export function MatrixView({
               type="button"
               disabled={rows.length === 0}
               onClick={handleDownloadMarkdown}
-              className="pq-button h-7 gap-1.5 px-2.5 text-[11.5px] disabled:opacity-40"
+              className="pq-button h-7 gap-1.5 px-2.5 text-pq-sm disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{l('导出 .md', 'Export .md')}</span>
@@ -410,13 +431,22 @@ export function MatrixView({
         </div>
 
         {/* Status banners */}
+        {selectedPapers.length > 12 ? (
+          <div className="border-b border-[var(--pq-border)] bg-[var(--pq-warning-bg)] px-4 py-2 text-pq-sm text-[var(--pq-warning)]">
+            {l(
+              `已选 ${selectedPapers.length} 篇文献，一键 AI 综合对比最多仅分析前 12 篇（已手动编辑的单元格不会被覆盖）。`,
+              `${selectedPapers.length} papers selected. AI Deep Compare analyzes only the first 12 papers (manually edited cells are preserved).`,
+            )}
+          </div>
+        ) : null}
+
         {missingModel ? (
-          <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-[var(--pq-warning-bg)] px-4 py-2 text-[12px] text-[var(--pq-warning)]">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--pq-border)] bg-[var(--pq-warning-bg)] px-4 py-2 text-pq-sm text-[var(--pq-warning)]">
             <span>{l('尚未配置可用的 AI 模型，请先在设置中配置模型后再使用一键 AI 对比。', 'No AI model configured yet. Configure a model in Settings to run AI comparison.')}</span>
             <button
               type="button"
               onClick={() => emitOpenPreferences('models')}
-              className="pq-button h-6 px-2 text-[11px]"
+              className="pq-button h-6 px-2 text-pq-xs"
             >
               {l('打开模型设置', 'Model Settings')}
             </button>
@@ -424,7 +454,7 @@ export function MatrixView({
         ) : null}
 
         {aiError ? (
-          <div className="flex items-center justify-between gap-2 border-b border-rose-500/30 bg-[var(--pq-error-bg)] px-4 py-2 text-[12px] text-[var(--pq-error)]">
+          <div className="flex items-center justify-between gap-2 border-b border-rose-500/30 bg-[var(--pq-error-bg)] px-4 py-2 text-pq-sm text-[var(--pq-error)]">
             <span className="truncate">{aiError}</span>
             <button type="button" onClick={() => setAiError('')} className="shrink-0">
               <X className="h-3.5 w-3.5" />
@@ -435,12 +465,12 @@ export function MatrixView({
         {/* Content scroll container */}
         <div className="min-h-0 flex-1 overflow-auto p-4">
           {rows.length === 0 ? (
-            <div className="flex h-full min-h-[260px] flex-col items-center justify-center rounded-[10px] border border-dashed border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-8 text-center">
-              <Sparkles className="h-7 w-7 text-[var(--pq-accent)]/70" strokeWidth={1.6} />
-              <div className="mt-3 text-[13.5px] font-semibold text-[var(--pq-text)]">
+            <div className="flex h-full min-h-[260px] flex-col items-center justify-center rounded-[var(--pq-radius-lg)] border border-dashed border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-8 text-center">
+              <Sparkles className="h-7 w-7 text-[var(--pq-accent)]" strokeWidth={1.75} />
+              <div className="mt-3 text-pq-base font-semibold text-[var(--pq-text)]">
                 {l('从左侧勾选多篇文献开始横向对比', 'Select multiple papers to compare side-by-side')}
               </div>
-              <p className="mt-1 max-w-md text-[12px] text-[var(--pq-text-muted)]">
+              <p className="mt-1 max-w-md text-pq-sm text-[var(--pq-text-muted)]">
                 {l(
                   '系统会自动提炼核心问题、核心方法、实验基准与局限性，支持一键调用 AI 生成综合对比并导出为 Markdown 表格。',
                   'Automatically structure core problems, methods, benchmarks, and limitations, then run one-click AI synthesis and export to Markdown.',
@@ -451,7 +481,7 @@ export function MatrixView({
                   <button
                     type="button"
                     onClick={selectRecentPapers}
-                    className="pq-button-primary h-8 px-3.5 text-[12px]"
+                    className="pq-button-primary h-8 px-3.5 text-pq-sm"
                   >
                     {l('快速选取最近 4 篇文献', 'Quick-pick 4 recent papers')}
                   </button>
@@ -460,7 +490,7 @@ export function MatrixView({
                   <button
                     type="button"
                     onClick={importFromEgo}
-                    className="pq-button h-8 px-3.5 text-[12px]"
+                    className="pq-button h-8 px-3.5 text-pq-sm"
                   >
                     {l(`导入图谱聚焦子图 (${egoPaperIds.length})`, `Import focused Ego subgraph (${egoPaperIds.length})`)}
                   </button>
@@ -470,10 +500,10 @@ export function MatrixView({
           ) : (
             <div className="space-y-4">
               {/* Structured Comparison Table */}
-              <div className="overflow-x-auto rounded-[10px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
+              <div className="overflow-x-auto rounded-[var(--pq-radius-lg)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
                 <table className="w-full min-w-[920px] border-collapse text-left">
                   <thead>
-                    <tr className="border-b border-[var(--pq-border)] bg-[var(--pq-surface-2)] text-[11.5px] font-semibold text-[var(--pq-text-muted)]">
+                    <tr className="border-b border-[var(--pq-border)] bg-[var(--pq-surface-2)] text-pq-sm font-semibold text-[var(--pq-text-muted)]">
                       <th className="sticky left-0 z-10 w-[240px] border-r border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-3.5 py-2.5">
                         {l('论文 / 年份 / 会议期刊', 'Paper / Year / Venue')}
                       </th>
@@ -487,7 +517,7 @@ export function MatrixView({
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[var(--pq-border-subtle)] text-[12px]">
+                  <tbody className="divide-y divide-[var(--pq-border-subtle)] text-pq-sm">
                     {rows.map((row) => (
                       <tr
                         key={row.paperId}
@@ -499,7 +529,7 @@ export function MatrixView({
                             <button
                               type="button"
                               onClick={() => onOpenPaper(row.paperId)}
-                              className="line-clamp-2 text-left text-[12.5px] font-semibold leading-[1.38] text-[var(--pq-text)] hover:text-[var(--pq-accent)]"
+                              className="line-clamp-2 text-left text-pq-base font-semibold leading-[1.38] text-[var(--pq-text)] hover:text-[var(--pq-accent)]"
                             >
                               {row.title}
                             </button>
@@ -515,19 +545,19 @@ export function MatrixView({
 
                           <div className="mt-1.5 flex flex-wrap items-center gap-1">
                             {row.year !== '—' ? (
-                              <span className="rounded-[4px] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--pq-text-muted)]">
+                              <span className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-pq-xs font-semibold tabular-nums text-[var(--pq-text-muted)]">
                                 {row.year}
                               </span>
                             ) : null}
                             {row.venue !== '—' ? (
-                              <span className="max-w-[110px] truncate rounded-[4px] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[10px] text-[var(--pq-text-muted)]">
+                              <span className="max-w-[110px] truncate rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-pq-xs text-[var(--pq-text-muted)]">
                                 {row.venue}
                               </span>
                             ) : null}
                             {row.ccfTier ? (
                               <span
                                 className={cn(
-                                  'rounded-[4px] border px-1 py-0.5 text-[9.5px] font-semibold leading-none',
+                                  'rounded-[var(--pq-radius-sm)] border px-1 py-0.5 text-pq-xs font-semibold leading-none',
                                   ccfBadgeClassName(row.ccfTier),
                                 )}
                               >
@@ -535,14 +565,14 @@ export function MatrixView({
                               </span>
                             ) : null}
                             {row.aiEnhanced ? (
-                              <span className="inline-flex items-center gap-0.5 rounded-[4px] bg-[var(--pq-accent-soft)] px-1 py-0.5 text-[9.5px] font-semibold text-[var(--pq-accent)]">
+                              <span className="inline-flex items-center gap-0.5 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-1 py-0.5 text-pq-xs font-semibold text-[var(--pq-accent)]">
                                 <Sparkles className="h-2.5 w-2.5" />
                                 AI
                               </span>
                             ) : null}
                           </div>
 
-                          <div className="mt-1 truncate text-[10.5px] text-[var(--pq-text-faint)]">
+                          <div className="mt-1 truncate text-pq-xs text-[var(--pq-text-faint)]">
                             {row.authors}
                           </div>
 
@@ -550,7 +580,7 @@ export function MatrixView({
                             <button
                               type="button"
                               onClick={() => onOpenPaper(row.paperId)}
-                              className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--pq-border)] px-1.5 py-0.5 text-[10.5px] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
+                              className="inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] px-1.5 py-0.5 text-pq-xs text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
                             >
                               <BookOpen className="h-2.5 w-2.5" />
                               {l('阅读', 'Read')}
@@ -558,7 +588,7 @@ export function MatrixView({
                             <button
                               type="button"
                               onClick={() => onSplitPaper(row.paperId)}
-                              className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--pq-border)] px-1.5 py-0.5 text-[10.5px] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
+                              className="inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] px-1.5 py-0.5 text-pq-xs text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
                             >
                               <Columns2 className="h-2.5 w-2.5" />
                               {l('分屏', 'Split')}
@@ -590,7 +620,7 @@ export function MatrixView({
                                       commitCellEdit();
                                     }
                                   }}
-                                  className="pq-input w-full resize-y p-1.5 text-[12px] text-[var(--pq-text)]"
+                                  className="pq-input w-full resize-y p-1.5 text-pq-sm text-[var(--pq-text)]"
                                 />
                               ) : (
                                 <div className="whitespace-pre-wrap break-words">{cellVal}</div>
@@ -606,23 +636,23 @@ export function MatrixView({
 
               {/* AI Comprehensive Synthesis Card */}
               {aiSynthesis ? (
-                <section className="rounded-[10px] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)] p-4">
+                <section className="rounded-[var(--pq-radius-lg)] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)] p-4">
                   <div className="mb-2.5 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--pq-text)]">
+                    <div className="flex items-center gap-1.5 text-pq-base font-semibold text-[var(--pq-text)]">
                       <Sparkles className="h-4 w-4 text-[var(--pq-accent)]" />
                       <span>{l('AI 综合对比与研究空白总结', 'AI Synthesis & Research Gaps')}</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => void handleCopyMarkdown()}
-                      className="pq-button h-6.5 gap-1 px-2 text-[11px]"
+                      className="pq-button h-7 gap-1 px-2 text-pq-xs"
                     >
                       <Copy className="h-3 w-3" />
                       <span>{l('复制完整 Markdown', 'Copy Full MD')}</span>
                     </button>
                   </div>
-                  <div className="prose prose-sm max-w-none text-[12.5px] leading-[1.65] text-[var(--pq-text)] dark:prose-invert">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{aiSynthesis}</ReactMarkdown>
+                  <div className="text-pq-base text-[var(--pq-text)]">
+                    <MarkdownPreview content={aiSynthesis} />
                   </div>
                 </section>
               ) : null}

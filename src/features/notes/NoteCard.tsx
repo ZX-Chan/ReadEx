@@ -45,7 +45,7 @@ export function NoteCard({
         <button
           type="button"
           onClick={() => onDelete(note)}
-          className="pq-icon-button h-7 w-7 rounded-md"
+          className="pq-icon-button h-7 w-7 rounded-[var(--pq-radius-sm)]"
           aria-label="Delete note"
           title="Delete"
         >

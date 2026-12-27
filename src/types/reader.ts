@@ -397,6 +397,8 @@ export interface PaperAnnotation {
   bboxPageSize?: BBoxPageSize;
   note: string;
   quote?: string;
+  sourceMessageId?: string;
+  sourceSessionId?: string;
   createdAt: number;
   updatedAt: number;
 }

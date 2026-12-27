@@ -5,6 +5,7 @@ import type {
   ListNotesRequest,
   Note,
   NoteBacklink,
+  NoteFolderRecord,
   NoteTagSummary,
   UpdateNoteRequest,
 } from '../types/notes';
@@ -94,6 +95,42 @@ export async function deleteNote(id: string, options: NoteMutationOptions = {}):
     }
   } catch (error) {
     throw new Error(toErrorMessage(error, '删除笔记失败'));
+  }
+}
+
+export async function restoreNote(id: string, options: NoteMutationOptions = {}): Promise<Note | null> {
+  try {
+    const note = await invoke<Note | null>('notes_restore', { id });
+    if (note && !options.silent) {
+      emitNoteChanged({
+        action: 'created',
+        noteId: note.id,
+        note,
+        updatedAt: note.updatedAt,
+        sourceId: options.sourceId,
+      });
+    }
+    return note;
+  } catch (error) {
+    throw new Error(toErrorMessage(error, '恢复笔记失败'));
+  }
+}
+
+export async function listNoteFolders(
+  request: { includeDeleted?: boolean } = {},
+): Promise<NoteFolderRecord[]> {
+  try {
+    return await invoke<NoteFolderRecord[]>('notes_list_folders', { request });
+  } catch (error) {
+    throw new Error(toErrorMessage(error, '读取笔记分类失败'));
+  }
+}
+
+export async function saveNoteFolders(folders: NoteFolderRecord[]): Promise<NoteFolderRecord[]> {
+  try {
+    return await invoke<NoteFolderRecord[]>('notes_save_folders', { folders });
+  } catch (error) {
+    throw new Error(toErrorMessage(error, '保存笔记分类失败'));
   }
 }
 

@@ -1,3 +1,5 @@
+const { resolveAppFetch } = require('./networkFetch.cjs');
+
 const MICROSOFT_EDGE_TRANSLATE_ENDPOINT = 'https://edge.microsoft.com/translate/translatetext';
 const MICROSOFT_EDGE_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0';
@@ -179,7 +181,7 @@ async function requestMicrosoftEdgeBatch({
   texts,
   fromCode,
   toCode,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = resolveAppFetch(),
   timeoutMs = DEFAULT_TIMEOUT_MS,
 }) {
   if (typeof fetchImpl !== 'function') {
@@ -260,7 +262,7 @@ async function translateTextsMicrosoftFree({
   texts,
   sourceLanguage = 'auto',
   targetLanguage = 'Chinese',
-  fetchImpl = globalThis.fetch,
+  fetchImpl = resolveAppFetch(),
   maxBatchChars = DEFAULT_MAX_BATCH_CHARS,
   maxBatchItems = DEFAULT_MAX_BATCH_ITEMS,
 }) {
@@ -319,7 +321,7 @@ async function translateTextMicrosoftFree({
   text,
   sourceLanguage = 'auto',
   targetLanguage = 'Chinese',
-  fetchImpl = globalThis.fetch,
+  fetchImpl = resolveAppFetch(),
 }) {
   const [translated = ''] = await translateTextsMicrosoftFree({
     texts: [text],
@@ -334,7 +336,7 @@ async function translateBlocksMicrosoftFree({
   blocks,
   sourceLanguage = 'auto',
   targetLanguage = 'Chinese',
-  fetchImpl = globalThis.fetch,
+  fetchImpl = resolveAppFetch(),
 }) {
   const list = Array.isArray(blocks) ? blocks : [];
   if (list.length === 0) {

@@ -7,6 +7,8 @@ const {
   paperMatches,
   sortPapers,
 } = require('./libraryStore.cjs');
+const { recordLocalTombstones } = require('./syncTombstones.cjs');
+const { appFetch } = require('./networkFetch.cjs');
 const {
   cleanString,
   ensureFile,
@@ -328,16 +330,12 @@ const READIT_FETCH_HEADERS = {
   'User-Agent': 'ReadEx/0.1.26 (mailto:readex@example.com)',
 };
 
+function libraryFetch(url, init = {}, timeoutMs = 15_000) {
+  return appFetch(url, init, { timeoutMs });
+}
+
 function httpFetch(url, init) {
-  try {
-    const electron = require('electron');
-    if (electron?.net?.fetch && electron?.app?.isReady?.()) {
-      return electron.net.fetch(url, init);
-    }
-  } catch {
-    // Fallback to Node global fetch outside Electron
-  }
-  return fetch(url, init);
+  return libraryFetch(url, init, 15_000);
 }
 
 function sleepMs(ms) {
@@ -571,29 +569,6 @@ function mergeMetadataResults(...results) {
   return merged;
 }
 
-function pruneEmptyUserCategories(library, candidateIds) {
-  if (!candidateIds || candidateIds.length === 0) return;
-  const queue = [...new Set(candidateIds.map(cleanString).filter(Boolean))];
-  const visited = new Set();
-
-  while (queue.length > 0) {
-    const categoryId = queue.shift();
-    if (!categoryId || visited.has(categoryId)) continue;
-    visited.add(categoryId);
-
-    const category = library.categories.find((item) => item.id === categoryId);
-    if (!category || category.isSystem) continue;
-
-    const hasPapers = library.papers.some((paper) => (paper.categoryIds ?? []).includes(categoryId));
-    const hasChildren = library.categories.some((item) => item.parentId === categoryId);
-    if (hasPapers || hasChildren) continue;
-
-    const parentId = category.parentId;
-    library.categories = library.categories.filter((item) => item.id !== categoryId);
-    if (parentId) queue.push(parentId);
-  }
-}
-
 function normalizeMatchTitle(value) {
   return cleanString(value)
     .toLowerCase()
@@ -646,7 +621,7 @@ async function lookupDblpMetadata({ title, authors, year }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
   try {
-    const response = await fetch(endpoint, { signal: controller.signal });
+    const response = await libraryFetch(endpoint, { signal: controller.signal }, 0);
     if (!response.ok) return null;
     const data = await response.json();
     const rawHits = data?.result?.hits?.hit;
@@ -879,6 +854,7 @@ async function lookupOpenAlexMetadata({ doi, title, authors, year, settings }) {
   if (doi) {
     const endpoint = buildUrl(`${OPENALEX_API_BASE}/works/${encodeURIComponent(doiUrl(doi))}`, params);
     const response = await httpFetch(endpoint, { headers: READIT_FETCH_HEADERS });
+    if (response.status === 429) return { _rateLimited: true, source: 'openalex' };
     if (!response.ok) return null;
     const data = await readRequestJson(response, 'OpenAlex metadata');
     const mapped = mapOpenAlexWork(data);
@@ -898,7 +874,7 @@ async function lookupOpenAlexMetadata({ doi, title, authors, year, settings }) {
 
   for (const endpoint of attempts) {
     const response = await httpFetch(endpoint, { headers: READIT_FETCH_HEADERS });
-    if (response.status === 429) return null;
+    if (response.status === 429) return { _rateLimited: true, source: 'openalex' };
     if (!response.ok) continue;
     const data = await readRequestJson(response, 'OpenAlex metadata');
     const item = bestOpenAlexTitleMatch(data?.results, title, { authors, year });
@@ -989,7 +965,7 @@ async function fetchCrossrefReferences(doi, paperId = '') {
   }
 
   const endpoint = `https://api.crossref.org/works/${encodeURIComponent(normalizedDoi)}`;
-  const data = await readRequestJson(await fetch(endpoint), 'Crossref references');
+  const data = await readRequestJson(await libraryFetch(endpoint, { headers: READIT_FETCH_HEADERS }, 15_000), 'Crossref references');
   const references = Array.isArray(data?.message?.reference) ? data.message.reference : [];
 
   return references
@@ -1180,11 +1156,17 @@ function createLibraryCommands(context) {
         }
       }
 
+      const deletedAt = now();
       library.categories = library.categories.filter((item) => !removeIds.has(item.id));
       for (const paper of library.papers) {
-        paper.categoryIds = paper.categoryIds.filter((id) => !removeIds.has(id));
+        const nextCategoryIds = paper.categoryIds.filter((id) => !removeIds.has(id));
+        if (nextCategoryIds.length !== paper.categoryIds.length) {
+          paper.categoryIds = nextCategoryIds;
+          paper.updatedAt = deletedAt;
+        }
       }
       await store.save(library);
+      recordLocalTombstones(context.appPaths, 'categories', Array.from(removeIds), deletedAt);
     },
 
     async library_list_papers({ request = {} }) {
@@ -1371,6 +1353,9 @@ function createLibraryCommands(context) {
         }
         paper.tags = [...nextTags.values()];
       }
+      if (Array.isArray(request.categoryIds)) {
+        paper.categoryIds = [...new Set(request.categoryIds.map(cleanString).filter(Boolean))];
+      }
       if (request.isFavorite != null) paper.isFavorite = Boolean(request.isFavorite);
       paper.updatedAt = now();
 
@@ -1381,9 +1366,7 @@ function createLibraryCommands(context) {
     async library_delete_paper({ request }) {
       const library = store.load();
       const paper = library.papers.find((item) => item.id === request.paperId);
-      const deletedCategoryIds = paper?.categoryIds ? [...paper.categoryIds] : [];
       library.papers = library.papers.filter((item) => item.id !== request.paperId);
-      pruneEmptyUserCategories(library, deletedCategoryIds);
 
       if (request.deleteFiles && paper) {
         for (const attachment of paper.attachments) {
@@ -1391,7 +1374,9 @@ function createLibraryCommands(context) {
         }
       }
 
+      const deletedAt = now();
       await store.save(library);
+      recordLocalTombstones(context.appPaths, 'papers', [request.paperId], deletedAt);
     },
 
     async library_relocate_attachment({ request }) {
@@ -1523,7 +1508,7 @@ function createLibraryCommands(context) {
         lookupOpenAlexMetadata({ doi, title, authors, year, settings: library.settings }).catch(() => null),
       ]);
       const crossrefResult = rawCrossref && !rawCrossref._doiMismatch ? rawCrossref : null;
-      const openAlexResult = rawOpenAlex && !rawOpenAlex._doiMismatch ? rawOpenAlex : null;
+      const openAlexResult = rawOpenAlex && !rawOpenAlex._doiMismatch && !rawOpenAlex._rateLimited ? rawOpenAlex : null;
 
       const merged = mergeMetadataResults(crossrefResult, openReviewResult, arxivResult, openAlexResult);
       if (merged && isPreprintVenue(merged.publication)) {
@@ -1619,7 +1604,7 @@ function createLibraryCommands(context) {
               lookupArxivMetadata({ doi: paper.doi, url: paper.url, title: paper.title, ...matchHints }).catch(() => null),
               lookupOpenAlexMetadata({ doi: doiWasWrong ? '' : existingDoi, title: paper.title, ...matchHints, settings: library.settings }).catch(() => null),
             ]);
-            const openAlex = rawOpenAlex && !rawOpenAlex._doiMismatch ? rawOpenAlex : null;
+            const openAlex = rawOpenAlex && !rawOpenAlex._doiMismatch && !rawOpenAlex._rateLimited ? rawOpenAlex : null;
             const fallbackMerged = mergeMetadataResults(openAlex, arxivMeta);
             if (!nextPublication && fallbackMerged?.publication && !isPreprintVenue(fallbackMerged.publication)) {
               nextPublication = fallbackMerged.publication;
@@ -1741,7 +1726,7 @@ function createLibraryCommands(context) {
       ]);
 
       const crossrefMeta = rawCrossref && !rawCrossref._doiMismatch ? rawCrossref : null;
-      const openAlexMeta = rawOpenAlex && !rawOpenAlex._doiMismatch ? rawOpenAlex : null;
+      const openAlexMeta = rawOpenAlex && !rawOpenAlex._doiMismatch && !rawOpenAlex._rateLimited ? rawOpenAlex : null;
       let merged = mergeMetadataResults(crossrefMeta, arxivMeta, openAlexMeta);
 
       // For arXiv papers, also check OpenReview / Crossref by title to grab the accepted venue!
@@ -1782,10 +1767,11 @@ function createLibraryCommands(context) {
       if (doiId) {
         // Ask OpenAlex directly for open-access best_oa_location.pdf_url
         try {
-          const oaResp = await httpFetch(
-            `https://api.openalex.org/works/${encodeURIComponent(doiUrl(doiId))}?mailto=readex@example.com`,
-            { headers: READIT_FETCH_HEADERS },
-          );
+          const oaEndpoint = buildUrl(`${OPENALEX_API_BASE}/works/${encodeURIComponent(doiUrl(doiId))}`, {
+            api_key: library.settings?.openAlexApiKey,
+            mailto: cleanString(library.settings?.openAlexMailto) || 'readex@example.com',
+          });
+          const oaResp = await httpFetch(oaEndpoint, { headers: READIT_FETCH_HEADERS });
           if (oaResp.ok) {
             const oaData = await oaResp.json();
             const pdfUrl =
@@ -1902,8 +1888,9 @@ function createLibraryCommands(context) {
       const concurrency = 3;
       let cursor = 0;
 
+      let openAlexRateLimited = false;
       const runWorker = async () => {
-        while (cursor < candidates.length) {
+        while (cursor < candidates.length && !openAlexRateLimited) {
           const index = cursor;
           cursor += 1;
           const paper = candidates[index];
@@ -1913,6 +1900,11 @@ function createLibraryCommands(context) {
             title: paper.title,
             settings: library.settings,
           }).catch(() => null);
+
+          if (openAlex?._rateLimited) {
+            openAlexRateLimited = true;
+            break;
+          }
 
           if (openAlex?._doiMismatch) {
             paper.doi = '';
@@ -1925,6 +1917,10 @@ function createLibraryCommands(context) {
               title: paper.title,
               settings: library.settings,
             }).catch(() => null);
+            if (openAlex?._rateLimited) {
+              openAlexRateLimited = true;
+              break;
+            }
           }
 
           if (isOpenAlexEntityUrl(paper.url)) {
@@ -1932,7 +1928,7 @@ function createLibraryCommands(context) {
             mutated = true;
           }
 
-          if (!openAlex || openAlex._doiMismatch) continue;
+          if (!openAlex || openAlex._doiMismatch || openAlex._rateLimited) continue;
           const resolvedUrl = openAlex.doi
             ? `https://doi.org/${openAlex.doi}`
             : openAlex.url && !isOpenAlexEntityUrl(openAlex.url)

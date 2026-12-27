@@ -15,6 +15,7 @@ import {
   Pencil,
   Pin,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Star,
@@ -27,10 +28,12 @@ import {
   consumePendingOpenNote,
   OPEN_NOTE_EVENT,
   emitJumpToNoteAnchor,
+  emitOpenLibraryPaper,
   type NoteChangedEventDetail,
   type OpenNoteEventDetail,
 } from '../../app/appEvents';
 import { listLibraryPapers } from '../../services/library';
+import { listNoteFolders, restoreNote, saveNoteFolders } from '../../services/notes';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import { useNotesStore } from '../../stores/useNotesStore';
@@ -437,7 +440,7 @@ function FolderTreeItem({
               if (expandable) onToggle(folder.id);
             }}
             className={cn(
-              'flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-[var(--pq-text-faint)] transition',
+              'flex h-6 w-5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition',
               expandable ? 'hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]' : 'opacity-0',
             )}
             aria-label={expanded ? '折叠分类' : '展开分类'}
@@ -477,7 +480,7 @@ function FolderTreeItem({
               )}
               <span className="truncate">{folder.name}</span>
             </span>
-            <span className="shrink-0 text-[11px] text-[var(--pq-text-faint)]">
+            <span className="shrink-0 text-pq-xs text-[var(--pq-text-faint)]">
               {noteCounts.get(folder.id) ?? 0}
             </span>
           </button>
@@ -606,7 +609,7 @@ function NotesRightPanel({
     <aside className="flex h-full min-h-0 flex-col overflow-hidden border-l border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
       <section className="max-h-[58%] overflow-y-auto border-b border-[var(--pq-border)] p-4">
         <div className="flex items-center justify-between gap-3">
-          <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--pq-text-faint)]">
+          <div className="text-xs font-semibold text-[var(--pq-text-faint)]">
             Outline
           </div>
           <button
@@ -626,7 +629,7 @@ function NotesRightPanel({
               type="button"
               onClick={() => jumpToHeading(idx, item.text)}
               title={item.text}
-              className="block w-full truncate rounded-[5px] bg-transparent px-2 py-1 text-left text-xs text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)]"
+              className="block w-full truncate rounded-[var(--pq-radius-sm)] bg-transparent px-2 py-1 text-left text-xs text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)]"
               style={{ paddingLeft: `${Math.min(26, 8 + (item.level - 1) * 10)}px` }}
             >
               {item.text}
@@ -640,7 +643,7 @@ function NotesRightPanel({
       </section>
 
       <section className="min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--pq-text-faint)]">
+        <div className="text-xs font-semibold text-[var(--pq-text-faint)]">
           Backlinks
         </div>
         <div className="mt-3 space-y-2">
@@ -655,7 +658,7 @@ function NotesRightPanel({
                 {backlink.sourceTitle}
               </div>
               {backlink.sourceExcerpt ? (
-                <div className="mt-1 line-clamp-2 text-[11px] leading-4 text-[var(--pq-text-muted)]">
+                <div className="mt-1 line-clamp-2 text-pq-xs leading-4 text-[var(--pq-text-muted)]">
                   {backlink.sourceExcerpt}
                 </div>
               ) : null}
@@ -710,13 +713,81 @@ export function NotesWorkspace() {
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<WorkspaceContextMenu | null>(null);
-  const [folders, setFolders] = useState<NoteFolder[]>(() => loadNoteFolders());
+  const [folders, setFolders] = useState<NoteFolder[]>([]);
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(() => new Set());
+  const hasAutoExpandedFoldersRef = useRef(false);
   const [draggingNoteId, setDraggingNoteId] = useState<string | null>(null);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
   const [folderEditDraft, setFolderEditDraft] = useState<FolderEditDraft | null>(null);
   const [pendingDeleteFolder, setPendingDeleteFolder] = useState<{ folder: NoteFolder; hasNotes: boolean } | null>(null);
+  const [pendingDeleteNote, setPendingDeleteNote] = useState<Note | null>(null);
+  const [undoBanner, setUndoBanner] = useState<{
+    message: string;
+    onUndo: () => Promise<void>;
+  } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  const dismissUndoBanner = useCallback(() => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoBanner(null);
+  }, []);
+
+  const showUndoBanner = useCallback((message: string, onUndo: () => Promise<void>) => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+    }
+    setUndoBanner({ message, onUndo });
+    undoTimerRef.current = window.setTimeout(() => {
+      undoTimerRef.current = null;
+      setUndoBanner(null);
+    }, 7000);
+  }, []);
+
+  useEffect(() => () => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+    }
+  }, []);
+
+  const persistFolders = useCallback((nextFolders: NoteFolder[]) => {
+    setFolders(nextFolders);
+    void saveNoteFolders(nextFolders.map((item, idx) => ({ ...item, sortOrder: idx })))
+      .then((saved) => {
+        setFolders(normalizeNoteFolders(saved));
+      })
+      .catch(() => {
+        // Keep optimistic UI state; next refresh reconciles from SQLite
+      });
+  }, []);
+
+  const reloadFoldersFromStore = useCallback(async () => {
+    try {
+      const allStored = await listNoteFolders({ includeDeleted: true });
+      if (allStored.length > 0) {
+        const activeStored = allStored.filter((folder) => folder.deletedAt == null);
+        setFolders(normalizeNoteFolders(activeStored));
+        return;
+      }
+      const legacy = loadNoteFolders();
+      if (legacy.length > 0) {
+        const migrated = await saveNoteFolders(legacy.map((item, idx) => ({ ...item, sortOrder: idx })));
+        setFolders(normalizeNoteFolders(migrated));
+        try {
+          window.localStorage.removeItem(NOTE_FOLDERS_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+      } else {
+        setFolders([]);
+      }
+    } catch {
+      setFolders(loadNoteFolders());
+    }
+  }, []);
   const [liveOutline, setLiveOutline] = useState<Array<{ id: string; level: number; text: string }> | null>(null);
   const tabs = useTabsStore((state) => state.tabs);
   const activeTabId = useTabsStore((state) => state.activeTabId);
@@ -756,12 +827,44 @@ export function NotesWorkspace() {
     return counts;
   }, [folders, notes]);
   const creatingRootFolder = folderEditDraft?.kind === 'create' && folderEditDraft.parentId === null;
-  const uncategorizedExpanded = expandedFolderIds.has(UNCATEGORIZED_FOLDER_ID);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(NOTE_FOLDERS_STORAGE_KEY, JSON.stringify(folders));
-  }, [folders]);
+    if (loading || hasAutoExpandedFoldersRef.current) return;
+    if (folders.length === 0 && notes.length === 0) return;
+    hasAutoExpandedFoldersRef.current = true;
+    setExpandedFolderIds((current) => {
+      const next = new Set(current);
+      if (notes.some((note) => !note.folderId)) {
+        next.add(UNCATEGORIZED_FOLDER_ID);
+      }
+      for (const folder of folders) {
+        if (!folder.parentId) {
+          next.add(folder.id);
+        }
+      }
+      return next;
+    });
+  }, [folders, loading, notes]);
+
+  const effectiveExpandedFolderIds = useMemo(() => {
+    if (!search.trim()) return expandedFolderIds;
+    const next = new Set(expandedFolderIds);
+    if (uncategorizedCount > 0) {
+      next.add(UNCATEGORIZED_FOLDER_ID);
+    }
+    for (const folder of folders) {
+      if ((folderNoteCounts.get(folder.id) ?? 0) > 0) {
+        next.add(folder.id);
+      }
+    }
+    return next;
+  }, [expandedFolderIds, folderNoteCounts, folders, search, uncategorizedCount]);
+
+  const uncategorizedExpanded = effectiveExpandedFolderIds.has(UNCATEGORIZED_FOLDER_ID);
+
+  useEffect(() => {
+    void reloadFoldersFromStore();
+  }, [reloadFoldersFromStore]);
 
   useEffect(() => {
     if (!activeFolderId || activeFolderId === UNCATEGORIZED_FOLDER_ID) return;
@@ -830,20 +933,20 @@ export function NotesWorkspace() {
     if (folderEditDraft.kind === 'create') {
       const id = createNoteFolderId();
       const parentId = folderEditDraft.parentId;
-      setFolders((current) => [...current, { id, name, parentId }]);
+      persistFolders([...folders, { id, name, parentId }]);
       setActiveFolderId(id);
       setTag(null);
       if (parentId) {
         setExpandedFolderIds((current) => new Set(current).add(parentId));
       }
     } else {
-      setFolders((current) =>
-        current.map((item) => (item.id === folderEditDraft.folderId ? { ...item, name } : item)),
+      persistFolders(
+        folders.map((item) => (item.id === folderEditDraft.folderId ? { ...item, name } : item)),
       );
     }
 
     setFolderEditDraft(null);
-  }, [folderEditDraft, setTag]);
+  }, [folderEditDraft, folders, persistFolders, setTag]);
 
   const deleteFolder = useCallback((folder: NoteFolder) => {
     const removedIds = new Set([folder.id, ...getFolderDescendantIds(folder.id, folders)]);
@@ -858,7 +961,7 @@ export function NotesWorkspace() {
     const removedIds = new Set([folder.id, ...getFolderDescendantIds(folder.id, folders)]);
 
     const previousActiveNoteId = activeNoteId;
-    setFolders((current) => current.filter((item) => !removedIds.has(item.id)));
+    persistFolders(folders.filter((item) => !removedIds.has(item.id)));
     setExpandedFolderIds((current) => {
       const next = new Set(current);
       for (const id of removedIds) next.delete(id);
@@ -881,7 +984,7 @@ export function NotesWorkspace() {
           if (previousActiveNoteId) setActiveNoteId(previousActiveNoteId);
         });
     }
-  }, [activeFolderId, activeNoteId, folders, notes, pendingDeleteFolder, setActiveNoteId, updateWorkspaceNote]);
+  }, [activeFolderId, activeNoteId, folders, notes, pendingDeleteFolder, persistFolders, setActiveNoteId, updateWorkspaceNote]);
 
   useEffect(() => {
     if (!activeNoteTab) {
@@ -935,6 +1038,7 @@ export function NotesWorkspace() {
       window.setTimeout(() => {
         void loadNotes();
         void refreshTags();
+        void reloadFoldersFromStore();
       }, 0);
     };
 
@@ -955,7 +1059,7 @@ export function NotesWorkspace() {
       window.removeEventListener(NOTE_CHANGED_EVENT, handleNoteChanged);
       window.removeEventListener(OPEN_NOTE_EVENT, handleOpenNote);
     };
-  }, [loadNotes, openNote, refreshTags, setNoteTabExternalUpdate, updateNoteTabTitle]);
+  }, [loadNotes, openNote, refreshTags, reloadFoldersFromStore, setNoteTabExternalUpdate, updateNoteTabTitle]);
 
   const handleCreateNote = useCallback((targetFolderId: string | null = activeFolderId) => {
     const folderId =
@@ -1044,9 +1148,8 @@ export function NotesWorkspace() {
   }, [moveNoteToFolder]);
 
   const handleOpenPaper = useCallback((paperId: string) => {
-    const paper = papers.find((item) => item.id === paperId);
-    setSearch(paper?.title || paperId);
-  }, [papers, setSearch]);
+    emitOpenLibraryPaper(paperId);
+  }, []);
 
   const handleJumpToNoteAnchor = useCallback((note: Note, anchor: NoteAnchor) => {
     emitJumpToNoteAnchor({
@@ -1155,7 +1258,7 @@ export function NotesWorkspace() {
           label: '删除笔记',
           tone: 'danger',
           icon: <Trash2 className="h-4 w-4" strokeWidth={1.8} />,
-          onSelect: () => deleteWorkspaceNote(note.id),
+          onSelect: () => setPendingDeleteNote(note),
         },
       ];
     }
@@ -1247,14 +1350,14 @@ export function NotesWorkspace() {
       <div className="border-b border-[var(--pq-border-subtle)] px-3 py-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--pq-radius-md)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]">
               <NotebookText className="h-4 w-4" strokeWidth={1.8} />
             </span>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold text-[var(--pq-text)]">
                 {l('笔记', 'Notes')}
               </div>
-              <div className="mt-0.5 text-[11px] text-[var(--pq-text-faint)]">
+              <div className="mt-0.5 text-pq-xs text-[var(--pq-text-faint)]">
                 {l(`${notes.length} 篇笔记`, `${notes.length} notes`)}
               </div>
             </div>
@@ -1263,7 +1366,7 @@ export function NotesWorkspace() {
             <button
               type="button"
               onClick={handleCreateNoteInCurrentFolder}
-              className="pq-icon-button h-8 w-8 rounded-lg bg-[var(--pq-accent-bg)] text-[var(--pq-accent)]"
+              className="pq-icon-button h-8 w-8 rounded-[var(--pq-radius-md)] bg-[var(--pq-accent-bg)] text-[var(--pq-accent)]"
               title={l('新建笔记', 'New note')}
               aria-label={l('新建笔记', 'New note')}
             >
@@ -1273,7 +1376,7 @@ export function NotesWorkspace() {
               <button
                 type="button"
                 onClick={() => setLeftDrawerOpen(false)}
-                className="pq-icon-button h-8 w-8 rounded-lg border border-[var(--pq-border)]"
+                className="pq-icon-button h-8 w-8 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)]"
                 title={l('收起列表', 'Close sidebar')}
                 aria-label={l('收起列表', 'Close sidebar')}
               >
@@ -1283,7 +1386,7 @@ export function NotesWorkspace() {
           </div>
         </div>
 
-        <label className="pq-input mt-3 flex h-8 items-center gap-2 rounded-lg px-2.5">
+        <label className="pq-input mt-3 flex h-8 items-center gap-2 rounded-[var(--pq-radius-md)] px-2.5">
           <Search className="h-3.5 w-3.5 text-[var(--pq-text-faint)]" strokeWidth={1.8} />
           <input
             ref={searchInputRef}
@@ -1311,7 +1414,7 @@ export function NotesWorkspace() {
         ) : (
           <div className="space-y-4">
             <section className="space-y-1">
-              <div className="px-2 text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--pq-text-faint)]">
+              <div className="px-2 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                 {l('工作区', 'Workspace')}
               </div>
 
@@ -1322,7 +1425,7 @@ export function NotesWorkspace() {
                   if (isCompactNotes) setLeftDrawerOpen(false);
                 }}
                 className={cn(
-                  'flex h-8 w-full items-center justify-between rounded-lg px-2 text-xs transition',
+                  'flex h-8 w-full items-center justify-between rounded-[var(--pq-radius-md)] px-2 text-xs transition',
                   !tag && !activeFolderId
                     ? 'bg-[var(--pq-accent-bg)] font-medium text-[var(--pq-accent)]'
                     : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
@@ -1332,7 +1435,7 @@ export function NotesWorkspace() {
                   <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
                   <span className="truncate">{l('全部笔记', 'All Notes')}</span>
                 </span>
-                <span className="shrink-0 text-[11px] text-[var(--pq-text-faint)]">{notes.length}</span>
+                <span className="shrink-0 text-pq-xs text-[var(--pq-text-faint)]">{notes.length}</span>
               </button>
 
               <div>
@@ -1344,7 +1447,7 @@ export function NotesWorkspace() {
                       if (uncategorizedCount > 0) toggleFolder(UNCATEGORIZED_FOLDER_ID);
                     }}
                     className={cn(
-                      'flex h-7 w-5 shrink-0 items-center justify-center rounded-md text-[var(--pq-text-faint)] transition',
+                      'flex h-7 w-5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition',
                       uncategorizedCount > 0 ? 'hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]' : 'opacity-0',
                     )}
                     aria-label={uncategorizedExpanded ? '折叠未分类' : '展开未分类'}
@@ -1369,7 +1472,7 @@ export function NotesWorkspace() {
                     onDragLeave={handleUncategorizedDragLeave}
                     onDrop={handleUncategorizedDrop}
                     className={cn(
-                      'flex h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-transparent px-2 text-xs transition',
+                      'flex h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-[var(--pq-radius-md)] border border-transparent px-2 text-xs transition',
                       dragOverFolderId === UNCATEGORIZED_FOLDER_ID
                         ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-bg)] text-[var(--pq-text)]'
                         : '',
@@ -1386,7 +1489,7 @@ export function NotesWorkspace() {
                       )}
                       <span className="truncate">{l('未分类', 'Uncategorized')}</span>
                     </span>
-                    <span className="shrink-0 text-[11px] text-[var(--pq-text-faint)]">{uncategorizedCount}</span>
+                    <span className="shrink-0 text-pq-xs text-[var(--pq-text-faint)]">{uncategorizedCount}</span>
                   </button>
                 </div>
 
@@ -1415,13 +1518,13 @@ export function NotesWorkspace() {
 
             <section className="space-y-1">
               <div className="flex h-7 items-center justify-between px-2">
-                <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--pq-text-faint)]">
+                <span className="text-pq-xs font-medium text-[var(--pq-text-faint)]">
                   {l('文件夹', 'Folders')}
                 </span>
                 <button
                   type="button"
                   onClick={() => startCreateFolder(null)}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--pq-text-faint)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                   title={l('新建一级分类', 'New folder')}
                   aria-label={l('新建一级分类', 'New folder')}
                 >
@@ -1450,7 +1553,7 @@ export function NotesWorkspace() {
                   notesByFolder={notesByFolder}
                   activeFolderId={activeFolderId}
                   activeNoteId={activeNote?.id ?? null}
-                  expandedFolderIds={expandedFolderIds}
+                  expandedFolderIds={effectiveExpandedFolderIds}
                   noteCounts={folderNoteCounts}
                   draggingNoteId={draggingNoteId}
                   dragOverFolderId={dragOverFolderId}
@@ -1481,7 +1584,7 @@ export function NotesWorkspace() {
                 <button
                   type="button"
                   onClick={() => startCreateFolder(null)}
-                  className="flex h-9 w-full items-center gap-2 rounded-lg border border-dashed border-[var(--pq-border)] px-2 text-left text-xs text-[var(--pq-text-faint)] transition hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text-muted)]"
+                  className="flex h-9 w-full items-center gap-2 rounded-[var(--pq-radius-md)] border border-dashed border-[var(--pq-border)] px-2 text-left text-xs text-[var(--pq-text-faint)] transition hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text-muted)]"
                 >
                   <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.8} />
                   <span className="truncate">{l('新建分类', 'New folder')}</span>
@@ -1585,7 +1688,7 @@ export function NotesWorkspace() {
 
       {isCompactNotes && !isStandaloneNoteTab && leftDrawerOpen ? (
         <div
-          className="absolute inset-0 z-40 flex bg-black/30 backdrop-blur-[2px]"
+          className="absolute inset-0 z-40 flex bg-black/30"
           onClick={() => setLeftDrawerOpen(false)}
         >
           <div
@@ -1599,7 +1702,7 @@ export function NotesWorkspace() {
 
       {!isWideNotes && rightDrawerOpen ? (
         <div
-          className="absolute inset-0 z-40 flex justify-end bg-black/30 backdrop-blur-[2px]"
+          className="absolute inset-0 z-40 flex justify-end bg-black/30"
           onClick={() => setRightDrawerOpen(false)}
         >
           <div
@@ -1639,6 +1742,61 @@ export function NotesWorkspace() {
         onClose={() => setPendingDeleteFolder(null)}
         onConfirm={confirmDeleteFolder}
       />
+
+      <LibraryConfirmDialog
+        open={pendingDeleteNote !== null}
+        title={pendingDeleteNote ? l(`删除笔记“${pendingDeleteNote.title || '未命名笔记'}”？`, `Delete "${pendingDeleteNote.title || 'Untitled Note'}"?`) : ''}
+        description={l('删除后可在 7 秒内撤销恢复。', 'You can undo within 7 seconds to restore it.')}
+        confirmLabel={l('删除', 'Delete')}
+        cancelLabel={l('取消', 'Cancel')}
+        danger
+        allowDontAskAgain={false}
+        onClose={() => setPendingDeleteNote(null)}
+        onConfirm={() => {
+          const target = pendingDeleteNote;
+          setPendingDeleteNote(null);
+          if (!target) return;
+          void deleteWorkspaceNote(target.id).then(() => {
+            showUndoBanner(
+              l(`已删除笔记“${target.title || '未命名笔记'}”`, `Deleted "${target.title || 'Untitled Note'}"`),
+              async () => {
+                const restored = await restoreNote(target.id);
+                await loadNotes();
+                await refreshTags();
+                if (restored) {
+                  setActiveNoteId(restored.id);
+                }
+              },
+            );
+          });
+        }}
+      />
+
+      {undoBanner ? (
+        <div className="pq-fade-in absolute bottom-3 left-1/2 z-50 inline-flex -translate-x-1/2 items-center gap-2 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-elevated)] px-3 py-2 text-pq-sm text-[var(--pq-text)] shadow-[var(--pq-shadow-popover)]">
+          <span>{undoBanner.message}</span>
+          <button
+            type="button"
+            onClick={() => {
+              const runUndo = undoBanner.onUndo;
+              dismissUndoBanner();
+              void runUndo();
+            }}
+            className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-2 text-pq-xs font-medium text-[var(--pq-accent)] transition-colors hover:bg-[var(--pq-accent-bg)]"
+          >
+            <RotateCcw className="h-3 w-3" strokeWidth={1.8} />
+            {l('撤销', 'Undo')}
+          </button>
+          <button
+            type="button"
+            onClick={dismissUndoBanner}
+            aria-label={l('关闭提示', 'Dismiss')}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+          >
+            <X className="h-3 w-3" strokeWidth={1.8} />
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

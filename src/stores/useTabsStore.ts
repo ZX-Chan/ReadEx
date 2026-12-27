@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { resolveFallbackTabIdAfterClose } from './tabStateHelpers';
 
 export type AppTabType = 'library' | 'reader' | 'agent' | 'notes' | 'note' | 'review' | 'graph';
 
@@ -314,8 +315,10 @@ export const useTabsStore = create<TabsState>()((set, get) => ({
     }
 
     const nextTabs = tabs.filter((tab) => tab.id !== tabId);
-    const fallbackTab = nextTabs[Math.max(closingIndex - 1, 0)] ?? createHomeTab();
-    const nextActiveTabId = activeTabId === tabId ? fallbackTab.id : activeTabId;
+    const nextActiveTabId =
+      activeTabId === tabId
+        ? resolveFallbackTabIdAfterClose(tabs, tabId, HOME_TAB_ID)
+        : activeTabId;
     const currentSplitTabId = get().splitTabId;
     const nextSplitTabId =
       currentSplitTabId === tabId || currentSplitTabId === nextActiveTabId

@@ -7,7 +7,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { FilePlus2 } from 'lucide-react';
+import { FilePlus2, MessageSquareText, X } from 'lucide-react';
 import {
   AnnotationEditorType,
   AnnotationMode,
@@ -151,7 +151,12 @@ interface PdfViewerProps {
   hoveredBlockId: string | null;
   aiLinkedBlockIds?: string[];
   aiLinkedHoverTarget?: QaSourceHoverTarget | null;
+  aiLinkMode?: 'hover' | 'pinned' | null;
+  aiPinnedLabel?: string;
+  aiPinnedMessageId?: string;
   aiLinkedJumpSignal?: number;
+  onClearAiPinnedTarget?: () => void;
+  onJumpBackToBuddy?: (messageId?: string, sessionId?: string) => void;
   activeHighlight: PdfHighlightTarget | null;
   highlightScrollSignal?: number;
   selectedAnnotationId?: string | null;
@@ -245,7 +250,12 @@ function PdfViewer({
   hoveredBlockId,
   aiLinkedBlockIds,
   aiLinkedHoverTarget = null,
+  aiLinkMode = null,
+  aiPinnedLabel,
+  aiPinnedMessageId,
   aiLinkedJumpSignal = 0,
+  onClearAiPinnedTarget,
+  onJumpBackToBuddy,
   activeHighlight,
   highlightScrollSignal = 0,
   selectedAnnotationId = null,
@@ -1806,6 +1816,7 @@ function PdfViewer({
     let handleScaleChanging: ((event: { scale?: number }) => void) | null = null;
     let handlePageRender: ((event: { source?: { canvas?: HTMLCanvasElement; zoomLayer?: HTMLElement } }) => void) | null = null;
     let handlePageRendered: ((event: { source?: { canvas?: HTMLCanvasElement }; cssTransform?: boolean }) => void) | null = null;
+    let handleTextLayerRendered: (() => void) | null = null;
     let handleAnnotationEditorUiManager: ((event: { uiManager?: unknown }) => void) | null = null;
     let handleEditorStatesChanged:
       | ((event: { details?: { hasSelectedEditor?: boolean } }) => void)
@@ -1906,6 +1917,16 @@ function PdfViewer({
           }
         };
 
+        handleTextLayerRendered = () => {
+          if (!hasActiveAiLinkRef.current || aiTextLayerRafRef.current !== null) {
+            return;
+          }
+          aiTextLayerRafRef.current = window.requestAnimationFrame(() => {
+            aiTextLayerRafRef.current = null;
+            setAiTextLayerTick((prev) => prev + 1);
+          });
+        };
+
         handleUpdateFindMatchesCount = (event) => {
           if (!findQueryRef.current.trim()) {
             return;
@@ -1940,6 +1961,7 @@ function PdfViewer({
         eventBus.on('scalechanging', handleScaleChanging);
         eventBus.on('pagerender', handlePageRender);
         eventBus.on('pagerendered', handlePageRendered);
+        eventBus.on('textlayerrendered', handleTextLayerRendered);
         eventBus.on('updatefindmatchescount', handleUpdateFindMatchesCount);
         eventBus.on('updatefindcontrolstate', handleUpdateFindControlState);
 
@@ -2005,6 +2027,13 @@ function PdfViewer({
       }
       if (eventBus && handlePageRendered) {
         eventBus.off('pagerendered', handlePageRendered);
+      }
+      if (eventBus && handleTextLayerRendered) {
+        eventBus.off('textlayerrendered', handleTextLayerRendered);
+      }
+      if (aiTextLayerRafRef.current !== null) {
+        window.cancelAnimationFrame(aiTextLayerRafRef.current);
+        aiTextLayerRafRef.current = null;
       }
       if (eventBus && handlePageRender) {
         eventBus.off('pagerender', handlePageRender);
@@ -3094,13 +3123,46 @@ function PdfViewer({
       if (!activeRef.current || !pdfDocumentRef.current) {
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
-        const target = event.target instanceof HTMLElement ? event.target : null;
-        if (target?.closest('[role="dialog"]')) {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.closest('[role="dialog"]')) {
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === 'f') {
+          event.preventDefault();
+          handleOpenFind();
           return;
         }
-        event.preventDefault();
-        handleOpenFind();
+        const isEditingText = Boolean(
+          target &&
+            (target.tagName === 'INPUT' ||
+              target.tagName === 'TEXTAREA' ||
+              target.tagName === 'SELECT' ||
+              target.isContentEditable),
+        );
+        if (!isEditingText && (key === '=' || key === '+')) {
+          event.preventDefault();
+          scaleModeRef.current = 'custom';
+          setScaleMode('custom');
+          pdfViewerRef.current?.increaseScale?.();
+          return;
+        }
+        if (!isEditingText && (key === '-' || key === '_')) {
+          event.preventDefault();
+          scaleModeRef.current = 'custom';
+          setScaleMode('custom');
+          pdfViewerRef.current?.decreaseScale?.();
+          return;
+        }
+        if (!isEditingText && key === '0') {
+          event.preventDefault();
+          scaleModeRef.current = 'page-width';
+          setScaleMode('page-width');
+          if (pdfViewerRef.current) {
+            pdfViewerRef.current.currentScaleValue = 'page-width';
+          }
+        }
       }
     };
 
@@ -3109,8 +3171,44 @@ function PdfViewer({
   }, [handleOpenFind]);
 
   const lastHandledAiJumpSignalRef = useRef(0);
+  const hasActiveAiLinkRef = useRef(false);
+  const aiTextLayerRafRef = useRef<number | null>(null);
+  const [aiTextLayerTick, setAiTextLayerTick] = useState(0);
+  const [aiMatchInfo, setAiMatchInfo] = useState<{
+    status: 'matched' | 'page-only' | 'pending';
+    pageNumber?: number;
+    pageOffset?: number;
+  } | null>(null);
 
-  // Softly highlight matching PDF textLayer leaf spans when hovering AI answers on raw PDFs without MinerU block matches.
+  hasActiveAiLinkRef.current = Boolean(aiLinkedHoverTarget);
+
+  const updateAiMatchInfo = useCallback(
+    (
+      next: {
+        status: 'matched' | 'page-only' | 'pending';
+        pageNumber?: number;
+        pageOffset?: number;
+      } | null,
+    ) => {
+      setAiMatchInfo((current) => {
+        if (!current && !next) return current;
+        if (
+          current &&
+          next &&
+          current.status === next.status &&
+          current.pageNumber === next.pageNumber &&
+          current.pageOffset === next.pageOffset
+        ) {
+          return current;
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  // Highlight matching PDF textLayer leaf spans for hovered or pinned Buddy links,
+  // re-running automatically when PDF.js lazily renders additional text layers.
   useEffect(() => {
     const viewerEl = viewerRef.current;
     if (!viewerEl) {
@@ -3118,15 +3216,31 @@ function PdfViewer({
     }
 
     const highlightedSpans: HTMLElement[] = [];
+    let retryTimer: number | null = null;
     const clearHighlights = () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
       for (const span of highlightedSpans) {
-        span.classList.remove('pq-ai-hover-highlight');
+        span.classList.remove('pq-ai-hover-highlight', 'pq-ai-pinned-highlight');
+        delete span.dataset.pqAiLinked;
       }
       highlightedSpans.length = 0;
     };
 
-    if (!aiLinkedHoverTarget || (aiLinkedBlockIds && aiLinkedBlockIds.length > 0)) {
-      return undefined;
+    if (!aiLinkedHoverTarget) {
+      updateAiMatchInfo(null);
+      return clearHighlights;
+    }
+
+    if (aiLinkedBlockIds && aiLinkedBlockIds.length > 0) {
+      updateAiMatchInfo({
+        status: 'matched',
+        pageNumber: aiLinkedHoverTarget.pageNumber,
+        pageOffset: 0,
+      });
+      return clearHighlights;
     }
 
     const pageEls = Array.from(viewerEl.querySelectorAll<HTMLElement>('.page[data-page-number]'));
@@ -3165,17 +3279,30 @@ function PdfViewer({
       });
     }
 
-    const matched = matchPdfTextSpansForQaTarget(matcherInputs, aiLinkedHoverTarget);
+    const targetPageRendered =
+      !aiLinkedHoverTarget.pageNumber || pageSpansByNumber.has(aiLinkedHoverTarget.pageNumber);
+
+    const matched = matchPdfTextSpansForQaTarget(matcherInputs, aiLinkedHoverTarget, {
+      allowPageFallback: targetPageRendered,
+    });
     if (matched) {
       const targetSpans = pageSpansByNumber.get(matched.pageNumber) ?? [];
       const matchedElements = matched.spanIndexes
         .map((idx) => targetSpans[idx])
         .filter((el): el is HTMLElement => Boolean(el));
+      const highlightClass =
+        aiLinkMode === 'pinned' ? 'pq-ai-pinned-highlight' : 'pq-ai-hover-highlight';
 
       for (const span of matchedElements) {
-        span.classList.add('pq-ai-hover-highlight');
+        span.classList.add(highlightClass);
+        span.dataset.pqAiLinked = 'true';
         highlightedSpans.push(span);
       }
+      updateAiMatchInfo({
+        status: 'matched',
+        pageNumber: matched.pageNumber,
+        pageOffset: matched.pageOffset ?? 0,
+      });
       if (
         matchedElements.length > 0 &&
         aiLinkedJumpSignal > 0 &&
@@ -3188,10 +3315,33 @@ function PdfViewer({
           inline: 'nearest',
         });
       }
+    } else if (!targetPageRendered) {
+      updateAiMatchInfo({
+        status: 'pending',
+        pageNumber: aiLinkedHoverTarget.pageNumber,
+      });
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        setAiTextLayerTick((prev) => prev + 1);
+      }, 220);
+    } else {
+      updateAiMatchInfo({
+        status: 'page-only',
+        pageNumber: aiLinkedHoverTarget.pageNumber,
+      });
     }
 
     return clearHighlights;
-  }, [aiLinkedBlockIds, aiLinkedHoverTarget, aiLinkedJumpSignal, pageHosts, smoothScroll]);
+  }, [
+    aiLinkMode,
+    aiLinkedBlockIds,
+    aiLinkedHoverTarget,
+    aiLinkedJumpSignal,
+    aiTextLayerTick,
+    pageHosts,
+    smoothScroll,
+    updateAiMatchInfo,
+  ]);
 
   if (!source) {
     return (
@@ -3328,6 +3478,57 @@ function PdfViewer({
         />
 
         <div className="relative min-h-0 flex-1">
+          {aiLinkMode === 'pinned' && aiLinkedHoverTarget ? (
+            <div className="pq-fade-in absolute left-1/2 top-2.5 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-[var(--pq-radius-md)] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-elevated)] px-2.5 py-1 text-pq-xs text-[var(--pq-text)] shadow-[var(--pq-shadow-popover)]">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--pq-accent)]" />
+              <span className="whitespace-nowrap font-medium">
+                {(() => {
+                  const displayPage = aiMatchInfo?.pageNumber ?? aiLinkedHoverTarget.pageNumber;
+                  const base = displayPage
+                    ? l(`Buddy 对应 · 第 ${displayPage} 页`, `Buddy link · p.${displayPage}`)
+                    : l('Buddy 对应', 'Buddy link');
+                  if (aiPinnedLabel && !aiPinnedLabel.startsWith('p.')) {
+                    return `${base} · ${aiPinnedLabel}`;
+                  }
+                  return base;
+                })()}
+              </span>
+              {aiMatchInfo?.status === 'matched' && aiMatchInfo.pageOffset ? (
+                <span className="whitespace-nowrap rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-1 py-0 text-[var(--pq-accent)]">
+                  {l('已校准', 'Adjusted')}
+                </span>
+              ) : aiMatchInfo?.status === 'page-only' ? (
+                <span className="whitespace-nowrap text-[var(--pq-text-faint)]">
+                  {l('仅定位到页', 'Page only')}
+                </span>
+              ) : aiMatchInfo?.status === 'pending' ? (
+                <span className="whitespace-nowrap text-[var(--pq-text-faint)]">
+                  {l('定位中…', 'Locating…')}
+                </span>
+              ) : null}
+              {onJumpBackToBuddy ? (
+                <button
+                  type="button"
+                  onClick={() => onJumpBackToBuddy(aiPinnedMessageId)}
+                  className="ml-0.5 inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-1.5 font-medium text-[var(--pq-accent)] transition-colors hover:bg-[var(--pq-accent-bg)]"
+                >
+                  <MessageSquareText className="h-3 w-3" strokeWidth={1.8} />
+                  <span>{l('回到对话', 'Reply')}</span>
+                </button>
+              ) : null}
+              {onClearAiPinnedTarget ? (
+                <button
+                  type="button"
+                  onClick={onClearAiPinnedTarget}
+                  aria-label={l('清除对应高亮', 'Clear Buddy link')}
+                  title={l('清除对应高亮 (Esc)', 'Clear link (Esc)')}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                >
+                  <X className="h-3 w-3" strokeWidth={1.9} />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <PdfFindBar
             open={findBarOpen}
             query={findQuery}
@@ -3345,8 +3546,8 @@ function PdfViewer({
             l={l}
           />
           {loading ? (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[rgba(241,245,249,0.72)] backdrop-blur-sm dark:bg-[rgba(15,23,42,0.72)]">
-            <div className="inline-flex items-center rounded-full border border-white/70 bg-white/92 px-4 py-2 text-sm text-slate-600 shadow-[0_14px_34px_rgba(15,23,42,0.08)] dark:border-white/10 dark:bg-[var(--pq-surface-1)] dark:text-[var(--pq-text-muted)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.24)]">
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--pq-surface-1-translucent)]">
+            <div className="inline-flex items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-4 py-2 text-pq-base text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-popover)]">
               {l('Loading PDF...', 'Loading PDF...')}
             </div>
           </div>
@@ -3368,6 +3569,15 @@ function PdfViewer({
           }}
           onMouseUp={active ? () => scheduleSelectionCommit() : undefined}
           onKeyUp={active ? () => scheduleSelectionCommit() : undefined}
+          onClick={(event) => {
+            if (!onJumpBackToBuddy) return;
+            const sel = window.getSelection();
+            if (sel && !sel.isCollapsed) return;
+            const hit = (event.target as HTMLElement | null)?.closest('[data-pq-ai-linked="true"]');
+            if (hit) {
+              onJumpBackToBuddy(aiPinnedMessageId);
+            }
+          }}
         >
           <div ref={viewerRef} className="pdfViewer" />
 
@@ -3477,6 +3687,14 @@ function PdfViewer({
             onAnnotationDelete(id);
             setOpenAnnotation(null);
           }}
+          onJumpToBuddyMessage={
+            onJumpBackToBuddy
+              ? (messageId, sessionId) => {
+                  setOpenAnnotation(null);
+                  onJumpBackToBuddy(messageId, sessionId);
+                }
+              : undefined
+          }
           onClose={() => setOpenAnnotation(null)}
         />
       ) : null}
@@ -3504,10 +3722,10 @@ function PdfViewer({
                 left: `${crossRefPreview.left}px`,
                 transform: crossRefPreview.preferAbove ? 'translateY(-100%)' : undefined,
               }}
-              className="pq-popover-in fixed z-[9995] w-[320px] max-w-[calc(100vw-24px)] rounded-[10px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-3 text-left shadow-[var(--pq-shadow-dialog)]"
+              className="pq-popover-in fixed z-[9995] w-[320px] max-w-[calc(100vw-24px)] rounded-[var(--pq-radius-lg)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-3 text-left shadow-[var(--pq-shadow-dialog)]"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center rounded-[5px] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--pq-accent)]">
+                <span className="inline-flex items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-1.5 py-0.5 text-pq-xs font-semibold text-[var(--pq-accent)]">
                   {crossRefPreview.target.title}
                 </span>
                 <button
@@ -3517,7 +3735,7 @@ function PdfViewer({
                     setCrossRefPreview(null);
                     crossRefLastKeyRef.current = '';
                   }}
-                  className="rounded-[5px] px-2 py-0.5 text-[11px] font-medium text-[var(--pq-accent)] transition hover:bg-[var(--pq-accent-soft)]"
+                  className="rounded-[var(--pq-radius-sm)] px-2 py-0.5 text-pq-xs font-medium text-[var(--pq-accent)] transition hover:bg-[var(--pq-accent-soft)]"
                 >
                   {l('跳转到此页', 'Jump to page')}
                 </button>
@@ -3526,10 +3744,10 @@ function PdfViewer({
                 <img
                   src={crossRefPreview.target.imageUrl}
                   alt={crossRefPreview.target.title}
-                  className="mt-2 max-h-36 w-full rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] object-contain"
+                  className="mt-2 max-h-36 w-full rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] object-contain"
                 />
               ) : null}
-              <p className="mt-2 line-clamp-5 text-[12px] leading-[1.55] text-[var(--pq-text-muted)]">
+              <p className="mt-2 line-clamp-5 text-pq-sm leading-[1.55] text-[var(--pq-text-muted)]">
                 {crossRefPreview.target.snippet}
               </p>
             </div>,

@@ -129,7 +129,7 @@ export function TimelineView({
       {/* Sub-toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-4 py-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5">
+          <div className="inline-flex items-center rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5">
             {(
               [
                 { id: 'category' as TimelineGrouping, zh: '主题文件夹泳道', en: 'Topic Lanes' },
@@ -142,7 +142,7 @@ export function TimelineView({
                 type="button"
                 onClick={() => setGrouping(opt.id)}
                 className={cn(
-                  'h-6 rounded-[5px] px-2.5 text-[11.5px] font-medium transition-colors',
+                  'h-6 rounded-[var(--pq-radius-sm)] px-2.5 text-pq-sm font-medium transition-colors',
                   grouping === opt.id
                     ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-sm)]'
                     : 'bg-transparent text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
@@ -159,7 +159,7 @@ export function TimelineView({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={l('筛选标题、作者、标签…', 'Filter title, author, tag…')}
-              className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+              className="min-w-0 flex-1 bg-transparent text-pq-sm text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
             />
             {search ? (
               <button
@@ -173,7 +173,7 @@ export function TimelineView({
           </label>
         </div>
 
-        <div className="flex items-center gap-2.5 text-[11.5px] text-[var(--pq-text-faint)]">
+        <div className="flex items-center gap-2.5 text-pq-sm text-[var(--pq-text-faint)]">
           <span className="tabular-nums">
             {l(
               `${timeline.totalPapers} 篇文献 · ${timeline.lanes.length} 条泳道 · ${timeline.years.length} 个年份`,
@@ -183,7 +183,7 @@ export function TimelineView({
           <button
             type="button"
             onClick={() => setCompact((v) => !v)}
-            className="pq-button h-7 px-2.5 text-[11.5px]"
+            className="pq-button h-7 px-2.5 text-pq-sm"
           >
             {compact ? l('标准视图', 'Standard') : l('紧凑视图', 'Compact')}
           </button>
@@ -194,7 +194,7 @@ export function TimelineView({
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {timeline.totalPapers === 0 ? (
           <div className="flex flex-1 items-center justify-center p-6">
-            <div className="rounded-[10px] border border-dashed border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-6 py-8 text-center text-[12.5px] text-[var(--pq-text-muted)]">
+            <div className="rounded-[var(--pq-radius-lg)] border border-dashed border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-6 py-8 text-center text-pq-base text-[var(--pq-text-muted)]">
               {search
                 ? l('没有匹配当前筛选条件的文献。', 'No papers match the current filter.')
                 : l('文库暂无文献，导入 PDF 后即可自动生成研究脉络时间轴。', 'No papers yet. Import PDFs to build your research timeline.')}
@@ -209,8 +209,8 @@ export function TimelineView({
               }}
             >
               {/* Sticky Year Header */}
-              <div className="sticky top-0 z-20 flex border-b border-[var(--pq-border)] bg-[var(--pq-surface-1)]/95 backdrop-blur-sm">
-                <div className="sticky left-0 z-30 flex w-[192px] shrink-0 items-center gap-1.5 border-r border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-3.5 py-2.5 text-[11.5px] font-semibold text-[var(--pq-text-muted)]">
+              <div className="sticky top-0 z-20 flex border-b border-[var(--pq-border)] bg-[var(--pq-surface-1-translucent)]">
+                <div className="sticky left-0 z-30 flex w-[192px] shrink-0 items-center gap-1.5 border-r border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-3.5 py-2.5 text-pq-sm font-semibold text-[var(--pq-text-muted)]">
                   <GitBranch className="h-3.5 w-3.5 text-[var(--pq-accent)]" />
                   <span>{l('主题 / 方法泳道', 'Research Tracks')}</span>
                 </div>
@@ -221,14 +221,14 @@ export function TimelineView({
                     className="flex shrink-0 items-center justify-between border-r border-[var(--pq-border-subtle)] px-3 py-2.5"
                   >
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[13px] font-semibold tabular-nums text-[var(--pq-text)]">
+                      <span className="text-pq-base font-semibold tabular-nums text-[var(--pq-text)]">
                         {yearKey}
                       </span>
                       {idx < timeline.years.length - 1 ? (
-                        <span className="text-[10px] text-[var(--pq-text-quaternary)]">→</span>
+                        <span className="text-pq-xs text-[var(--pq-text-quaternary)]">→</span>
                       ) : null}
                     </div>
-                    <span className="rounded-full bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--pq-text-faint)]">
+                    <span className="rounded-full bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-pq-xs font-medium tabular-nums text-[var(--pq-text-faint)]">
                       {timeline.yearCounts[yearKey] ?? 0}
                     </span>
                   </div>
@@ -247,10 +247,10 @@ export function TimelineView({
                           style={{ backgroundColor: lane.color }}
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="line-clamp-2 text-[12.5px] font-semibold leading-[1.35] text-[var(--pq-text)]">
+                          <div className="line-clamp-2 text-pq-base font-semibold leading-[1.35] text-[var(--pq-text)]">
                             {lane.name}
                           </div>
-                          <div className="mt-1 text-[11px] tabular-nums text-[var(--pq-text-faint)]">
+                          <div className="mt-1 text-pq-xs tabular-nums text-[var(--pq-text-faint)]">
                             {l(`${lane.totalCount} 篇文献`, `${lane.totalCount} papers`)}
                           </div>
                         </div>
@@ -291,7 +291,7 @@ export function TimelineView({
                                 onMouseEnter={() => setHoveredPaperId(item.paper.id)}
                                 onMouseLeave={() => setHoveredPaperId((cur) => (cur === item.paper.id ? null : cur))}
                                 className={cn(
-                                  'group relative flex w-full flex-col rounded-[9px] border bg-[var(--pq-surface-1)] text-left transition-all duration-150',
+                                  'group relative flex w-full flex-col rounded-[var(--pq-radius-md)] border bg-[var(--pq-surface-1)] text-left transition-colors duration-150',
                                   compact ? 'px-2.5 py-2' : 'px-3 py-2.5',
                                   isSelected
                                     ? 'border-[var(--pq-accent)] ring-2 ring-[var(--pq-accent-ring)] shadow-[var(--pq-shadow-float)]'
@@ -312,14 +312,14 @@ export function TimelineView({
                                 {/* Top badges row */}
                                 <div className="flex flex-wrap items-center gap-1">
                                   {item.venueBadge.venue ? (
-                                    <span className="max-w-[116px] truncate rounded-[4px] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--pq-text-muted)]">
+                                    <span className="max-w-[116px] truncate rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-pq-xs font-medium text-[var(--pq-text-muted)]">
                                       {item.venueBadge.venue}
                                     </span>
                                   ) : null}
                                   {item.venueBadge.ccfTier ? (
                                     <span
                                       className={cn(
-                                        'inline-flex items-center rounded-[4px] border px-1 py-0.5 text-[9.5px] font-semibold leading-none',
+                                        'inline-flex items-center rounded-[var(--pq-radius-sm)] border px-1 py-0.5 text-pq-xs font-semibold leading-none',
                                         ccfBadgeClassName(item.venueBadge.ccfTier),
                                       )}
                                     >
@@ -329,7 +329,7 @@ export function TimelineView({
                                   {connInfo ? (
                                     <span
                                       className={cn(
-                                        'ml-auto rounded-[4px] px-1 py-0.5 text-[9.5px] font-medium',
+                                        'ml-auto rounded-[var(--pq-radius-sm)] px-1 py-0.5 text-pq-xs font-medium',
                                         connInfo.role === 'predecessor'
                                           ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
                                           : connInfo.role === 'successor'
@@ -350,14 +350,14 @@ export function TimelineView({
                                 <div
                                   className={cn(
                                     'mt-1.5 font-medium leading-[1.38] text-[var(--pq-text)]',
-                                    compact ? 'line-clamp-2 text-[11.5px]' : 'line-clamp-2 text-[12px]',
+                                    compact ? 'line-clamp-2 text-pq-sm' : 'line-clamp-2 text-pq-sm',
                                   )}
                                 >
                                   {item.paper.title}
                                 </div>
 
                                 {/* Footer metadata */}
-                                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] text-[var(--pq-text-faint)]">
+                                <div className="mt-1.5 flex items-center justify-between gap-2 text-pq-xs text-[var(--pq-text-faint)]">
                                   <span className="min-w-0 flex-1 truncate">
                                     {firstAuthor || l('未知作者', 'Unknown author')}
                                   </span>
@@ -391,18 +391,18 @@ export function TimelineView({
                     className="h-2 w-2 rounded-full"
                     style={{ backgroundColor: selectedItem.laneColor }}
                   />
-                  <span className="text-[11px] font-medium text-[var(--pq-text-muted)]">
+                  <span className="text-pq-xs font-medium text-[var(--pq-text-muted)]">
                     {selectedItem.laneName}
                   </span>
                   {selectedItem.venueBadge.year ? (
-                    <span className="rounded-[4px] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--pq-text)]">
+                    <span className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-pq-xs font-semibold tabular-nums text-[var(--pq-text)]">
                       {selectedItem.venueBadge.year}
                     </span>
                   ) : null}
                   {selectedItem.venueBadge.ccfTier ? (
                     <span
                       className={cn(
-                        'rounded-[4px] border px-1.5 py-0.5 text-[10px] font-semibold',
+                        'rounded-[var(--pq-radius-sm)] border px-1.5 py-0.5 text-pq-xs font-semibold',
                         ccfBadgeClassName(selectedItem.venueBadge.ccfTier),
                       )}
                     >
@@ -410,11 +410,11 @@ export function TimelineView({
                     </span>
                   ) : null}
                 </div>
-                <h3 className="mt-1.5 text-[13.5px] font-semibold leading-[1.4] text-[var(--pq-text)]">
+                <h3 className="mt-1.5 text-pq-base font-semibold leading-[1.4] text-[var(--pq-text)]">
                   {selectedItem.paper.title}
                 </h3>
                 {selectedItem.paper.publication ? (
-                  <div className="mt-1 text-[11.5px] text-[var(--pq-text-muted)]">
+                  <div className="mt-1 text-pq-sm text-[var(--pq-text-muted)]">
                     {selectedItem.paper.publication}
                   </div>
                 ) : null}
@@ -434,7 +434,7 @@ export function TimelineView({
               <button
                 type="button"
                 onClick={() => onOpenPaper(selectedItem.paper.id)}
-                className="pq-button-primary h-7.5 justify-center gap-1.5 px-2 text-[11.5px]"
+                className="pq-button-primary h-7 justify-center gap-1.5 px-2 text-pq-sm"
               >
                 <BookOpen className="h-3.5 w-3.5" />
                 <span>{l('阅读器打开', 'Open Reader')}</span>
@@ -442,7 +442,7 @@ export function TimelineView({
               <button
                 type="button"
                 onClick={() => onSplitPaper(selectedItem.paper.id)}
-                className="pq-button h-7.5 justify-center gap-1.5 px-2 text-[11.5px]"
+                className="pq-button h-7 justify-center gap-1.5 px-2 text-pq-sm"
               >
                 <Columns2 className="h-3.5 w-3.5" />
                 <span>{l('双论文分屏', 'Split Compare')}</span>
@@ -450,7 +450,7 @@ export function TimelineView({
               <button
                 type="button"
                 onClick={() => onLocateInGraph(selectedItem.paper.id)}
-                className="pq-button h-7.5 justify-center gap-1.5 px-2 text-[11.5px]"
+                className="pq-button h-7 justify-center gap-1.5 px-2 text-pq-sm"
               >
                 <Network className="h-3.5 w-3.5" />
                 <span>{l('图谱定位', 'Locate in Graph')}</span>
@@ -458,7 +458,7 @@ export function TimelineView({
               <button
                 type="button"
                 onClick={() => onAddToMatrix(selectedItem.paper.id)}
-                className="pq-button h-7.5 justify-center gap-1.5 px-2 text-[11.5px]"
+                className="pq-button h-7 justify-center gap-1.5 px-2 text-pq-sm"
               >
                 <Table2 className="h-3.5 w-3.5" />
                 <span>{l('加入对比矩阵', 'Add to Matrix')}</span>
@@ -469,10 +469,10 @@ export function TimelineView({
               {/* Authors */}
               {selectedItem.paper.authors?.length ? (
                 <div>
-                  <div className="text-[11px] font-medium text-[var(--pq-text-faint)]">
+                  <div className="text-pq-xs font-medium text-[var(--pq-text-faint)]">
                     {l('作者', 'Authors')}
                   </div>
-                  <div className="mt-1 text-[12px] leading-[1.45] text-[var(--pq-text-muted)]">
+                  <div className="mt-1 text-pq-sm leading-[1.45] text-[var(--pq-text-muted)]">
                     {selectedItem.paper.authors.map((a) => a.name).join(', ')}
                   </div>
                 </div>
@@ -481,7 +481,7 @@ export function TimelineView({
               {/* Summary / Abstract */}
               {selectedItem.paper.aiSummary || selectedItem.paper.abstractText ? (
                 <div>
-                  <div className="flex items-center gap-1 text-[11px] font-medium text-[var(--pq-text-faint)]">
+                  <div className="flex items-center gap-1 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                     <Sparkles className="h-3 w-3 text-[var(--pq-accent)]" />
                     <span>
                       {selectedItem.paper.aiSummary
@@ -489,7 +489,7 @@ export function TimelineView({
                         : l('摘要', 'Abstract')}
                     </span>
                   </div>
-                  <p className="mt-1 text-[12px] leading-[1.55] text-[var(--pq-text-muted)]">
+                  <p className="mt-1 text-pq-sm leading-[1.55] text-[var(--pq-text-muted)]">
                     {shortenText(
                       selectedItem.paper.aiSummary || selectedItem.paper.abstractText || '',
                       340,
@@ -500,12 +500,12 @@ export function TimelineView({
 
               {/* Evolution links */}
               <div>
-                <div className="flex items-center justify-between text-[11px] font-medium text-[var(--pq-text-faint)]">
+                <div className="flex items-center justify-between text-pq-xs font-medium text-[var(--pq-text-faint)]">
                   <span>{l('演进关联文献', 'Evolutionary Links')}</span>
                   <span className="tabular-nums">{selectedRelatedItems.length}</span>
                 </div>
                 {selectedRelatedItems.length === 0 ? (
-                  <div className="mt-1.5 rounded-[7px] border border-dashed border-[var(--pq-border)] px-3 py-2.5 text-[11.5px] text-[var(--pq-text-faint)]">
+                  <div className="mt-1.5 rounded-[var(--pq-radius-md)] border border-dashed border-[var(--pq-border)] px-3 py-2.5 text-pq-sm text-[var(--pq-text-faint)]">
                     {l('暂未发现与其他库内文献的直接引用或主题连线。', 'No direct citation or topic links detected yet.')}
                   </div>
                 ) : (
@@ -515,12 +515,12 @@ export function TimelineView({
                         key={item.paper.id}
                         type="button"
                         onClick={() => setSelectedPaperId(item.paper.id)}
-                        className="flex w-full flex-col rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/70 px-2.5 py-2 text-left transition-colors hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)]"
+                        className="flex w-full flex-col rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 py-2 text-left transition-colors hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)]"
                       >
                         <div className="flex items-center gap-1.5">
                           <span
                             className={cn(
-                              'rounded-[4px] px-1.5 py-0.5 text-[9.5px] font-semibold',
+                              'rounded-[var(--pq-radius-sm)] px-1.5 py-0.5 text-pq-xs font-semibold',
                               role === 'predecessor'
                                 ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
                                 : role === 'successor'
@@ -535,20 +535,20 @@ export function TimelineView({
                                 : l('同脉络', 'Related')}
                           </span>
                           {item.venueBadge.year ? (
-                            <span className="text-[10.5px] tabular-nums text-[var(--pq-text-faint)]">
+                            <span className="text-pq-xs tabular-nums text-[var(--pq-text-faint)]">
                               {item.venueBadge.year}
                             </span>
                           ) : null}
                           {item.venueBadge.venue ? (
-                            <span className="truncate text-[10.5px] text-[var(--pq-text-faint)]">
+                            <span className="truncate text-pq-xs text-[var(--pq-text-faint)]">
                               {item.venueBadge.venue}
                             </span>
                           ) : null}
                         </div>
-                        <div className="mt-1 line-clamp-2 text-[12px] font-medium text-[var(--pq-text)]">
+                        <div className="mt-1 line-clamp-2 text-pq-sm font-medium text-[var(--pq-text)]">
                           {item.paper.title}
                         </div>
-                        <div className="mt-0.5 line-clamp-1 text-[10.5px] text-[var(--pq-text-muted)]">
+                        <div className="mt-0.5 line-clamp-1 text-pq-xs text-[var(--pq-text-muted)]">
                           {reasons.join(' · ')}
                         </div>
                       </button>

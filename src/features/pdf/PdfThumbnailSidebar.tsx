@@ -165,7 +165,7 @@ export const PdfThumbnailSidebar = memo(forwardRef<HTMLElement, PdfThumbnailSide
             : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, border-color 150ms ease, color 150ms ease',
         }}
         className={cn(
-          'absolute left-2.5 top-2.5 z-40 inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-soft)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
+          'absolute left-2.5 top-2.5 z-40 inline-flex h-7 w-7 items-center justify-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-soft)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
           !collapsed && 'border-transparent bg-transparent shadow-none',
         )}
         title={toggleLabel}
@@ -196,7 +196,7 @@ export const PdfThumbnailSidebar = memo(forwardRef<HTMLElement, PdfThumbnailSide
         )}
       >
         <div className="flex h-12 shrink-0 items-center border-b border-[var(--pq-border-subtle)] px-3">
-          <span className="text-[12px] font-medium text-[var(--pq-text-muted)]">
+          <span className="text-pq-sm font-medium text-[var(--pq-text-muted)]">
             {l('缩略图', 'Pages')}
           </span>
         </div>
@@ -217,13 +217,13 @@ export const PdfThumbnailSidebar = memo(forwardRef<HTMLElement, PdfThumbnailSide
                   tabIndex={collapsed ? -1 : 0}
                   onClick={() => onScrollToPage(pageIndex)}
                   className={cn(
-                    'w-full rounded-[6px] border p-1.5 text-left transition-colors',
+                    'w-full rounded-[var(--pq-radius-sm)] border p-1.5 text-left transition-colors',
                     isActivePage
                       ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
                       : 'border-[var(--pq-border-subtle)] bg-transparent hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)]',
                   )}
                 >
-                  <div className="overflow-hidden rounded-[4px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)]">
+                  <div className="overflow-hidden rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)]">
                     {thumbnailUrl ? (
                       <img
                         src={thumbnailUrl}
@@ -231,12 +231,12 @@ export const PdfThumbnailSidebar = memo(forwardRef<HTMLElement, PdfThumbnailSide
                         className="block h-auto w-full"
                       />
                     ) : (
-                      <div className="flex aspect-[0.74] w-full items-center justify-center text-[11px] text-[var(--pq-text-faint)]">
+                      <div className="flex aspect-[0.74] w-full items-center justify-center text-pq-xs text-[var(--pq-text-faint)]">
                         {pageIndex + 1}
                       </div>
                     )}
                   </div>
-                  <div className="mt-1 flex items-center justify-between text-[11px] tabular-nums text-[var(--pq-text-muted)]">
+                  <div className="mt-1 flex items-center justify-between text-pq-xs tabular-nums text-[var(--pq-text-muted)]">
                     <span>{pageIndex + 1}</span>
                     {isActivePage ? (
                       <span className="h-1.5 w-1.5 rounded-full bg-[var(--pq-accent)]" />
@@ -256,7 +256,7 @@ export const PdfThumbnailSidebar = memo(forwardRef<HTMLElement, PdfThumbnailSide
         >
           <span
             className={cn(
-              'w-[2px] rounded-full transition-all duration-150',
+              'w-[2px] rounded-full transition-colors duration-150',
               isResizing
                 ? 'h-full bg-[var(--pq-accent)]'
                 : 'h-10 bg-transparent group-hover/thumbresize:h-full group-hover/thumbresize:bg-[var(--pq-accent)]',

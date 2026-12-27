@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   AlertTriangle,
   Braces,
@@ -56,6 +57,7 @@ export function PlanDiffCard({
   onInspect: () => void;
 }) {
   const l = useLocaleText();
+  const [detailOpen, setDetailOpen] = useState(false);
 
   const isDelete = item.tool === 'delete-category' || Boolean(item.deleteCategoryId || item.deleteCategoryName);
 
@@ -76,10 +78,10 @@ export function PlanDiffCard({
           aria-pressed={approved}
           onClick={onToggle}
           className={[
-            'mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border transition-colors',
+            'mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors',
             approved
               ? isDelete
-                ? 'border-[var(--pq-danger)] bg-[var(--pq-danger)] text-white'
+                ? 'border-transparent bg-[var(--pq-danger-button-bg)] text-[var(--pq-danger-button-text)] hover:bg-[var(--pq-danger-button-bg-hover)]'
                 : 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
               : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-transparent',
           ].join(' ')}
@@ -88,22 +90,64 @@ export function PlanDiffCard({
         </button>
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
-            <div className="line-clamp-1 text-[12.5px] font-medium text-[var(--pq-text)]">
+            <div className="line-clamp-1 text-pq-base font-medium text-[var(--pq-text)]">
               {item.paperTitle}
             </div>
             <button
               type="button"
-              onClick={onInspect}
-              className="shrink-0 text-[11px] text-[var(--pq-text-faint)] hover:text-[var(--pq-accent)]"
+              onClick={() => {
+                setDetailOpen((prev) => !prev);
+                onInspect();
+              }}
+              className="shrink-0 text-pq-xs text-[var(--pq-text-faint)] hover:text-[var(--pq-accent)]"
             >
-              {l('详情', 'Details')}
+              {detailOpen ? l('收起', 'Hide') : l('详情', 'Details')}
             </button>
           </div>
-          <div className="mt-0.5 line-clamp-1 text-[11.5px] text-[var(--pq-text-muted)]">
-            {isDelete
-              ? l('删除分类文件夹', 'Delete category folder')
-              : item.after || item.description}
-          </div>
+          {isDelete ? (
+            <div className="mt-0.5 line-clamp-1 text-pq-sm text-[var(--pq-danger)]">
+              {l(`删除分类文件夹：${item.deleteCategoryName || item.deleteCategoryId || item.paperTitle}`, `Delete category: ${item.deleteCategoryName || item.deleteCategoryId || item.paperTitle}`)}
+            </div>
+          ) : item.before ? (
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-pq-sm">
+              <span className="max-w-full truncate text-[var(--pq-text-faint)] line-through">
+                {item.before}
+              </span>
+              <span className="text-[var(--pq-text-faint)]">→</span>
+              <span className="max-w-full truncate text-[var(--pq-text-muted)]">
+                {item.after || item.description}
+              </span>
+            </div>
+          ) : (
+            <div className="mt-0.5 line-clamp-1 text-pq-sm text-[var(--pq-text-muted)]">
+              {item.after || item.description}
+            </div>
+          )}
+          {detailOpen ? (
+            <div className="mt-2 space-y-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-2 py-1.5 text-pq-xs text-[var(--pq-text-muted)]">
+              {item.description ? (
+                <div className="whitespace-pre-wrap leading-4">{item.description}</div>
+              ) : null}
+              {item.before ? (
+                <div>
+                  <span className="font-medium text-[var(--pq-text-faint)]">{l('原值：', 'Before: ')}</span>
+                  <span className="break-words line-through">{item.before}</span>
+                </div>
+              ) : null}
+              {item.after ? (
+                <div>
+                  <span className="font-medium text-[var(--pq-text-faint)]">{l('新值：', 'After: ')}</span>
+                  <span className="break-words text-[var(--pq-text)]">{item.after}</span>
+                </div>
+              ) : null}
+              {item.metadataSource ? (
+                <div>
+                  <span className="font-medium text-[var(--pq-text-faint)]">{l('来源：', 'Source: ')}</span>
+                  <span>{item.metadataSource}</span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
     </article>
@@ -134,24 +178,24 @@ export function TraceTimeline({
             <button
               type="button"
               onClick={() => onToggleStep(stepKey)}
-              className="flex w-full items-start gap-2 rounded-[5px] px-1.5 py-1 text-left transition-colors hover:bg-[var(--pq-hover)]"
+              className="flex w-full items-start gap-2 rounded-[var(--pq-radius-sm)] px-1.5 py-1 text-left transition-colors hover:bg-[var(--pq-hover)]"
             >
               <span className={`mt-[3px] shrink-0 ${statusDotClass(step.status)}`}>
                 <StepStatusIcon status={step.status} />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
-                  <span className="truncate text-[12px] font-medium text-[var(--pq-text)]">
+                  <span className="truncate text-pq-sm font-medium text-[var(--pq-text)]">
                     {step.title}
                   </span>
                   {step.durationMs ? (
-                    <span className="shrink-0 text-[11px] tabular-nums text-[var(--pq-text-faint)]">
+                    <span className="shrink-0 text-pq-xs tabular-nums text-[var(--pq-text-faint)]">
                       {durationLabel(step.durationMs, locale)}
                     </span>
                   ) : null}
                 </span>
                 {step.summary ? (
-                  <span className="mt-0.5 line-clamp-1 block text-[11.5px] leading-4 text-[var(--pq-text-muted)]">
+                  <span className="mt-0.5 line-clamp-1 block text-pq-sm leading-4 text-[var(--pq-text-muted)]">
                     {step.summary}
                   </span>
                 ) : null}
@@ -164,7 +208,7 @@ export function TraceTimeline({
             </button>
 
             {expanded && step.detail ? (
-              <div className="ml-6 mt-0.5 rounded-[5px] bg-[var(--pq-surface-2)] px-2.5 py-1.5 text-[11.5px] leading-5 text-[var(--pq-text-muted)]">
+              <div className="ml-6 mt-0.5 rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] px-2.5 py-1.5 text-pq-sm leading-5 text-[var(--pq-text-muted)]">
                 {step.detail}
               </div>
             ) : null}
@@ -192,7 +236,7 @@ export function ToolCallCard({
   const locale = useAppLocale();
 
   return (
-    <section className="rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 py-2 text-[12px]">
+    <section className="rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 py-2 text-pq-sm">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className={`shrink-0 ${statusDotClass(toolCall.status)}`}>
@@ -201,17 +245,17 @@ export function ToolCallCard({
           <span className="truncate font-medium text-[var(--pq-text)]">
             {toolLabel(toolCall.tool, locale)}
           </span>
-          <span className="hidden truncate font-mono text-[11px] text-[var(--pq-text-faint)] sm:inline">
+          <span className="hidden truncate font-mono text-pq-xs text-[var(--pq-text-faint)] sm:inline">
             {toolCall.functionName}
           </span>
         </div>
-        <span className="shrink-0 text-[11px] tabular-nums text-[var(--pq-text-faint)]">
+        <span className="shrink-0 text-pq-xs tabular-nums text-[var(--pq-text-faint)]">
           {durationLabel(toolCall.durationMs, locale)}
         </span>
       </div>
 
       {(toolCall.parameterSummary || toolCall.resultSummary) ? (
-        <div className="mt-1.5 space-y-0.5 text-[11.5px] leading-5 text-[var(--pq-text-muted)]">
+        <div className="mt-1.5 space-y-0.5 text-pq-sm leading-5 text-[var(--pq-text-muted)]">
           {toolCall.parameterSummary ? (
             <div className="line-clamp-2">{toolCall.parameterSummary}</div>
           ) : null}
@@ -222,12 +266,12 @@ export function ToolCallCard({
       ) : null}
 
       {expanded ? (
-        <pre className="mt-2 max-h-52 overflow-auto rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2.5 font-mono text-[11px] leading-5 text-[var(--pq-text)]">
+        <pre className="mt-2 max-h-52 overflow-auto rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2.5 font-mono text-pq-xs leading-5 text-[var(--pq-text)]">
           {JSON.stringify(toolCall.rawParameters, null, 2)}
         </pre>
       ) : null}
 
-      <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-[var(--pq-text-faint)]">
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-pq-xs text-[var(--pq-text-faint)]">
         <button
           type="button"
           onClick={onToggle}

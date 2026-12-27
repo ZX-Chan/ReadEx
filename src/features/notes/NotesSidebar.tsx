@@ -333,7 +333,7 @@ export function NotesSidebar({
         >
           <ListTree className="h-4 w-4 shrink-0" strokeWidth={1.8} />
           <span className="shrink-0">摘录</span>
-          <span className="rounded-md bg-[var(--pq-bg-secondary)] px-1.5 py-0.5 text-[11px] text-[var(--pq-text-faint)]">
+          <span className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-bg-secondary)] px-1.5 py-0.5 text-pq-xs text-[var(--pq-text-faint)]">
             {activeAnchors.length}
           </span>
           {error ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--pq-error)]" title={error} /> : null}
@@ -344,7 +344,7 @@ export function NotesSidebar({
             <button
               type="button"
               onClick={onExportAnnotationsToNote}
-              className="pq-icon-button h-7 w-7 rounded-[6px]"
+              className="pq-icon-button h-7 w-7 rounded-[var(--pq-radius-sm)]"
               title={`汇入高亮与批注 (${annotationCount})`}
               aria-label={`汇入高亮与批注 (${annotationCount})`}
             >
@@ -355,7 +355,7 @@ export function NotesSidebar({
             type="button"
             onClick={onAddSelectionToNote}
             disabled={!canAddSelection}
-            className="pq-icon-button h-7 w-7 rounded-[6px] disabled:opacity-40"
+            className="pq-icon-button h-7 w-7 rounded-[var(--pq-radius-sm)] disabled:opacity-40"
             title="加入当前笔记"
             aria-label="加入当前笔记"
           >
@@ -364,7 +364,7 @@ export function NotesSidebar({
           <button
             type="button"
             onClick={onCreateStandaloneNote}
-            className="pq-icon-button h-7 w-7 rounded-[6px] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]"
+            className="pq-icon-button h-7 w-7 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]"
             title="新建笔记"
             aria-label="新建笔记"
           >
@@ -374,7 +374,7 @@ export function NotesSidebar({
             <button
               type="button"
               onClick={onCollapse}
-              className="pq-icon-button h-7 w-7 rounded-[6px]"
+              className="pq-icon-button h-7 w-7 rounded-[var(--pq-radius-sm)]"
               title="收起侧边栏"
               aria-label="收起侧边栏"
             >
@@ -396,7 +396,7 @@ export function NotesSidebar({
                 type="button"
                 onClick={() => setDrawerTab(tab)}
                 className={cn(
-                  'h-7 flex-1 rounded-md px-2 text-xs font-medium transition',
+                  'h-7 flex-1 rounded-[var(--pq-radius-sm)] px-2 text-xs font-medium transition',
                   drawerTab === tab
                     ? 'bg-[var(--pq-surface)] text-[var(--pq-text)] shadow-[var(--pq-shadow-sm)]'
                     : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
@@ -439,7 +439,7 @@ export function NotesSidebar({
                           </span>
                         </span>
                         <span className="mt-1.5 flex min-w-0 items-center gap-1.5 pl-2">
-                          <span className="min-w-0 truncate text-[11px] font-medium text-[var(--pq-text-faint)]" title={sourceTitle}>
+                          <span className="min-w-0 truncate text-pq-xs font-medium text-[var(--pq-text-faint)]" title={sourceTitle}>
                             {sourceTitle}
                           </span>
                           {hasLocation ? (
@@ -449,14 +449,14 @@ export function NotesSidebar({
                                 event.stopPropagation();
                                 onJumpToNoteAnchor(activeNote, anchor);
                               }}
-                              className="rounded-md px-1 text-[11px] font-semibold text-[var(--pq-accent)] transition hover:bg-[var(--pq-accent-bg)] hover:text-[var(--pq-accent-hover)]"
+                              className="rounded-[var(--pq-radius-sm)] px-1 text-pq-xs font-semibold text-[var(--pq-accent)] transition hover:bg-[var(--pq-accent-bg)] hover:text-[var(--pq-accent-hover)]"
                               title="点击定位到原文"
                               aria-label={`点击定位到原文 ${pageLabel}`}
                             >
                               {pageLabel}
                             </button>
                           ) : (
-                            <span className="text-[11px] font-semibold text-[var(--pq-text-faint)]">
+                            <span className="text-pq-xs font-semibold text-[var(--pq-text-faint)]">
                               {pageLabel}
                             </span>
                           )}
@@ -492,7 +492,7 @@ export function NotesSidebar({
                     type="button"
                     onClick={() => setFilter(item.key)}
                     className={cn(
-                      'shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition',
+                      'shrink-0 rounded-[var(--pq-radius-sm)] px-2 py-1 text-pq-xs font-medium transition',
                       filter === item.key
                         ? 'bg-[var(--pq-bg-tertiary)] text-[var(--pq-text)]'
                         : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',

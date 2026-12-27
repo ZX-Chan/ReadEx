@@ -195,6 +195,27 @@ function Reader({ workspaceActive = true }: ReaderProps) {
     loadStoredNumber(ASSISTANT_PANEL_WIDTH_STORAGE_KEY, 408),
   );
   const [readerAssistantPanelResizing, setReaderAssistantPanelResizing] = useState(false);
+  const [focusedSplitPane, setFocusedSplitPane] = useState<'primary' | 'split'>('primary');
+  const [splitPaneRatio, setSplitPaneRatio] = useState(0.5);
+  const [splitResizing, setSplitResizing] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!splitResizing) return undefined;
+    const handlePointerMove = (event: PointerEvent) => {
+      const rect = splitContainerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const raw = (event.clientX - rect.left) / rect.width;
+      setSplitPaneRatio(Math.min(0.72, Math.max(0.28, raw)));
+    };
+    const handlePointerUp = () => setSplitResizing(false);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [splitResizing]);
   const readerMainContainerWidth = useContainerWidth(readerMainRef, 1280);
   const isCompactReaderViewport = readerMainContainerWidth < 820;
   const effectiveAssistantPanelWidth = useMemo(() => {
@@ -979,7 +1000,8 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                   ? 'relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden'
                   : 'relative h-full min-h-0 min-w-0 flex-1 overflow-hidden'
               }
-              style={readerAssistantPanelResizing ? { pointerEvents: 'none' } : undefined}
+              ref={splitContainerRef}
+              style={readerAssistantPanelResizing || splitResizing ? { pointerEvents: 'none' } : undefined}
             >
               <div
                 className="h-full min-h-0 w-full overflow-hidden"
@@ -1023,20 +1045,30 @@ function Reader({ workspaceActive = true }: ReaderProps) {
               return (
                 <div
                   key={tab.id}
+                  onPointerDown={() => setFocusedSplitPane(isSplitPane ? 'split' : 'primary')}
                   className={
                     !isVisiblePane
                       ? 'hidden'
                       : isSplitActive
                         ? isSplitPane
-                          ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-[var(--pq-border)]'
-                          : 'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
+                          ? 'flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l border-[var(--pq-border)]'
+                          : 'flex h-full min-h-0 min-w-0 flex-col overflow-hidden'
                         : 'flex h-full min-h-0 w-full flex-col overflow-hidden'
                   }
-                  style={isSplitActive && isVisiblePane ? { order: isSplitPane ? 2 : 1 } : undefined}
+                  style={
+                    isSplitActive && isVisiblePane
+                      ? {
+                          order: isSplitPane ? 3 : 1,
+                          flexBasis: `${(isSplitPane ? 1 - splitPaneRatio : splitPaneRatio) * 100}%`,
+                          flexGrow: 0,
+                          flexShrink: 0,
+                        }
+                      : undefined
+                  }
                   hidden={!isVisiblePane}
                 >
                   {isSplitPane ? (
-                    <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--pq-border)] bg-[var(--pq-surface-2)]/70 px-2.5 text-[11.5px] text-[var(--pq-text-muted)]">
+                    <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 text-pq-sm text-[var(--pq-text-muted)]">
                       <span className="truncate font-medium text-[var(--pq-text)]" title={item.title}>
                         {l('对照阅读', 'Split view')}: {item.title}
                       </span>
@@ -1045,7 +1077,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                           type="button"
                           onClick={swapSplitTabs}
                           title={l('交换左右论文', 'Swap panes')}
-                          className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                          className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-pq-xs text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                         >
                           <ArrowLeftRight className="h-3 w-3" strokeWidth={1.8} />
                           <span>{l('交换', 'Swap')}</span>
@@ -1065,7 +1097,11 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                   <DocumentReaderTab
                     tabId={tab.id}
                     document={item}
-                    isActive={workspaceActive && isVisiblePane}
+                    isActive={
+                      workspaceActive &&
+                      isVisiblePane &&
+                      (!isSplitActive || focusedSplitPane === (isSplitPane ? 'split' : 'primary'))
+                    }
                     settings={settings}
                     zoteroLocalDataDir={zoteroLocalDataDir}
                     mineruApiToken={mineruApiToken}
@@ -1132,6 +1168,33 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                 </div>
               );
               })}
+
+              {activeTabId !== HOME_TAB_ID &&
+              Boolean(splitTabId) &&
+              splitTabId !== activeTabId &&
+              readerTabs.some((candidate) => candidate.id === splitTabId) ? (
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={l('调整分屏比例', 'Resize split panes')}
+                  title={l('拖动调整分屏宽度（双击还原 50/50）', 'Drag to resize split view (double-click to reset)')}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    setSplitResizing(true);
+                  }}
+                  onDoubleClick={() => setSplitPaneRatio(0.5)}
+                  style={{ order: 2 }}
+                  className="group relative z-20 -mx-1 w-2 shrink-0 cursor-col-resize bg-transparent"
+                >
+                  <div
+                    className={
+                      splitResizing
+                        ? 'absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-[var(--pq-accent)]'
+                        : 'absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--pq-border)] transition-colors group-hover:w-[2px] group-hover:bg-[var(--pq-accent)]'
+                    }
+                  />
+                </div>
+              ) : null}
             </div>
 
             {showReaderAssistantSidebar && activeAssistantSidebarProps ? (

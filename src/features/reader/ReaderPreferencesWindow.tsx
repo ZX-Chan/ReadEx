@@ -24,12 +24,12 @@ function normalizePreferencesSection(section: PreferencesSectionKey | undefined)
 }
 
 const SECTION_KEYWORDS: Partial<Record<PreferencesSectionKey, string>> = {
-  general: '风格 主题 深色 浅色 字体 字号 语言 阴影 反色 动画 代理 theme style font size language proxy dark invert animation precision editorial',
-  library: '文库 存储 文件夹 zotero openalex 显示项 自定义 列 顺序 横向滚动 筛选 library storage column custom field filter order',
-  sync: '同步 云同步 多机 github 仓库 token pat 备份 release assets sync cloud backup',
-  translation: '翻译 划词 标题 微软 openai translate selection microsoft',
-  models: '模型 api key baseurl preset 预设 openai deepseek claude gemini model',
-  summaryQa: '概览 问答 buddy 提示词 prompt 思考 推理 summary qa reasoning',
+  general: '风格 主题 深色 浅色 字体 字号 语言 阴影 反色 动画 代理 快捷键 theme style font size language proxy dark invert animation shortcut precision editorial',
+  library: '文库 存储 文件夹 pdf zotero openalex 显示项 自定义 列 顺序 横向滚动 筛选 导入 library storage pdf column custom field filter order import',
+  sync: '同步 云同步 多机 github 仓库 token pat 备份 webdav release assets sync cloud backup',
+  translation: '翻译 划词 标题 微软 openai 并发 translate selection microsoft concurrency',
+  models: '模型 api key baseurl preset 预设 cli agy openai deepseek claude gemini embedding rag model',
+  summaryQa: '概览 问答 buddy 提示词 prompt 思考 推理 并发 pdf summary qa reasoning concurrency pdf',
   updates: '更新 版本 升级 检查更新 发布 日志 github release update version upgrade changelog',
 };
 
@@ -54,12 +54,18 @@ export default function ReaderPreferencesWindow({
   useEffect(() => {
     if (!open) {
       setSearchQuery('');
-      return undefined;
+      return;
     }
 
     const normalizedSection = normalizePreferencesSection(preferredSection);
     if (normalizedSection) {
       setActiveSection(normalizedSection);
+    }
+  }, [open, preferredSection]);
+
+  useEffect(() => {
+    if (!open) {
+      return undefined;
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -77,7 +83,7 @@ export default function ReaderPreferencesWindow({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, open, preferredSection, searchQuery]);
+  }, [onClose, open, searchQuery]);
 
   const filteredSections = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -111,7 +117,7 @@ export default function ReaderPreferencesWindow({
   ];
 
   const dialog = (
-    <div className="pq-fade-in fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-2 sm:p-4 dark:bg-black/62">
+    <div className="pq-fade-in fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-2 sm:p-4 dark:bg-black/60">
       <div
         role="presentation"
         aria-label={l('关闭设置窗口', 'Close settings window')}
@@ -122,18 +128,18 @@ export default function ReaderPreferencesWindow({
       <div className="paperquay-settings pq-dialog-in relative flex h-[min(700px,calc(100vh-36px))] w-[min(980px,calc(100vw-32px))] flex-col overflow-hidden rounded-[var(--pq-radius-lg)] border border-[var(--pq-border-strong)] bg-[var(--pq-bg-primary)] shadow-[var(--pq-shadow-dialog)]">
         {/* VS Code-style unified top command/search header */}
         <header className="flex h-11 shrink-0 items-center gap-3 border-b border-[var(--pq-border)] bg-[var(--pq-sidebar)] px-3.5">
-          <div className="flex w-44 shrink-0 items-center gap-2 text-[13px] font-semibold text-[var(--pq-text)]">
+          <div className="flex w-44 shrink-0 items-center gap-2 text-pq-base font-semibold text-[var(--pq-text)]">
             <span>{l('设置', 'Settings')}</span>
           </div>
 
-          <label className="flex h-7 max-w-[440px] flex-1 items-center gap-2 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2.5 text-[12px] text-[var(--pq-text-muted)] focus-within:border-[var(--pq-accent)]">
+          <label className="flex h-7 max-w-[440px] flex-1 items-center gap-2 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2.5 text-pq-sm text-[var(--pq-text-muted)] focus-within:border-[var(--pq-accent)]">
             <Search className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-faint)]" strokeWidth={1.8} />
             <input
               ref={searchInputRef}
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={l('搜索设置项（如：风格、字体、代理、自定义列）…', 'Search settings…')}
-              className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+              className="min-w-0 flex-1 bg-transparent text-pq-sm text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
             />
             {searchQuery ? (
               <button
@@ -173,7 +179,7 @@ export default function ReaderPreferencesWindow({
 
               return (
                 <div key={grp.group} className={clsx(groupIndex > 0 && 'md:mt-4')}>
-                  <div className="hidden px-2 pb-1 text-[10px] font-semibold tracking-[0.06em] text-[var(--pq-text-faint)] md:block">
+                  <div className="hidden px-2 pb-1 text-pq-xs font-semibold tracking-[0.06em] text-[var(--pq-text-faint)] md:block">
                     {grp.group}
                   </div>
                   <div className="flex flex-row gap-1 md:flex-col md:gap-0.5">
@@ -185,7 +191,7 @@ export default function ReaderPreferencesWindow({
                           type="button"
                           onClick={() => setActiveSection(section.key)}
                           className={clsx(
-                            'relative flex h-8 shrink-0 items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 text-left text-[12.5px] transition-colors md:w-full',
+                            'relative flex h-8 shrink-0 items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 text-left text-pq-base transition-colors md:w-full',
                             active
                               ? 'bg-[var(--pq-active)] font-medium text-[var(--pq-text)]'
                               : 'bg-transparent text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
@@ -207,7 +213,7 @@ export default function ReaderPreferencesWindow({
             })}
 
             {filteredSections.length === 0 ? (
-              <div className="px-2 py-3 text-[11.5px] text-[var(--pq-text-faint)]">
+              <div className="px-2 py-3 text-pq-sm text-[var(--pq-text-faint)]">
                 {l('无匹配分组', 'No matching section')}
               </div>
             ) : null}
@@ -224,7 +230,7 @@ export default function ReaderPreferencesWindow({
               className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-5 py-5 pb-10 sm:px-7"
             >
               <div className="mx-auto max-w-[680px]">
-                <h2 className="mb-4 text-[15px] font-semibold tracking-tight text-[var(--pq-text)]">
+                <h2 className="mb-4 text-pq-md font-semibold tracking-tight text-[var(--pq-text)]">
                   {activeSectionMeta?.title}
                 </h2>
                 <ReaderPreferencesContent

@@ -43,7 +43,7 @@ function CompactInput({
       value={value}
       onChange={(event) => onChange(event.target.value)}
       placeholder={placeholder}
-      className="pq-input h-7 w-full px-2 text-[12px]"
+      className="pq-input h-7 w-full px-2 text-pq-sm"
     />
   );
 }
@@ -132,7 +132,7 @@ export default function ImportConfirmationDialog({
 
   const dialog = (
     <div
-      className="pq-fade-in fixed inset-0 z-[80] flex items-center justify-center bg-black/35 px-4 py-6"
+      className="pq-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4 py-6 dark:bg-black/60"
       onMouseDown={() => {
         if (!working) onClose();
       }}
@@ -141,14 +141,14 @@ export default function ImportConfirmationDialog({
         ref={panelRef}
         onWheelCapture={handleWheelCapture}
         onMouseDown={(event) => event.stopPropagation()}
-        className="pq-dialog-in flex max-h-[min(560px,calc(100vh-48px))] w-[min(720px,calc(100vw-32px))] flex-col overflow-hidden rounded-[10px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
+        className="pq-dialog-in flex max-h-[min(560px,calc(100vh-48px))] w-[min(720px,calc(100vw-32px))] flex-col overflow-hidden rounded-[var(--pq-radius-lg)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
       >
         <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--pq-border-subtle)] px-4">
           <div className="flex min-w-0 items-center gap-2">
-            <h2 className="truncate text-[13.5px] font-semibold text-[var(--pq-text)]">
+            <h2 className="truncate text-pq-base font-semibold text-[var(--pq-text)]">
               {l('导入 PDF', 'Import PDF')}
             </h2>
-            <span className="shrink-0 rounded-[4px] bg-[var(--pq-surface-3)] px-1.5 py-[1px] text-[11px] font-medium tabular-nums text-[var(--pq-text-muted)]">
+            <span className="shrink-0 rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-3)] px-1.5 py-[1px] text-pq-xs font-medium tabular-nums text-[var(--pq-text-muted)]">
               {drafts.length}
             </span>
           </div>
@@ -157,7 +157,7 @@ export default function ImportConfirmationDialog({
             type="button"
             onClick={onClose}
             disabled={working}
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:opacity-50"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:opacity-50"
             aria-label={l('关闭', 'Close')}
           >
             <X className="h-3.5 w-3.5" strokeWidth={2} />
@@ -184,7 +184,7 @@ export default function ImportConfirmationDialog({
                     onClick={() => toggleExpanded(draft.path)}
                     title={expanded ? l('收起详情', 'Collapse') : l('编辑元数据', 'Edit metadata')}
                     aria-expanded={expanded}
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                   >
                     <ChevronRight
                       className={clsx('h-3.5 w-3.5 transition-transform duration-150', expanded && 'rotate-90')}
@@ -197,9 +197,9 @@ export default function ImportConfirmationDialog({
                       value={draft.title}
                       onChange={(event) => onDraftChange(draft.path, { title: event.target.value })}
                       placeholder={fileName}
-                      className="h-6 w-full truncate rounded-[4px] bg-transparent px-1 text-[13px] font-medium text-[var(--pq-text)] outline-none transition-colors hover:bg-[var(--pq-hover)] focus:bg-[var(--pq-surface-2)] focus:ring-1 focus:ring-[var(--pq-accent-border)]"
+                      className="h-6 w-full truncate rounded-[var(--pq-radius-sm)] bg-transparent px-1 text-pq-base font-medium text-[var(--pq-text)] outline-none transition-colors hover:bg-[var(--pq-hover)] focus:bg-[var(--pq-surface-2)] focus:ring-1 focus:ring-[var(--pq-accent-border)]"
                     />
-                    <div className="mt-0.5 flex items-center gap-2 px-1 text-[11px] text-[var(--pq-text-faint)]">
+                    <div className="mt-0.5 flex items-center gap-2 px-1 text-pq-xs text-[var(--pq-text-faint)]">
                       {summaryMeta ? (
                         <span className="truncate">{summaryMeta}</span>
                       ) : (
@@ -207,7 +207,7 @@ export default function ImportConfirmationDialog({
                       )}
                       {duplicatePaths.has(draft.path) ? (
                         <span
-                          className="shrink-0 rounded-[4px] border px-1.5 py-[1px] text-[10px] font-medium text-[var(--pq-warning)]"
+                          className="shrink-0 rounded-[var(--pq-radius-sm)] border px-1.5 py-[1px] text-pq-xs font-medium text-[var(--pq-warning)]"
                           style={{
                             borderColor: 'color-mix(in srgb, var(--pq-warning) 35%, transparent)',
                             backgroundColor: 'color-mix(in srgb, var(--pq-warning) 10%, transparent)',
@@ -228,16 +228,16 @@ export default function ImportConfirmationDialog({
                     disabled={working}
                     title={l('移除', 'Remove')}
                     aria-label={l('移除', 'Remove')}
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-error-bg)] hover:text-[var(--pq-danger)] disabled:opacity-50"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-error-bg)] hover:text-[var(--pq-danger)] disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" strokeWidth={1.9} />
                   </button>
                 </div>
 
                 {expanded ? (
-                  <div className="ml-8 mr-1 mt-2 grid grid-cols-2 gap-x-2.5 gap-y-2 rounded-[6px] bg-[var(--pq-surface-2)] p-2.5 sm:grid-cols-6">
+                  <div className="ml-8 mr-1 mt-2 grid grid-cols-2 gap-x-2.5 gap-y-2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] p-2.5 sm:grid-cols-6">
                     <label className="col-span-2 sm:col-span-3">
-                      <div className="mb-0.5 text-[10.5px] text-[var(--pq-text-faint)]">
+                      <div className="mb-0.5 text-pq-xs text-[var(--pq-text-faint)]">
                         {l('作者', 'Authors')}
                       </div>
                       <CompactInput
@@ -248,7 +248,7 @@ export default function ImportConfirmationDialog({
                     </label>
 
                     <label className="col-span-1 sm:col-span-1">
-                      <div className="mb-0.5 text-[10.5px] text-[var(--pq-text-faint)]">
+                      <div className="mb-0.5 text-pq-xs text-[var(--pq-text-faint)]">
                         {l('年份', 'Year')}
                       </div>
                       <CompactInput
@@ -259,7 +259,7 @@ export default function ImportConfirmationDialog({
                     </label>
 
                     <label className="col-span-1 sm:col-span-2">
-                      <div className="mb-0.5 text-[10.5px] text-[var(--pq-text-faint)]">
+                      <div className="mb-0.5 text-pq-xs text-[var(--pq-text-faint)]">
                         {l('会议 / 期刊', 'Venue')}
                       </div>
                       <CompactInput
@@ -269,7 +269,7 @@ export default function ImportConfirmationDialog({
                     </label>
 
                     <label className="col-span-1 sm:col-span-2">
-                      <div className="mb-0.5 text-[10.5px] text-[var(--pq-text-faint)]">DOI</div>
+                      <div className="mb-0.5 text-pq-xs text-[var(--pq-text-faint)]">DOI</div>
                       <CompactInput
                         value={draft.doi}
                         placeholder="10.xxxx/xxxxx"
@@ -278,7 +278,7 @@ export default function ImportConfirmationDialog({
                     </label>
 
                     <label className="col-span-1 sm:col-span-2">
-                      <div className="mb-0.5 text-[10.5px] text-[var(--pq-text-faint)]">URL</div>
+                      <div className="mb-0.5 text-pq-xs text-[var(--pq-text-faint)]">URL</div>
                       <CompactInput
                         value={draft.url}
                         placeholder="https://..."
@@ -287,13 +287,13 @@ export default function ImportConfirmationDialog({
                     </label>
 
                     <label className="col-span-2 sm:col-span-2">
-                      <div className="mb-0.5 text-[10.5px] text-[var(--pq-text-faint)]">
+                      <div className="mb-0.5 text-pq-xs text-[var(--pq-text-faint)]">
                         {l('分类', 'Category')}
                       </div>
                       <select
                         value={draft.categoryId}
                         onChange={(event) => onDraftChange(draft.path, { categoryId: event.target.value })}
-                        className="pq-input h-7 w-full px-2 text-[12px]"
+                        className="pq-input h-7 w-full px-2 text-pq-sm"
                       >
                         <option value="">{l('未分类', 'None')}</option>
                         {editableCategories.map((category) => (
@@ -305,18 +305,18 @@ export default function ImportConfirmationDialog({
                     </label>
 
                     <label className="col-span-2 sm:col-span-6">
-                      <div className="mb-0.5 text-[10.5px] text-[var(--pq-text-faint)]">
+                      <div className="mb-0.5 text-pq-xs text-[var(--pq-text-faint)]">
                         {l('摘要（可选）', 'Abstract (optional)')}
                       </div>
                       <textarea
                         value={draft.abstractText}
                         onChange={(event) => onDraftChange(draft.path, { abstractText: event.target.value })}
                         rows={2}
-                        className="pq-input min-h-[48px] w-full resize-y px-2 py-1 text-[12px] leading-[1.45]"
+                        className="pq-input min-h-[48px] w-full resize-y px-2 py-1 text-pq-sm leading-[1.45]"
                       />
                     </label>
 
-                    <div className="col-span-2 truncate text-[10.5px] text-[var(--pq-text-faint)] sm:col-span-6" title={draft.path}>
+                    <div className="col-span-2 truncate text-pq-xs text-[var(--pq-text-faint)] sm:col-span-6" title={draft.path}>
                       {draft.path}
                     </div>
                   </div>
@@ -328,13 +328,13 @@ export default function ImportConfirmationDialog({
 
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-4 py-2.5">
           <div className="flex items-center gap-2">
-            <span className="text-[11.5px] text-[var(--pq-text-muted)]">
+            <span className="text-pq-sm text-[var(--pq-text-muted)]">
               {l('全部归入', 'Folder')}
             </span>
             <select
               value={batchCategoryId}
               onChange={(event) => handleBatchCategoryChange(event.target.value)}
-              className="pq-input h-7 w-36 px-2 text-[12px]"
+              className="pq-input h-7 w-36 px-2 text-pq-sm"
             >
               <option value="">{l('未分类', 'None')}</option>
               {editableCategories.map((category) => (
@@ -351,7 +351,7 @@ export default function ImportConfirmationDialog({
                 type="button"
                 onClick={() => onRemoveDuplicates([...duplicatePaths])}
                 disabled={working}
-                className="pq-button h-7 px-2.5 text-[12px] text-[var(--pq-warning)] disabled:opacity-50"
+                className="pq-button h-7 px-2.5 text-pq-sm text-[var(--pq-warning)] disabled:opacity-50"
               >
                 {l(`移除重复 (${duplicatePaths.size})`, `Skip Dups (${duplicatePaths.size})`)}
               </button>
@@ -360,7 +360,7 @@ export default function ImportConfirmationDialog({
               type="button"
               onClick={onAutoFillMetadata}
               disabled={working || metadataWorking || drafts.length === 0}
-              className="pq-button h-7 gap-1 px-2.5 text-[12px] disabled:opacity-50"
+              className="pq-button h-7 gap-1 px-2.5 text-pq-sm disabled:opacity-50"
             >
               <RefreshCw
                 className={metadataWorking ? 'h-3 w-3 animate-spin' : 'h-3 w-3'}
@@ -372,7 +372,7 @@ export default function ImportConfirmationDialog({
               type="button"
               onClick={onClose}
               disabled={working}
-              className="pq-button h-7 px-2.5 text-[12px] disabled:opacity-50"
+              className="pq-button h-7 px-2.5 text-pq-sm disabled:opacity-50"
             >
               {l('取消', 'Cancel')}
             </button>
@@ -380,7 +380,7 @@ export default function ImportConfirmationDialog({
               type="button"
               onClick={onConfirm}
               disabled={working || drafts.length === 0}
-              className="inline-flex h-7 items-center justify-center rounded-[6px] bg-[var(--pq-accent)] px-3 text-[12px] font-medium text-[var(--pq-accent-text)] transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="inline-flex h-7 items-center justify-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] px-3 text-pq-sm font-medium text-[var(--pq-accent-text)] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {working
                 ? l('导入中...', 'Importing...')

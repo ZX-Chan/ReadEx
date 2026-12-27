@@ -47,8 +47,10 @@ test('original and current PDF path helpers prefer explicit local paths', () => 
 
   assert.equal(resolveOriginalPdfPath(document, 'D:/downloads'), 'D:/papers/original.pdf');
   assert.equal(
-    resolveOriginalPdfPath(item({ attachmentKey: 'att-1', attachmentFilename: 'remote.pdf' }), 'D:/downloads'),
-    'D:/downloads\\item-1-remote.pdf',
+    normalizePathForCompare(
+      resolveOriginalPdfPath(item({ attachmentKey: 'att-1', attachmentFilename: 'remote.pdf' }), 'D:/downloads'),
+    ),
+    normalizePathForCompare('D:/downloads/item-1-remote.pdf'),
   );
   assert.equal(resolveCurrentLocalPdfPath('', { kind: 'local-path', path: 'D:/papers/current.pdf' }), 'D:/papers/current.pdf');
   assert.equal(resolveCurrentLocalPdfPath('D:/papers/explicit.pdf', { kind: 'local-path', path: 'D:/papers/current.pdf' }), 'D:/papers/explicit.pdf');

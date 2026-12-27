@@ -125,31 +125,31 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
     <div className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-[var(--pq-text)]">
+          <div className="flex flex-wrap items-center gap-2 text-pq-base font-semibold text-[var(--pq-text)]">
             <span>{l('软件版本与更新', 'Version & Updates')}</span>
-            <span className="rounded-full border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-0.5 font-mono text-[11px] font-normal text-[var(--pq-text-muted)]">
+            <span className="rounded-full border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-0.5 font-mono text-pq-xs font-normal text-[var(--pq-text-muted)]">
               v{currentVersion}
             </span>
             {effectiveCheckStatus === 'update-available' && status?.latestVersion ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--pq-accent)]/15 px-2 py-0.5 text-[11px] font-medium text-[var(--pq-accent)]">
+              <span className="inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-2 py-0.5 text-pq-xs font-medium text-[var(--pq-accent)]">
                 <Sparkles className="h-3 w-3" />
                 {l(`发现新版本 v${status.latestVersion}`, `New v${status.latestVersion}`)}
               </span>
             ) : null}
             {effectiveCheckStatus === 'up-to-date' ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              <span className="inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] bg-[var(--pq-success-bg)] px-2 py-0.5 text-pq-xs font-medium text-[var(--pq-success)]">
                 <CheckCircle2 className="h-3 w-3" />
                 {l('已是最新', 'Up to date')}
               </span>
             ) : null}
             {effectiveCheckStatus === 'error' ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:text-rose-300">
+              <span className="inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2 py-0.5 text-pq-xs font-medium text-[var(--pq-error)]">
                 <ShieldAlert className="h-3 w-3" />
                 {l('检查失败', 'Check failed')}
               </span>
             ) : null}
           </div>
-          <div className="mt-0.5 text-[11.5px] text-[var(--pq-text-muted)]">
+          <div className="mt-0.5 text-pq-sm text-[var(--pq-text-muted)]">
             {effectiveCheckStatus === 'checking'
               ? l('正在连接 GitHub Releases 检查更新…', 'Checking GitHub Releases for updates…')
               : effectiveCheckStatus === 'update-available'
@@ -176,7 +176,7 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
             type="button"
             disabled={checking || downloading}
             onClick={() => void handleCheck()}
-            className="pq-button inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] px-3 text-[12px] disabled:opacity-50"
+            className="pq-button inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] px-3 text-pq-sm disabled:opacity-50"
           >
             {checking ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -189,7 +189,7 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
           <button
             type="button"
             onClick={handleOpenRelease}
-            className="pq-button inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] px-2.5 text-[12px]"
+            className="pq-button inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] px-2.5 text-pq-sm"
             title={l('在浏览器打开 GitHub Releases', 'Open GitHub Releases in browser')}
           >
             <ExternalLink className="h-3.5 w-3.5" />
@@ -201,14 +201,14 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
       {status?.hasUpdate ? (
         <div className="mt-3 space-y-2.5 border-t border-[var(--pq-border-subtle)] pt-3">
           {status.releaseNotes ? (
-            <div className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-bg-primary)] p-2.5 text-[11.5px] leading-5 text-[var(--pq-text-muted)]">
+            <div className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-bg-primary)] p-2.5 text-pq-sm leading-5 text-[var(--pq-text-muted)]">
               {status.releaseNotes.trim()}
             </div>
           ) : null}
 
           {downloading && progress ? (
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11.5px] text-[var(--pq-text-muted)]">
+              <div className="flex items-center justify-between text-pq-sm text-[var(--pq-text-muted)]">
                 <span>
                   {l('正在下载安装包…', 'Downloading installer…')} {status.assetName}
                 </span>
@@ -220,7 +220,7 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-[var(--pq-surface-3)]">
                 <div
-                  className="h-full rounded-full bg-[var(--pq-accent)] transition-all"
+                  className="h-full rounded-full bg-[var(--pq-accent)] transition-[width]"
                   style={{ width: `${progress.percent}%` }}
                 />
               </div>
@@ -233,7 +233,7 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
                 type="button"
                 disabled={downloading}
                 onClick={() => void handleDownload()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] px-3.5 text-[12px] font-medium text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-button-bg)] px-3.5 text-pq-sm font-medium text-[var(--pq-accent-button-text)] transition-colors hover:bg-[var(--pq-accent-button-bg-hover)] disabled:opacity-50"
               >
                 {downloading ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -252,12 +252,12 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
             ) : null}
 
             {status.installing ? (
-              <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--pq-accent)]">
+              <span className="inline-flex items-center gap-1 text-pq-sm text-[var(--pq-accent)]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 {l('即将关闭当前窗口并自动完成覆盖安装后重启', 'Closing app to install silently and relaunch')}
               </span>
             ) : status.downloaded ? (
-              <span className="inline-flex items-center gap-1 text-[11.5px] text-emerald-600 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-1 text-pq-sm text-[var(--pq-success)]">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 {l('已下载并自动打开安装程序（macOS 请拖入 Applications）', 'Downloaded and launched installer')}
               </span>
@@ -267,7 +267,7 @@ export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardPr
       ) : null}
 
       {displayError ? (
-        <div className="mt-2.5 flex items-start gap-2 rounded-[var(--pq-radius-sm)] border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11.5px] text-rose-700 dark:text-rose-300">
+        <div className="mt-2.5 flex items-start gap-2 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-error-bg)] p-2.5 text-pq-sm text-[var(--pq-error)]">
           <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <div className="min-w-0">
             <span className="font-medium">{l('检查更新失败：', 'Update check failed: ')}</span>

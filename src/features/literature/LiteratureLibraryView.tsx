@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, Copy, FileDown, FileText, FolderTree, GitCompare, Sparkles, Star, Tag, Trash2 } from 'lucide-react';
+import { Bot, Copy, FileDown, FileText, FolderMinus, FolderTree, GitCompare, RotateCcw, Sparkles, Star, Tag, Trash2, X } from 'lucide-react';
 import { CITATIONS_CACHE_UPDATED_EVENT } from '../../utils/sqliteUiMetaSync';
 import { QuickAddIdentifierDialog } from './components/QuickAddIdentifierDialog';
 import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
@@ -230,7 +230,8 @@ type CategoryNameDialogState =
 
 type LibraryConfirmDialogState =
   | { kind: 'delete-category'; category: LiteratureCategory }
-  | { kind: 'delete-paper'; paper: LiteraturePaper; deleteFiles: boolean };
+  | { kind: 'delete-paper'; paper: LiteraturePaper; deleteFiles: boolean }
+  | { kind: 'batch-delete-papers'; paperIds: string[] };
 
 type LiteraturePaperSortBy = NonNullable<ListPapersRequest['sortBy']>;
 type LiteraturePaperSortDirection = NonNullable<ListPapersRequest['sortDirection']>;
@@ -472,6 +473,39 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     useState<CategoryNameDialogState | null>(null);
   const [confirmDialog, setConfirmDialog] =
     useState<LibraryConfirmDialogState | null>(null);
+  const [undoBanner, setUndoBanner] = useState<{
+    message: string;
+    onUndo: () => Promise<void>;
+  } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  const dismissUndoBanner = useCallback(() => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoBanner(null);
+  }, []);
+
+  const showUndoBanner = useCallback(
+    (message: string, onUndo: () => Promise<void>) => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+      setUndoBanner({ message, onUndo });
+      undoTimerRef.current = window.setTimeout(() => {
+        undoTimerRef.current = null;
+        setUndoBanner(null);
+      }, 7000);
+    },
+    [],
+  );
+
+  useEffect(() => () => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+    }
+  }, []);
   const [paperContextMenu, setPaperContextMenu] =
     useState<PaperContextMenuState | null>(null);
   const [metadataDialog, setMetadataDialog] = useState<MetadataDialogState | null>(null);
@@ -808,6 +842,9 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       const isEditingText = Boolean(
         target &&
@@ -839,14 +876,20 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       }
 
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        if (papers.length === 0) return;
+        const renderedIds = Array.from(
+          libraryRootRef.current?.querySelectorAll<HTMLElement>('[data-paper-row-id]') ?? [],
+        )
+          .map((element) => element.dataset.paperRowId ?? '')
+          .filter(Boolean);
+        const navIds = renderedIds.length > 0 ? renderedIds : papers.map((p) => p.id);
+        if (navIds.length === 0) return;
         event.preventDefault();
-        const currentIndex = papers.findIndex((p) => p.id === selectedPaper?.id);
+        const currentIndex = selectedPaper ? navIds.indexOf(selectedPaper.id) : -1;
         const delta = event.key === 'ArrowDown' ? 1 : -1;
         const nextIndex = currentIndex < 0
           ? 0
-          : Math.max(0, Math.min(papers.length - 1, currentIndex + delta));
-        setSelectedPaperId(papers[nextIndex].id);
+          : Math.max(0, Math.min(navIds.length - 1, currentIndex + delta));
+        setSelectedPaperId(navIds[nextIndex]);
         return;
       }
 
@@ -2036,7 +2079,8 @@ function saveSkipConfirmKey(key: string) {
 function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
   if (!dialog) return '';
   if (dialog.kind === 'delete-category') return 'delete-category';
-  return dialog.deleteFiles ? 'delete-paper-files' : 'delete-paper-record';
+  if (dialog.kind === 'batch-delete-papers') return '';
+  return dialog.deleteFiles ? '' : 'delete-paper-record';
 }
 
   const handleDeleteCategory = (category: LiteratureCategory) => {
@@ -2263,16 +2307,50 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
     }
   };
 
-  const handleDeletePaper = (paper: LiteraturePaper) => {
+  const handleRemovePaperFromCurrentCategory = async (paper: LiteraturePaper) => {
+    if (demoMode) {
+      showDemoLockedMessage();
+      return;
+    }
+    if (!selectedCategory || selectedCategory.isSystem) {
+      return;
+    }
+    const removedCategoryId = selectedCategory.id;
+    const removedCategoryName = selectedCategory.name;
+    const previousCategoryIds = [...paper.categoryIds];
+    const nextCategoryIds = paper.categoryIds.filter((id) => id !== removedCategoryId);
+
+    setPaperSaving(true);
+    setError('');
+    try {
+      await updateLibraryPaper({ paperId: paper.id, categoryIds: nextCategoryIds });
+      await refreshAll();
+      showUndoBanner(
+        l(`已从“${removedCategoryName}”移除`, `Removed from "${removedCategoryName}"`),
+        async () => {
+          await updateLibraryPaper({ paperId: paper.id, categoryIds: previousCategoryIds });
+          await refreshAll();
+          setStatusMessage(l('已撤销移除', 'Removal undone'));
+        },
+      );
+    } catch (nextError) {
+      const message =
+        nextError instanceof Error ? nextError.message : l('从分类移除失败', 'Failed to remove from category');
+      setError(message);
+      setStatusMessage(message);
+    } finally {
+      setPaperSaving(false);
+    }
+  };
+
+  const handleDeletePaper = (paper: LiteraturePaper, deleteFiles = false) => {
     if (demoMode) {
       showDemoLockedMessage();
       return;
     }
 
-    const deleteFiles = selectedCategory?.systemKey === 'all';
-    const skipKey = deleteFiles ? 'delete-paper-files' : 'delete-paper-record';
-    if (readSkipConfirmMap()[skipKey]) {
-      void deletePaperAfterConfirm(paper, deleteFiles);
+    if (!deleteFiles && readSkipConfirmMap()['delete-paper-record']) {
+      void deletePaperAfterConfirm(paper, false);
       return;
     }
 
@@ -2335,9 +2413,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
       const nextCategories = await listLibraryCategories();
 
       setCategories(nextCategories);
-      setSelectedCategoryId(category.id);
-      await refreshPapers(category.id);
-      setSelectedPaperId(paperId);
+      await refreshPapers(selectedCategoryId);
       setStatusMessage(l(`已添加到分类：${category.name}`, `Added to category: ${category.name}`));
     } catch (nextError) {
       const message =
@@ -2555,13 +2631,13 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
     }
   };
 
-  const handleDeletePaperFromContextMenu = () => {
+  const handleDeletePaperFromContextMenu = (deleteFiles = false) => {
     const paper = paperContextMenu?.paper;
 
     setPaperContextMenu(null);
 
     if (paper) {
-      handleDeletePaper(paper);
+      handleDeletePaper(paper, deleteFiles);
     }
   };
 
@@ -2821,22 +2897,35 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
     setSelectedPaperIds([]);
   };
 
-  const handleBatchDelete = async (paperIds: string[]) => {
+  const handleBatchDelete = (paperIds: string[]) => {
     if (demoMode) {
       showDemoLockedMessage();
       return;
     }
     if (paperIds.length === 0) return;
+    setConfirmDialog({
+      kind: 'batch-delete-papers',
+      paperIds,
+    });
+  };
+
+  const batchDeletePapersAfterConfirm = async (paperIds: string[]) => {
     setPaperSaving(true);
+    setDialogBusy(true);
+    setError('');
     try {
       await Promise.all(paperIds.map((paperId) => deleteLibraryPaper({ paperId, deleteFiles: false })));
       await refreshAll();
       setSelectedPaperIds([]);
       setStatusMessage(l(`已移除 ${paperIds.length} 篇文献记录`, `Removed ${paperIds.length} paper records`));
+      setConfirmDialog(null);
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : l('批量删除失败', 'Batch delete failed'));
+      const message = nextError instanceof Error ? nextError.message : l('批量删除失败', 'Batch delete failed');
+      setError(message);
+      setStatusMessage(message);
     } finally {
       setPaperSaving(false);
+      setDialogBusy(false);
     }
   };
 
@@ -2956,7 +3045,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
   return (
     <div
       ref={libraryRootRef}
-      className="pq-saas-scope pq-library-workspace relative flex h-full min-h-0 flex-col overflow-hidden bg-[var(--pq-bg-primary)] text-[var(--pq-text)]"
+      className="pq-library-workspace relative flex h-full min-h-0 flex-col overflow-hidden bg-[var(--pq-bg-primary)] text-[var(--pq-text)]"
     >
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {canShowInlineSidebar ? (
@@ -3137,6 +3226,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               <LiteraturePaperDetails
                 selectedPaper={selectedPaper}
                 allTags={tags}
+                categories={categories}
                 customColumns={customColumns}
                 paperStatus={selectedPaper ? paperStatuses[selectedPaper.id] ?? null : null}
                 titleDisplayMode={titleDisplayMode}
@@ -3179,8 +3269,36 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         ) : null}
       </div>
 
+      {undoBanner ? (
+        <div className="pq-fade-in absolute bottom-3 left-1/2 z-50 inline-flex -translate-x-1/2 items-center gap-2 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-elevated)] px-3 py-2 text-pq-sm text-[var(--pq-text)] shadow-[var(--pq-shadow-popover)]">
+          <span>{undoBanner.message}</span>
+          <button
+            type="button"
+            onClick={() => {
+              const runUndo = undoBanner.onUndo;
+              dismissUndoBanner();
+              void runUndo().catch((undoErr) => {
+                setError(undoErr instanceof Error ? undoErr.message : l('撤销失败', 'Undo failed'));
+              });
+            }}
+            className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-2 text-pq-xs font-medium text-[var(--pq-accent)] transition-colors hover:bg-[var(--pq-accent-bg)]"
+          >
+            <RotateCcw className="h-3 w-3" strokeWidth={1.8} />
+            {l('撤销', 'Undo')}
+          </button>
+          <button
+            type="button"
+            onClick={dismissUndoBanner}
+            aria-label={l('关闭提示', 'Dismiss')}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+          >
+            <X className="h-3 w-3" strokeWidth={1.8} />
+          </button>
+        </div>
+      ) : null}
+
       {error || statusMessage ? (
-        <div className="pq-fade-in pointer-events-none absolute bottom-3 left-3 z-40 inline-flex max-w-[360px] items-center gap-1.5 rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2.5 py-1.5 text-[11.5px] text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-float)]">
+        <div className="pq-fade-in pointer-events-none absolute bottom-3 left-3 z-40 inline-flex max-w-[360px] items-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2.5 py-1.5 text-pq-sm text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-float)]">
           <span
             className={[
               'h-1.5 w-1.5 shrink-0 rounded-full',
@@ -3193,7 +3311,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
 
       {!showInlineCategorySidebar && categoryDrawerOpen ? (
         <div
-          className="absolute inset-0 z-50 flex bg-slate-950/20 backdrop-blur-[2px]"
+          className="absolute inset-0 z-50 flex bg-black/25"
           onClick={() => setCategoryDrawerOpen(false)}
         >
           <div
@@ -3245,12 +3363,13 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         >
           <div
             data-tour="ai-summary"
-            className="h-full w-[min(360px,92%)] overflow-hidden rounded-[14px] shadow-[var(--pq-shadow-dialog)]"
+            className="h-full w-[min(360px,92%)] overflow-hidden rounded-[var(--pq-radius-lg)] shadow-[var(--pq-shadow-dialog)]"
             onClick={(event) => event.stopPropagation()}
           >
             <LiteraturePaperDetails
               selectedPaper={selectedPaper}
               allTags={tags}
+              categories={categories}
               customColumns={customColumns}
               paperStatus={selectedPaper ? paperStatuses[selectedPaper.id] ?? null : null}
               titleDisplayMode={titleDisplayMode}
@@ -3269,7 +3388,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
       ) : null}
 
       {dropActive ? (
-        <div className="pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-[var(--pq-accent-border-strong)] bg-[var(--pq-accent-bg)] text-center backdrop-blur-[2px]">
+        <div className="pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-[var(--pq-radius-lg)] border-2 border-dashed border-[var(--pq-accent-border-strong)] bg-[var(--pq-accent-bg)] text-center">
           <div className="pq-acrylic px-8 py-6">
             <div className="text-xl font-semibold">
               {l('松开鼠标导入 PDF', 'Drop to import PDFs')}
@@ -3286,9 +3405,9 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
           x={paperContextMenu.x}
           y={paperContextMenu.y}
           onClose={() => setPaperContextMenu(null)}
-          className="pq-popover-in w-52 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
+          className="pq-popover-in w-52 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
         >
-            <div className="truncate border-b border-[var(--pq-border-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--pq-text-faint)]">
+            <div className="truncate border-b border-[var(--pq-border-subtle)] px-2.5 py-1.5 text-pq-xs text-[var(--pq-text-faint)]">
               {selectedPaperIds.includes(paperContextMenu.paper.id) && selectedPaperIds.length > 1
                 ? l(`已选 ${selectedPaperIds.length} 篇文献`, `${selectedPaperIds.length} papers selected`)
                 : paperContextMenu.paper.title}
@@ -3308,7 +3427,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               };
               return (
                 <>
-                  <div className="px-2 pt-1.5 pb-0.5 text-[10.5px] font-medium text-[var(--pq-text-faint)]">
+                  <div className="px-2 pt-1.5 pb-0.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                     Buddy
                   </div>
                   <button
@@ -3321,7 +3440,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
                         ),
                       )
                     }
-                    className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                    className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                   >
                     <FolderTree className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                     <span>{l('分类到文件夹', 'Classify to Folder')}</span>
@@ -3336,7 +3455,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
                         ),
                       )
                     }
-                    className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                    className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                   >
                     <Tag className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                     <span>{l('自动打标签', 'Auto Tag')}</span>
@@ -3351,7 +3470,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
                         ),
                       )
                     }
-                    className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                    className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                   >
                     <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                     <span>{l('撰写精读笔记', 'Write Study Note')}</span>
@@ -3367,7 +3486,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
                           ),
                         )
                       }
-                      className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                      className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                     >
                       <GitCompare className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                       <span>{l('对比方法与实验', 'Compare Papers')}</span>
@@ -3376,7 +3495,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
                   <button
                     type="button"
                     onClick={() => dispatchToAgent('')}
-                    className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                    className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                   >
                     <Bot className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                     <span>{l('发送到 Buddy', 'Send to Buddy')}</span>
@@ -3389,7 +3508,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               type="button"
               onClick={() => void handleToggleFavoriteFromContextMenu()}
               disabled={paperSaving}
-              className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)] disabled:opacity-50"
+              className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)] disabled:opacity-50"
             >
               <Star
                 className="h-3.5 w-3.5 shrink-0 text-[var(--pq-warning)]"
@@ -3405,7 +3524,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             <button
               type="button"
               onClick={handleOpenTagDialogFromContextMenu}
-              className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+              className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
             >
               <Tag className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
               <span>{l('手动加标签', 'Add Tag')}</span>
@@ -3413,7 +3532,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             <button
               type="button"
               onClick={() => void handleOpenMetadataDialogFromContextMenu()}
-              className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+              className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
               <span>{l('解析元数据', 'Parse Metadata')}</span>
@@ -3428,7 +3547,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
                 setPaperContextMenu(null);
                 void handleCopyBibtex(targetIds);
               }}
-              className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+              className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
             >
               <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
               <span>{l('复制 BibTeX', 'Copy BibTeX')}</span>
@@ -3443,26 +3562,48 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
                 setPaperContextMenu(null);
                 handleExportBibtex(targetIds);
               }}
-              className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+              className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
             >
               <FileDown className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
               <span>{l('导出 .bib', 'Export .bib')}</span>
             </button>
             <div className="my-1 border-t border-[var(--pq-border-subtle)]" />
+            {selectedCategory && !selectedCategory.isSystem ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const paper = paperContextMenu.paper;
+                  setPaperContextMenu(null);
+                  void handleRemovePaperFromCurrentCategory(paper);
+                }}
+                className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+              >
+                <FolderMinus className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+                <span>{l('从当前分类移除', 'Remove from Category')}</span>
+              </button>
+            ) : null}
             <button
               type="button"
-              onClick={handleDeletePaperFromContextMenu}
-              className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[12px] text-[var(--pq-danger)] transition-colors hover:bg-[var(--pq-error-bg)]"
+              onClick={() => handleDeletePaperFromContextMenu(false)}
+              className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+            >
+              <Trash2 className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
+              <span>{l('从文库移除（保留 PDF）', 'Remove from Library (Keep PDF)')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDeletePaperFromContextMenu(true)}
+              className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-danger)] transition-colors hover:bg-[var(--pq-error-bg)]"
             >
               <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-              <span>{l('删除文献记录', 'Delete Record')}</span>
+              <span>{l('彻底删除记录及本地 PDF', 'Delete Record & Local PDF')}</span>
             </button>
         </FloatingMenuSurface>
       ) : null}
 
       {metadataDialog ? createPortal(
         <div
-          className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/30 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/35 p-4 dark:bg-black/60"
           onMouseDown={() => {
             if (!metadataDialogBusy) {
               setMetadataDialog(null);
@@ -3478,8 +3619,8 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             }}
           >
             <div className="flex items-start gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--pq-accent-bg)] text-[var(--pq-accent)]">
-                <Sparkles className="h-4.5 w-4.5" strokeWidth={1.9} />
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--pq-radius-lg)] bg-[var(--pq-accent-bg)] text-[var(--pq-accent)]">
+                <Sparkles className="h-4 w-4" strokeWidth={1.75} />
               </span>
               <div className="min-w-0 flex-1">
                 <h2 className="text-base font-semibold text-[var(--pq-text)]">
@@ -3686,26 +3827,39 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         title={
           confirmDialog?.kind === 'delete-category'
             ? l(`删除分类“${confirmDialog.category.name}”？`, `Delete "${confirmDialog.category.name}"?`)
-            : confirmDialog?.kind === 'delete-paper'
-              ? confirmDialog.deleteFiles
-                ? l(`删除“${confirmDialog.paper.title}”及 PDF？`, `Delete "${confirmDialog.paper.title}" & PDF?`)
-                : l(`移除“${confirmDialog.paper.title}”？`, `Remove "${confirmDialog.paper.title}"?`)
-              : ''
+            : confirmDialog?.kind === 'batch-delete-papers'
+              ? l(`从文库移除 ${confirmDialog.paperIds.length} 篇文献？`, `Remove ${confirmDialog.paperIds.length} papers from library?`)
+              : confirmDialog?.kind === 'delete-paper'
+                ? confirmDialog.deleteFiles
+                  ? l(`彻底删除“${confirmDialog.paper.title}”及 PDF？`, `Delete "${confirmDialog.paper.title}" & PDF?`)
+                  : l(`从文库移除“${confirmDialog.paper.title}”？`, `Remove "${confirmDialog.paper.title}"?`)
+                : ''
         }
         description={
           confirmDialog?.kind === 'delete-category'
             ? l('不删本地 PDF。', 'Local PDFs are kept.')
-            : confirmDialog?.kind === 'delete-paper'
-              ? confirmDialog.deleteFiles
-                ? l('磁盘 PDF 将一并删除。', 'PDF file will be deleted.')
-                : l('不删本地 PDF。', 'Local PDF is kept.')
-              : undefined
+            : confirmDialog?.kind === 'batch-delete-papers'
+              ? l('仅移除文库记录，不删本地 PDF，也不自动删除分类。', 'Records are removed. Local PDFs and categories stay intact.')
+              : confirmDialog?.kind === 'delete-paper'
+                ? confirmDialog.deleteFiles
+                  ? l('磁盘 PDF 将一并永久删除，此操作不可恢复。', 'Local PDF file will be permanently deleted.')
+                  : l('仅移除文库记录，不删本地 PDF，也不自动删除分类。', 'Local PDF and categories are kept.')
+                : undefined
         }
-        confirmLabel={l('删除', 'Delete')}
+        confirmLabel={
+          confirmDialog?.kind === 'delete-paper' && confirmDialog.deleteFiles
+            ? l('彻底删除', 'Delete Permanently')
+            : confirmDialog?.kind === 'delete-category'
+              ? l('删除', 'Delete')
+              : l('移除', 'Remove')
+        }
         cancelLabel={l('取消', 'Cancel')}
         busy={dialogBusy}
         danger
-        allowDontAskAgain
+        allowDontAskAgain={
+          confirmDialog?.kind === 'delete-category' ||
+          (confirmDialog?.kind === 'delete-paper' && !confirmDialog.deleteFiles)
+        }
         dontAskAgainLabel={l('不再提示', "Don't ask again")}
         onClose={() => {
           if (!dialogBusy) {
@@ -3718,11 +3872,19 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
           }
 
           if (dontAskAgain) {
-            saveSkipConfirmKey(getConfirmSkipKey(confirmDialog));
+            const skipKey = getConfirmSkipKey(confirmDialog);
+            if (skipKey) {
+              saveSkipConfirmKey(skipKey);
+            }
           }
 
           if (confirmDialog.kind === 'delete-category') {
             void deleteCategoryAfterConfirm(confirmDialog.category);
+            return;
+          }
+
+          if (confirmDialog.kind === 'batch-delete-papers') {
+            void batchDeletePapersAfterConfirm(confirmDialog.paperIds);
             return;
           }
 

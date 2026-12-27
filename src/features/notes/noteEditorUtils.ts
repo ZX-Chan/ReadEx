@@ -231,23 +231,23 @@ export const NOTE_TEMPLATES: NoteTemplate[] = [
 ];
 
 export const BASE_SLASH_COMMANDS: NoteSlashCommandItem[] = [
-  { id: 'paragraph', label: 'Paragraph', description: 'Plain text block', aliases: ['text', 'p'] },
-  { id: 'heading-1', label: 'Heading 1', description: 'Large section title', aliases: ['h1', 'title'] },
-  { id: 'heading-2', label: 'Heading 2', description: 'Medium section title', aliases: ['h2', 'subtitle'] },
-  { id: 'heading-3', label: 'Heading 3', description: 'Small section title', aliases: ['h3'] },
-  { id: 'bullet-list', label: 'Bullet list', description: 'Unordered list', aliases: ['ul', 'list'] },
-  { id: 'ordered-list', label: 'Ordered list', description: 'Numbered list', aliases: ['ol', 'number'] },
-  { id: 'task-list', label: 'Task list', description: 'Checklist with tasks', aliases: ['todo', 'check'] },
-  { id: 'quote', label: 'Quote', description: 'Quoted or extracted text', aliases: ['blockquote', 'cite'] },
-  { id: 'code-block', label: 'Code block', description: 'Preformatted code block', aliases: ['code', 'pre'] },
-  { id: 'table', label: 'Table', description: 'Insert a 3 x 3 table', aliases: ['grid'] },
-  { id: 'component', label: 'Component block', description: 'Structured editable card block', aliases: ['card', 'block'] },
-  { id: 'math', label: 'Math', description: 'Inline LaTeX expression', aliases: ['formula', 'latex'] },
+  { id: 'paragraph', label: 'Paragraph', description: 'Plain text block', aliases: ['text', 'p', '段落', '正文'] },
+  { id: 'heading-1', label: 'Heading 1', description: 'Large section title', aliases: ['h1', 'title', '标题', '一级标题'] },
+  { id: 'heading-2', label: 'Heading 2', description: 'Medium section title', aliases: ['h2', 'subtitle', '标题', '二级标题'] },
+  { id: 'heading-3', label: 'Heading 3', description: 'Small section title', aliases: ['h3', '标题', '三级标题'] },
+  { id: 'bullet-list', label: 'Bullet list', description: 'Unordered list', aliases: ['ul', 'list', '无序列表', '列表'] },
+  { id: 'ordered-list', label: 'Ordered list', description: 'Numbered list', aliases: ['ol', 'number', '有序列表', '编号'] },
+  { id: 'task-list', label: 'Task list', description: 'Checklist with tasks', aliases: ['todo', 'check', '任务列表', '待办'] },
+  { id: 'quote', label: 'Quote', description: 'Quoted or extracted text', aliases: ['blockquote', 'cite', '引用'] },
+  { id: 'code-block', label: 'Code block', description: 'Preformatted code block', aliases: ['code', 'pre', '代码块', '代码'] },
+  { id: 'table', label: 'Table', description: 'Insert a 3 x 3 table', aliases: ['grid', '表格'] },
+  { id: 'component', label: 'Component block', description: 'Structured editable card block', aliases: ['card', 'block', '组件', '卡片'] },
+  { id: 'math', label: 'Math', description: 'Inline LaTeX expression', aliases: ['formula', 'latex', '公式', '数学'] },
   ...NOTE_TEMPLATES.map((template): NoteSlashCommandItem => ({
     id: `template:${template.id}`,
     label: template.label,
     description: `Template - ${template.description}`,
-    aliases: ['template', template.id],
+    aliases: ['template', template.id, '模板'],
   })),
 ];
 

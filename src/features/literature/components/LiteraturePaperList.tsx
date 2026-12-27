@@ -831,6 +831,7 @@ export default function LiteraturePaperList({
     paper: LiteraturePaper,
   ) => {
     if (event.key === 'Enter') {
+      event.preventDefault();
       onOpenPaper(paper);
       return;
     }
@@ -1059,24 +1060,28 @@ export default function LiteraturePaperList({
             <input
               ref={searchInputRef}
               value={searchQuery}
-              onChange={(event) => {
-                const nextVal = event.target.value;
-                if (onHeySubmit && /^\/hey$/i.test(nextVal.trim())) {
-                  onSearchQueryChange('');
-                  onHeySubmit('');
-                  return;
+              onChange={(event) => onSearchQueryChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && onHeySubmit) {
+                  const heyMatch = searchQuery.match(/^\/hey(?:\s+([\s\S]*))?$/i);
+                  if (heyMatch) {
+                    event.preventDefault();
+                    onSearchQueryChange('');
+                    onHeySubmit((heyMatch[1] ?? '').trim());
+                  }
                 }
-                const heyMatch = onHeySubmit ? nextVal.match(/^\/hey\s+([\s\S]*)$/i) : null;
-                if (onHeySubmit && heyMatch) {
-                  onSearchQueryChange('');
-                  onHeySubmit((heyMatch[1] ?? '').trim());
-                  return;
-                }
-                onSearchQueryChange(nextVal);
               }}
-              placeholder={l('搜索文献，或输入 /hey 问 Buddy…', 'Search papers, or /hey to ask Buddy…')}
-              className="h-9 w-full rounded-full bg-[var(--pq-surface-2)] pl-9 pr-9 text-[12.5px] text-[var(--pq-text)] outline-none transition-all duration-[180ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] placeholder:text-[var(--pq-text-faint)] focus:bg-[var(--pq-surface-1)] focus:shadow-[0_0_0_3px_var(--pq-focus-ring)]"
+              placeholder={l('搜索文献，或输入 /hey 回车问 Buddy…', 'Search papers, or /hey + Enter for Buddy…')}
+              className={clsx(
+                'pq-input h-8 w-full rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] pl-9 text-pq-base text-[var(--pq-text)] placeholder:text-[var(--pq-text-faint)]',
+                /^\/hey(?:\s|$)/i.test(searchQuery) ? 'pr-32' : 'pr-9',
+              )}
             />
+            {/^\/hey(?:\s|$)/i.test(searchQuery) && onHeySubmit ? (
+              <span className="pointer-events-none absolute right-8 top-1/2 -translate-y-1/2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-1.5 py-0.5 text-pq-xs font-medium text-[var(--pq-accent)]">
+                {l('Enter 问 Buddy', 'Enter → Buddy')}
+              </span>
+            ) : null}
             {searchQuery ? (
               <button
                 type="button"
@@ -1087,7 +1092,7 @@ export default function LiteraturePaperList({
                 <X className="h-3 w-3" strokeWidth={2.2} />
               </button>
             ) : (
-              <span className="pointer-events-none absolute right-2 top-1/2 inline-flex h-[18px] min-w-[18px] -translate-y-1/2 items-center justify-center rounded-[4px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-1 text-[10px] font-medium text-[var(--pq-text-faint)]">
+              <span className="pointer-events-none absolute right-2 top-1/2 inline-flex h-[18px] min-w-[18px] -translate-y-1/2 items-center justify-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-1 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                 /
               </span>
             )}
@@ -1100,7 +1105,7 @@ export default function LiteraturePaperList({
           >
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute bottom-[2px] left-[2px] top-[2px] rounded-[4px] bg-[var(--pq-surface-1)] transition-transform duration-150"
+              className="pointer-events-none absolute bottom-[2px] left-[2px] top-[2px] rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-1)] transition-transform duration-150"
               style={{
                 width: 'calc((100% - 4px) / 2)',
                 transform: `translateX(${activeSegmentIndex * 100}%)`,
@@ -1116,7 +1121,7 @@ export default function LiteraturePaperList({
                   aria-checked={active}
                   onClick={() => onTitleDisplayModeChange(segment.id)}
                   className={clsx(
-                    'relative z-10 h-full rounded-[4px] px-2.5 text-[11.5px] font-medium transition-colors duration-150',
+                    'relative z-10 h-full rounded-[var(--pq-radius-sm)] px-2.5 text-pq-sm font-medium transition-colors duration-150',
                     active
                       ? 'text-[var(--pq-text)]'
                       : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
@@ -1140,7 +1145,7 @@ export default function LiteraturePaperList({
                   setImportMenuOpen(false);
                 }}
                 className={clsx(
-                  'inline-flex h-8 items-center gap-1 rounded-[var(--pq-radius-sm)] border px-2 text-[12px] font-medium transition-colors',
+                  'inline-flex h-8 items-center gap-1 rounded-[var(--pq-radius-sm)] border px-2 text-pq-sm font-medium transition-colors',
                   activeFilterCount > 0
                     ? 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                     : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -1158,27 +1163,39 @@ export default function LiteraturePaperList({
                 <FloatingMenuSurface
                   x={toolbarMenuAnchor.x}
                   y={toolbarMenuAnchor.y}
+                  lockDirection
                   onClose={() => setTagMenuOpen(false)}
                   className="pq-acrylic pq-model-menu w-80 space-y-3 p-3"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[12px] font-semibold text-[var(--pq-text)]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-pq-sm font-semibold text-[var(--pq-text)]">
                       {l('筛选', 'Filters')}
                     </span>
-                    {activeFilterCount > 0 ? (
+                    <div className="flex items-center gap-2">
+                      {activeFilterCount > 0 ? (
+                        <button
+                          type="button"
+                          onClick={resetAllFilters}
+                          className="text-pq-sm text-[var(--pq-accent)] hover:underline"
+                        >
+                          {l('重置', 'Reset')}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
-                        onClick={resetAllFilters}
-                        className="text-[11.5px] text-[var(--pq-accent)] hover:underline"
+                        onClick={() => setTagMenuOpen(false)}
+                        aria-label={l('关闭筛选', 'Close filters')}
+                        title={l('关闭筛选 (Esc)', 'Close filters (Esc)')}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                       >
-                        {l('重置', 'Reset')}
+                        <X className="h-3.5 w-3.5" strokeWidth={1.9} />
                       </button>
-                    ) : null}
+                    </div>
                   </div>
 
                   {showCcf ? (
                   <div>
-                    <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-faint)]">
+                    <div className="mb-1.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                       CCF
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -1197,7 +1214,7 @@ export default function LiteraturePaperList({
                             aria-pressed={active}
                             onClick={() => toggleSetValue(setCcfFilters, item.id)}
                             className={clsx(
-                              'rounded-[5px] border px-2.5 py-1 text-[11.5px] font-medium transition-colors',
+                              'rounded-[var(--pq-radius-sm)] border px-2.5 py-1 text-pq-sm font-medium transition-colors',
                               active
                                 ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                                 : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -1213,7 +1230,7 @@ export default function LiteraturePaperList({
 
                   {showVenue && venueFilterOptions.length > 0 ? (
                     <div>
-                      <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-faint)]">
+                      <div className="mb-1.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                         {l('会议 / 期刊', 'Venue')}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -1226,14 +1243,14 @@ export default function LiteraturePaperList({
                               aria-pressed={active}
                               onClick={() => toggleSetValue(setVenueFilters, item.key)}
                               className={clsx(
-                                'inline-flex items-center gap-1 rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                                'inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm transition-colors',
                                 active
                                   ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                                   : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
                               )}
                             >
                               <span>{item.label}</span>
-                              <span className="text-[10.5px] tabular-nums opacity-65">{item.count}</span>
+                              <span className="text-pq-xs tabular-nums opacity-65">{item.count}</span>
                             </button>
                           );
                         })}
@@ -1243,7 +1260,7 @@ export default function LiteraturePaperList({
 
                   {showYear ? (
                   <div>
-                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--pq-text-faint)]">
+                    <div className="mb-1.5 flex items-center justify-between text-pq-xs font-medium text-[var(--pq-text-faint)]">
                       <span>{l('年份', 'Year')}</span>
                       <div className="flex gap-1">
                         {[1, 3, 5].map((span) => {
@@ -1265,7 +1282,7 @@ export default function LiteraturePaperList({
                                 }
                               }}
                               className={clsx(
-                                'rounded-[4px] border px-1.5 py-[1px] text-[10.5px] transition-colors',
+                                'rounded-[var(--pq-radius-sm)] border px-1.5 py-[1px] text-pq-xs transition-colors',
                                 active
                                   ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                                   : 'border-transparent text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
@@ -1283,22 +1300,22 @@ export default function LiteraturePaperList({
                         value={yearFrom}
                         onChange={(event) => setYearFrom(event.target.value)}
                         placeholder={l('起', 'From')}
-                        className="pq-input h-7 w-full px-2 text-[12px] tabular-nums"
+                        className="pq-input h-7 w-full px-2 text-pq-sm tabular-nums"
                       />
-                      <span className="text-[11px] text-[var(--pq-text-faint)]">—</span>
+                      <span className="text-pq-xs text-[var(--pq-text-faint)]">—</span>
                       <input
                         type="number"
                         value={yearTo}
                         onChange={(event) => setYearTo(event.target.value)}
                         placeholder={l('止', 'To')}
-                        className="pq-input h-7 w-full px-2 text-[12px] tabular-nums"
+                        className="pq-input h-7 w-full px-2 text-pq-sm tabular-nums"
                       />
                     </div>
                   </div>
                   ) : null}
 
                   <div>
-                    <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-faint)]">
+                    <div className="mb-1.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                       {l('状态', 'Status')}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -1314,7 +1331,7 @@ export default function LiteraturePaperList({
                             aria-pressed={active}
                             onClick={() => toggleSetValue(setReadFilters, item.id)}
                             className={clsx(
-                              'rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                              'rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm transition-colors',
                               active
                                 ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                                 : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -1329,7 +1346,7 @@ export default function LiteraturePaperList({
                         aria-pressed={onlyFavorite}
                         onClick={() => setOnlyFavorite((v) => !v)}
                         className={clsx(
-                          'rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                          'rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm transition-colors',
                           onlyFavorite
                             ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                             : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -1343,7 +1360,7 @@ export default function LiteraturePaperList({
                           aria-pressed={onlyOverview}
                           onClick={() => setOnlyOverview((v) => !v)}
                           className={clsx(
-                            'rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                            'rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm transition-colors',
                             onlyOverview
                               ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                               : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -1358,7 +1375,7 @@ export default function LiteraturePaperList({
                           aria-pressed={onlyMissingVenue}
                           onClick={() => setOnlyMissingVenue((v) => !v)}
                           className={clsx(
-                            'rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                            'rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm transition-colors',
                             onlyMissingVenue
                               ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                               : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -1372,7 +1389,7 @@ export default function LiteraturePaperList({
 
                   {showTags && tags.length > 0 ? (
                     <div>
-                      <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-faint)]">
+                      <div className="mb-1.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                         {l('标签', 'Tags')}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -1392,7 +1409,7 @@ export default function LiteraturePaperList({
                                 toggleSetValue(setTagFilters, tag.id);
                               }}
                               className={clsx(
-                                'inline-flex max-w-[148px] items-center gap-1.5 rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                                'inline-flex max-w-[148px] items-center gap-1.5 rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm transition-colors',
                                 active
                                   ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                                   : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -1434,7 +1451,7 @@ export default function LiteraturePaperList({
                     if (pool.length === 0) return null;
                     return (
                       <div key={col.id}>
-                        <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-faint)]">
+                        <div className="mb-1.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                           {col.name}
                         </div>
                         <div className="flex flex-wrap gap-1.5">
@@ -1447,7 +1464,7 @@ export default function LiteraturePaperList({
                                 aria-pressed={active}
                                 onClick={() => toggleVal(opt.key)}
                                 className={clsx(
-                                  'rounded-[5px] border px-2 py-1 text-[11.5px] transition-colors',
+                                  'rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm transition-colors',
                                   active
                                     ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                                     : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -1496,11 +1513,11 @@ export default function LiteraturePaperList({
                             value={savingViewName}
                             onChange={(event) => setSavingViewName(event.target.value)}
                             placeholder={l('视图名称，如 近3年CCF A', 'View name…')}
-                            className="pq-input h-7 min-w-0 flex-1 px-2 text-[12px]"
+                            className="pq-input h-7 min-w-0 flex-1 px-2 text-pq-sm"
                           />
                           <button
                             type="submit"
-                            className="pq-button-primary h-7 shrink-0 px-2 text-[11.5px]"
+                            className="pq-button-primary h-7 shrink-0 px-2 text-pq-sm"
                           >
                             {l('保存', 'Save')}
                           </button>
@@ -1520,7 +1537,7 @@ export default function LiteraturePaperList({
                         <button
                           type="button"
                           onClick={() => setSavingViewOpen(true)}
-                          className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[5px] border border-dashed border-[var(--pq-border-strong)] bg-transparent text-[11.5px] font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
+                          className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-dashed border-[var(--pq-border-strong)] bg-transparent text-pq-sm font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
                         >
                           <BookmarkPlus className="h-3.5 w-3.5" strokeWidth={1.8} />
                           <span>{l('保存当前筛选为智能视图', 'Save as Smart View')}</span>
@@ -1542,7 +1559,7 @@ export default function LiteraturePaperList({
                   setTagMenuOpen(false);
                   setImportMenuOpen(false);
                 }}
-                className="inline-flex h-8 items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-[12px] font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
+                className="inline-flex h-8 items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
                 title={l('排序方式', 'Sort by')}
               >
                 <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
@@ -1574,7 +1591,7 @@ export default function LiteraturePaperList({
                           setSortMenuOpen(false);
                         }}
                         className={clsx(
-                          'flex w-full items-center justify-between rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[12px] transition-colors',
+                          'flex w-full items-center justify-between rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-sm transition-colors',
                           active
                             ? 'bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                             : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
@@ -1608,7 +1625,7 @@ export default function LiteraturePaperList({
                 type="button"
                 onClick={onImportPdfs}
                 disabled={working}
-                className="inline-flex h-full shrink-0 items-center gap-1.5 rounded-l-[var(--pq-radius-sm)] px-2.5 text-[12px] font-medium transition-colors hover:bg-[var(--pq-accent-button-bg-hover)] disabled:opacity-50"
+                className="inline-flex h-full shrink-0 items-center gap-1.5 rounded-l-[var(--pq-radius-sm)] px-2.5 text-pq-sm font-medium transition-colors hover:bg-[var(--pq-accent-button-bg-hover)] disabled:opacity-50"
                 title={l('导入 PDF', 'Import PDF')}
               >
                 <FilePlus2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
@@ -1647,7 +1664,7 @@ export default function LiteraturePaperList({
                       setImportMenuOpen(false);
                       onImportPdfs();
                     }}
-                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                   >
                     <FilePlus2 className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                     <span>{l('选择 PDF 文件', 'Select PDF Files')}</span>
@@ -1658,7 +1675,7 @@ export default function LiteraturePaperList({
                       setImportMenuOpen(false);
                       onImportPdfFolder();
                     }}
-                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                    className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                   >
                     <FolderInput className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                     <span>{l('导入整个文件夹', 'Import Folder')}</span>
@@ -1672,7 +1689,7 @@ export default function LiteraturePaperList({
                           setImportMenuOpen(false);
                           onQuickAddIdentifier();
                         }}
-                        className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                        className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                       >
                         <Link2 className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                         <span>{l('通过 arXiv / DOI 添加', 'Add by arXiv / DOI')}</span>
@@ -1687,7 +1704,7 @@ export default function LiteraturePaperList({
 
         {duplicateGroupCount > 0 ? (
           <div
-            className="mt-2 flex items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] border px-2.5 py-1 text-[11.5px]"
+            className="mt-2 flex items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] border px-2.5 py-1 text-pq-sm"
             style={{
               borderColor: 'color-mix(in srgb, var(--pq-warning) 30%, transparent)',
               backgroundColor: 'color-mix(in srgb, var(--pq-warning) 8%, transparent)',
@@ -1704,7 +1721,7 @@ export default function LiteraturePaperList({
                 <button
                   type="button"
                   onClick={onSelectDuplicates}
-                  className="bg-transparent text-[11.5px] font-medium text-[var(--pq-text-muted)] hover:text-[var(--pq-text)] hover:underline"
+                  className="bg-transparent text-pq-sm font-medium text-[var(--pq-text-muted)] hover:text-[var(--pq-text)] hover:underline"
                 >
                   {l('勾选查看', 'Select')}
                 </button>
@@ -1713,7 +1730,7 @@ export default function LiteraturePaperList({
                 <button
                   type="button"
                   onClick={onCleanDuplicates}
-                  className="bg-transparent text-[11.5px] font-medium text-[var(--pq-warning)] hover:underline"
+                  className="bg-transparent text-pq-sm font-medium text-[var(--pq-warning)] hover:underline"
                 >
                   {l('一键去重', 'Deduplicate')}
                 </button>
@@ -1722,8 +1739,27 @@ export default function LiteraturePaperList({
           </div>
         ) : null}
 
+        {papers.length > 0 ? (
+          <div className="mt-1.5 flex items-center justify-between gap-2 text-pq-xs text-[var(--pq-text-faint)]">
+            <span className="tabular-nums">
+              {l(
+                `显示 ${visiblePapers.length} / ${papers.length} 篇`,
+                `Showing ${visiblePapers.length} / ${papers.length}`,
+              )}
+            </span>
+            {papers.length >= 500 ? (
+              <span
+                className="text-[var(--pq-warning)]"
+                title={l('当前单次加载上限为 500 条，可按分类或搜索缩小范围。', 'Library view currently caps each load at 500 papers. Use categories or search to narrow results.')}
+              >
+                {l('已达 500 条上限', '500-item load cap reached')}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
         {error ? (
-          <div className="mt-2 flex items-center gap-2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2.5 py-1 text-[11.5px] text-[var(--pq-error)]">
+          <div className="mt-2 flex items-center gap-2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2.5 py-1 text-pq-sm text-[var(--pq-error)]">
             <span className="truncate">{error}</span>
           </div>
         ) : null}
@@ -1762,7 +1798,7 @@ export default function LiteraturePaperList({
         {!loading && visiblePapers.length > 0 ? (
           <div
             data-col-header-row="true"
-            className="sticky top-0 z-20 grid shrink-0 items-stretch border-b border-l-2 border-b-[var(--pq-border)] border-l-transparent bg-[var(--pq-surface-2)] text-[11.5px] font-medium text-[var(--pq-text-muted)] select-none"
+            className="sticky top-0 z-20 grid shrink-0 items-stretch border-b border-l-2 border-b-[var(--pq-border)] border-l-transparent bg-[var(--pq-surface-2)] text-pq-sm font-medium text-[var(--pq-text-muted)] select-none"
             style={wideGridStyle}
           >
             <div data-col-key="title" className="relative flex h-8 min-w-0 items-center gap-2 pl-3 pr-2">
@@ -1782,7 +1818,7 @@ export default function LiteraturePaperList({
                     visiblePapers.every((p) => selectedIdSet.has(p.id))
                   }
                   className={clsx(
-                    'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border transition-colors',
+                    'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors',
                     visiblePapers.length > 0 && visiblePapers.every((p) => selectedIdSet.has(p.id))
                       ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
                       : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] hover:border-[var(--pq-accent)]',
@@ -1812,7 +1848,7 @@ export default function LiteraturePaperList({
                 onDoubleClick={resetColWidths}
                 className="group/resize absolute -right-[5px] top-0 bottom-0 z-10 flex w-[10px] cursor-col-resize items-center justify-center"
               >
-                <span className="h-3.5 w-[1px] bg-[var(--pq-border-strong)] transition-all group-hover/resize:h-full group-hover/resize:w-[2px] group-hover/resize:bg-[var(--pq-accent)]" />
+                <span className="h-3.5 w-[1px] bg-[var(--pq-border-strong)] transition-[height,width,background-color] group-hover/resize:h-full group-hover/resize:w-[2px] group-hover/resize:bg-[var(--pq-accent)]" />
               </div>
             </div>
             {orderedTableColumns.map((colKey, colIndex) => {
@@ -1824,7 +1860,7 @@ export default function LiteraturePaperList({
                     onDoubleClick={resetColWidths}
                     className="group/resize absolute -right-[5px] top-0 bottom-0 z-10 flex w-[10px] cursor-col-resize items-center justify-center"
                   >
-                    <span className="h-3.5 w-[1px] bg-[var(--pq-border-strong)] transition-all group-hover/resize:h-full group-hover/resize:w-[2px] group-hover/resize:bg-[var(--pq-accent)]" />
+                    <span className="h-3.5 w-[1px] bg-[var(--pq-border-strong)] transition-[height,width,background-color] group-hover/resize:h-full group-hover/resize:w-[2px] group-hover/resize:bg-[var(--pq-accent)]" />
                   </div>
                 );
               if (colKey === 'authors') {
@@ -1960,7 +1996,7 @@ export default function LiteraturePaperList({
           </div>
         ) : visiblePapers.length === 0 ? (
           <div className="flex h-full min-h-[280px] flex-col items-center justify-center px-6 text-center">
-            <p className="text-[13px] text-[var(--pq-text-muted)]">
+            <p className="text-pq-base text-[var(--pq-text-muted)]">
               {activeFilterCount > 0
                 ? l('没有符合当前筛选条件的文献。', 'No papers match the current filters.')
                 : l('暂无文献，拖入 PDF 或点击导入。', 'No papers yet. Drop PDFs or click import.')}
@@ -1969,7 +2005,7 @@ export default function LiteraturePaperList({
               <button
                 type="button"
                 onClick={resetAllFilters}
-                className="pq-button mt-3 h-8 px-3 text-[12.5px]"
+                className="pq-button mt-3 h-8 px-3 text-pq-base"
               >
                 {l('重置筛选', 'Reset Filters')}
               </button>
@@ -1978,7 +2014,7 @@ export default function LiteraturePaperList({
                 type="button"
                 onClick={onImportPdfs}
                 disabled={working}
-                className="pq-button mt-3 h-8 px-3 text-[12.5px]"
+                className="pq-button mt-3 h-8 px-3 text-pq-base"
               >
                 <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.8} />
                 {l('导入 PDF', 'Import PDF')}
@@ -2105,7 +2141,7 @@ export default function LiteraturePaperList({
                             aria-label={l('选择文献', 'Select paper')}
                             aria-pressed={checked}
                             className={clsx(
-                              'flex h-3.5 w-3.5 items-center justify-center rounded-[3px] border transition-colors',
+                              'flex h-3.5 w-3.5 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors',
                               checked
                                 ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)] opacity-100'
                                 : multiSelectActive
@@ -2135,7 +2171,7 @@ export default function LiteraturePaperList({
                           ) : null}
                           <div
                             className={clsx(
-                              'min-w-0 flex-1 line-clamp-2 text-[13.5px] leading-[1.38] text-[var(--pq-text)]',
+                              'min-w-0 flex-1 line-clamp-2 text-pq-base leading-[1.38] text-[var(--pq-text)]',
                               titleDisplayMode === 'bilingual' || (showReadStatus && isUnread)
                                 ? 'font-bold'
                                 : 'font-medium',
@@ -2169,11 +2205,11 @@ export default function LiteraturePaperList({
                                 `Open linked notes (${(notesByPaperId[paper.id] ?? []).length})`,
                               )}
                               aria-label={l('打开关联笔记', 'Open linked notes')}
-                              className="mt-[2px] inline-flex shrink-0 items-center gap-0.5 rounded-[4px] p-[1px] text-[var(--pq-success)] transition-colors hover:bg-[var(--pq-hover)]"
+                              className="mt-[2px] inline-flex shrink-0 items-center gap-0.5 rounded-[var(--pq-radius-sm)] p-[1px] text-[var(--pq-success)] transition-colors hover:bg-[var(--pq-hover)]"
                             >
                               <NotebookText className="h-3 w-3" strokeWidth={2} />
                               {(notesByPaperId[paper.id] ?? []).length > 1 ? (
-                                <span className="text-[10px] font-semibold tabular-nums leading-none">
+                                <span className="text-pq-xs font-semibold tabular-nums leading-none">
                                   {(notesByPaperId[paper.id] ?? []).length}
                                 </span>
                               ) : null}
@@ -2181,13 +2217,13 @@ export default function LiteraturePaperList({
                           ) : null}
                         </div>
                         {secondaryTitle ? (
-                          <div className="mt-1 line-clamp-2 border-l-2 border-[var(--pq-border)] pl-2 text-[12px] font-normal leading-[1.4] text-[var(--pq-text-muted)]">
+                          <div className="mt-1 line-clamp-2 border-l-2 border-[var(--pq-border)] pl-2 text-pq-sm font-normal leading-[1.4] text-[var(--pq-text-muted)]">
                             {secondaryTitle}
                           </div>
                         ) : null}
                         {searchQuery.trim().length >= 2 && fulltextSnippets[paper.id] ? (
                           <div
-                            className="mt-1 line-clamp-1 text-[11px] leading-[1.35] text-[var(--pq-text-faint)]"
+                            className="mt-1 line-clamp-1 text-pq-xs leading-[1.35] text-[var(--pq-text-faint)]"
                             title={fulltextSnippets[paper.id]}
                           >
                             <span className="mr-1 font-medium text-[var(--pq-accent)]">{l('正文', 'Body')}</span>
@@ -2200,7 +2236,7 @@ export default function LiteraturePaperList({
                     {orderedTableColumns.map((colKey) => {
                       if (colKey === 'authors') {
                         return (
-                          <div key={colKey} className="min-w-0 truncate px-2.5 pt-[2px] text-left text-[12px] text-[var(--pq-text-muted)]">
+                          <div key={colKey} className="min-w-0 truncate px-2.5 pt-[2px] text-left text-pq-sm text-[var(--pq-text-muted)]">
                             {authorLabel || '—'}
                           </div>
                         );
@@ -2213,19 +2249,19 @@ export default function LiteraturePaperList({
                                 <span
                                   title={formatCcfTooltip(ccfMatch)}
                                   className={clsx(
-                                    'inline-flex h-[22px] min-w-[28px] shrink-0 items-center justify-center rounded-[4px] border px-1.5 text-[12.5px] font-bold tabular-nums leading-none',
+                                    'inline-flex h-[22px] min-w-[28px] shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border px-1.5 text-pq-base font-bold tabular-nums leading-none',
                                     ccfBadgeClassName(ccfMatch.tier),
                                   )}
                                 >
                                   <span>{ccfMatch.tier}</span>
                                   {ccfMatch.coreRank ? (
-                                    <sup className="ml-[1px] text-[10px] leading-none">*</sup>
+                                    <sup className="ml-[1px] text-pq-xs leading-none">*</sup>
                                   ) : null}
                                 </span>
                               ) : null}
                               <span
                                 title={ccfMatch?.fullName || venueLabel || undefined}
-                                className="min-w-0 truncate text-[13px] font-medium text-[var(--pq-text)]"
+                                className="min-w-0 truncate text-pq-base font-medium text-[var(--pq-text)]"
                               >
                                 {formatVenueShortName(venueLabel, ccfMatch) || '—'}
                               </span>
@@ -2239,7 +2275,7 @@ export default function LiteraturePaperList({
                                 }}
                                 title={resolvePaperExternalUrl(paper)}
                                 aria-label={l('打开外部链接', 'Open external link')}
-                                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-[var(--pq-text-faint)] opacity-0 transition-opacity hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)] group-hover:opacity-100"
+                                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] opacity-0 transition-opacity hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)] group-hover:opacity-100"
                               >
                                 <ExternalLink className="h-3 w-3" strokeWidth={1.9} />
                               </button>
@@ -2257,40 +2293,40 @@ export default function LiteraturePaperList({
                                     key={tag.id}
                                     title={tag.name}
                                     style={tagBadgeStyle(tagHueMap.get(tag.name.trim()) ?? 214)}
-                                    className="pq-tag-badge inline-flex max-w-full items-center truncate rounded-[4px] px-1.5 py-[2px] text-[11px] font-medium leading-tight"
+                                    className="pq-tag-badge inline-flex max-w-full items-center truncate rounded-[var(--pq-radius-sm)] px-1.5 py-[2px] text-pq-xs font-medium leading-tight"
                                   >
                                     <span className="truncate">{tag.name}</span>
                                   </span>
                                 ))}
                                 {(paper.tags ?? []).length > 4 ? (
-                                  <span className="self-center text-[10.5px] text-[var(--pq-text-faint)]">
+                                  <span className="self-center text-pq-xs text-[var(--pq-text-faint)]">
                                     +{(paper.tags ?? []).length - 4}
                                   </span>
                                 ) : null}
                               </>
                             ) : (
-                              <span className="text-[12px] text-[var(--pq-text-faint)]">—</span>
+                              <span className="text-pq-sm text-[var(--pq-text-faint)]">—</span>
                             )}
                           </div>
                         );
                       }
                       if (colKey === 'doi') {
                         return (
-                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-left text-[11.5px] text-[var(--pq-text-faint)]" title={paper.doi || undefined}>
+                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-left text-pq-sm text-[var(--pq-text-faint)]" title={paper.doi || undefined}>
                             {paper.doi || '—'}
                           </div>
                         );
                       }
                       if (colKey === 'citations') {
                         return (
-                          <div key={colKey} className="px-2 pt-[2px] text-center text-[12px] tabular-nums text-[var(--pq-text-muted)]">
+                          <div key={colKey} className="px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
                             {formatCitationCount(citationsByPaperId[paper.id])}
                           </div>
                         );
                       }
                       if (colKey === 'year') {
                         return (
-                          <div key={colKey} className="flex items-center justify-center gap-0.5 px-2 pt-[2px] text-center text-[12px] tabular-nums text-[var(--pq-text-muted)]">
+                          <div key={colKey} className="flex items-center justify-center gap-0.5 px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
                             <span>{paper.year || '—'}</span>
                             {manualSortingEnabled ? (
                               <span
@@ -2312,21 +2348,21 @@ export default function LiteraturePaperList({
                       if (colKey === 'keywords') {
                         const kw = (paper.keywords ?? []).join(', ');
                         return (
-                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-[12px] text-[var(--pq-text-muted)]" title={kw || undefined}>
+                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-pq-sm text-[var(--pq-text-muted)]" title={kw || undefined}>
                             {kw || '—'}
                           </div>
                         );
                       }
                       if (colKey === 'importedAt') {
                         return (
-                          <div key={colKey} className="px-2 pt-[2px] text-center text-[11.5px] tabular-nums text-[var(--pq-text-muted)]">
+                          <div key={colKey} className="px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
                             {formatDateCell(paper.importedAt)}
                           </div>
                         );
                       }
                       if (colKey === 'lastReadAt') {
                         return (
-                          <div key={colKey} className="px-2 pt-[2px] text-center text-[11.5px] tabular-nums text-[var(--pq-text-muted)]">
+                          <div key={colKey} className="px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
                             {formatDateCell(paper.lastReadAt)}
                           </div>
                         );
@@ -2334,28 +2370,28 @@ export default function LiteraturePaperList({
                       if (colKey === 'readingProgress') {
                         const pct = Math.round(Math.min(100, Math.max(0, (paper.readingProgress || 0) * (paper.readingProgress <= 1 ? 100 : 1))));
                         return (
-                          <div key={colKey} className="px-2 pt-[2px] text-center text-[11.5px] tabular-nums text-[var(--pq-text-muted)]">
+                          <div key={colKey} className="px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
                             {pct > 0 ? `${pct}%` : '—'}
                           </div>
                         );
                       }
                       if (colKey === 'source') {
                         return (
-                          <div key={colKey} className="truncate px-2 pt-[2px] text-center text-[11.5px] text-[var(--pq-text-muted)]">
+                          <div key={colKey} className="truncate px-2 pt-[2px] text-center text-pq-sm text-[var(--pq-text-muted)]">
                             {paper.source === 'zotero' ? 'Zotero' : l('本地', 'Local')}
                           </div>
                         );
                       }
                       if (colKey === 'abstract') {
                         return (
-                          <div key={colKey} className="line-clamp-2 px-2.5 pt-[2px] text-[11.5px] leading-[1.35] text-[var(--pq-text-muted)]" title={paper.abstractText || undefined}>
+                          <div key={colKey} className="line-clamp-2 px-2.5 pt-[2px] text-pq-sm leading-[1.35] text-[var(--pq-text-muted)]" title={paper.abstractText || undefined}>
                             {paper.abstractText?.trim() || '—'}
                           </div>
                         );
                       }
                       if (colKey === 'userNote') {
                         return (
-                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-[11.5px] text-[var(--pq-text-muted)]" title={paper.userNote || undefined}>
+                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-pq-sm text-[var(--pq-text-muted)]" title={paper.userNote || undefined}>
                             {paper.userNote?.trim() || '—'}
                           </div>
                         );
@@ -2375,7 +2411,7 @@ export default function LiteraturePaperList({
                                   setPaperCustomFieldValue(paper.id, customCol.id, !checked);
                                 }}
                                 className={clsx(
-                                  'flex h-4 w-4 items-center justify-center rounded-[3px] border transition-colors',
+                                  'flex h-4 w-4 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors',
                                   checked
                                     ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
                                     : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-transparent hover:border-[var(--pq-accent)]',
@@ -2396,7 +2432,7 @@ export default function LiteraturePaperList({
                                 onChange={(event) =>
                                   setPaperCustomFieldValue(paper.id, customCol.id, event.target.value)
                                 }
-                                className="h-6 w-full min-w-0 truncate rounded-[4px] border border-[var(--pq-border-subtle)] bg-transparent px-1.5 text-[11.5px] text-[var(--pq-text)] outline-none hover:border-[var(--pq-border-strong)] focus:border-[var(--pq-accent)]"
+                                className="h-6 w-full min-w-0 truncate rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-transparent px-1.5 text-pq-sm text-[var(--pq-text)] outline-none hover:border-[var(--pq-border-strong)] focus:border-[var(--pq-accent)]"
                               >
                                 <option value="">—</option>
                                 {options.map((opt) => (
@@ -2422,19 +2458,19 @@ export default function LiteraturePaperList({
                                     <span
                                       key={tag}
                                       style={tagBadgeStyle(hueMap.get(tag) ?? 210)}
-                                      className="pq-tag-badge inline-flex max-w-full items-center truncate rounded-[4px] px-1.5 py-[2px] text-[11px] font-medium leading-tight"
+                                      className="pq-tag-badge inline-flex max-w-full items-center truncate rounded-[var(--pq-radius-sm)] px-1.5 py-[2px] text-pq-xs font-medium leading-tight"
                                     >
                                       <span className="truncate">{tag}</span>
                                     </span>
                                   ))}
                                   {tagsList.length > 3 ? (
-                                    <span className="self-center text-[10.5px] text-[var(--pq-text-faint)]">
+                                    <span className="self-center text-pq-xs text-[var(--pq-text-faint)]">
                                       +{tagsList.length - 3}
                                     </span>
                                   ) : null}
                                 </>
                               ) : (
-                                <span className="text-[12px] text-[var(--pq-text-faint)]">—</span>
+                                <span className="text-pq-sm text-[var(--pq-text-faint)]">—</span>
                               )}
                             </div>
                           );
@@ -2443,7 +2479,7 @@ export default function LiteraturePaperList({
                         return (
                           <div
                             key={colKey}
-                            className="truncate px-2.5 pt-[2px] text-[12px] text-[var(--pq-text-muted)]"
+                            className="truncate px-2.5 pt-[2px] text-pq-sm text-[var(--pq-text-muted)]"
                             title={displayStr !== '—' ? displayStr : undefined}
                           >
                             {displayStr}
@@ -2467,7 +2503,7 @@ export default function LiteraturePaperList({
       {multiSelectActive ? (
         <div className="pointer-events-none absolute bottom-3 left-0 right-0 z-30 flex justify-center px-3">
           <div className="pq-acrylic pointer-events-auto flex flex-wrap items-center gap-1 rounded-[var(--pq-radius-md)] px-2.5 py-1.5">
-            <span className="px-2 text-[12px] font-medium tabular-nums text-[var(--pq-text)]">
+            <span className="px-2 text-pq-sm font-medium tabular-nums text-[var(--pq-text)]">
               {l(`已选 ${selectedPaperIds.length} 篇`, `${selectedPaperIds.length} selected`)}
             </span>
 
@@ -2475,7 +2511,7 @@ export default function LiteraturePaperList({
               <button
                 type="button"
                 onClick={() => onBatchFavorite(selectedPaperIds)}
-                className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-[12px] font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-pq-sm font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
               >
                 <Star className="h-3.5 w-3.5 text-[var(--pq-warning)]" strokeWidth={1.8} />
                 {l('收藏', 'Favorite')}
@@ -2491,7 +2527,7 @@ export default function LiteraturePaperList({
                     setBatchCatAnchor({ x: rect.left, y: rect.top - 6 });
                     setBatchCategoryMenuOpen((open) => !open);
                   }}
-                  className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-[12px] font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                  className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-pq-sm font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                 >
                   <FolderInput className="h-3.5 w-3.5" strokeWidth={1.8} />
                   {l('归类', 'Move')}
@@ -2512,7 +2548,7 @@ export default function LiteraturePaperList({
                           onBatchAssignCategory(selectedPaperIds, cat.id);
                           setBatchCategoryMenuOpen(false);
                         }}
-                        className="flex w-full items-center truncate rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                        className="flex w-full items-center truncate rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-sm text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                       >
                         {cat.name}
                       </button>
@@ -2526,7 +2562,7 @@ export default function LiteraturePaperList({
               <button
                 type="button"
                 onClick={() => onBatchExportBibtex(selectedPaperIds)}
-                className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-[12px] font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-pq-sm font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
               >
                 <FileDown className="h-3.5 w-3.5" strokeWidth={1.8} />
                 {l('导出 .bib', 'Export .bib')}
@@ -2537,7 +2573,7 @@ export default function LiteraturePaperList({
               <button
                 type="button"
                 onClick={() => onBatchTranslate(selectedPaperIds)}
-                className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-pq-sm font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
               >
                 <Languages className="h-3.5 w-3.5" strokeWidth={1.9} />
                 {l('翻译', 'Translate')}
@@ -2548,7 +2584,7 @@ export default function LiteraturePaperList({
               <button
                 type="button"
                 onClick={() => onBatchDelete(selectedPaperIds)}
-                className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-[var(--pq-danger)] transition hover:bg-[var(--pq-error-bg)]"
+                className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-pq-sm font-medium text-[var(--pq-danger)] transition hover:bg-[var(--pq-error-bg)]"
               >
                 <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />
                 {l('删除', 'Delete')}
@@ -2571,13 +2607,13 @@ export default function LiteraturePaperList({
       ) : null}
       {dragGhost ? createPortal(
         <div
-          className="pq-acrylic pointer-events-none fixed z-[10050] flex max-w-[280px] items-center gap-2.5 rounded-[12px] px-3 py-2 shadow-[var(--pq-shadow-dialog)] ring-1 ring-[var(--pq-accent-border-strong)]"
+          className="pq-acrylic pointer-events-none fixed z-[10050] flex max-w-[280px] items-center gap-2.5 rounded-[var(--pq-radius-lg)] px-3 py-2 shadow-[var(--pq-shadow-dialog)] ring-1 ring-[var(--pq-accent-border-strong)]"
           style={{
             left: Math.min(dragGhost.x + 14, window.innerWidth - 296),
             top: Math.min(dragGhost.y + 14, window.innerHeight - 64),
           }}
         >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--pq-radius-md)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]">
             {dragGhost.targetCategoryName ? (
               <FolderInput className="h-4 w-4" strokeWidth={2} />
             ) : (
@@ -2585,10 +2621,10 @@ export default function LiteraturePaperList({
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[12px] font-semibold text-[var(--pq-text)]">
+            <div className="truncate text-pq-sm font-semibold text-[var(--pq-text)]">
               {dragGhost.paperTitle}
             </div>
-            <div className="mt-0.5 truncate text-[11px] font-medium text-[var(--pq-accent)]">
+            <div className="mt-0.5 truncate text-pq-xs font-medium text-[var(--pq-accent)]">
               {dragGhost.targetCategoryName
                 ? l(`松开归入「${dragGhost.targetCategoryName}」`, `Drop into "${dragGhost.targetCategoryName}"`)
                 : dragGhost.mode === 'sort'
@@ -2604,9 +2640,9 @@ export default function LiteraturePaperList({
           x={notePicker.x}
           y={notePicker.y}
           onClose={() => setNotePicker(null)}
-          className="pq-popover-in w-56 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
+          className="pq-popover-in w-56 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
         >
-            <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--pq-text-faint)]">
+            <div className="px-2 py-1 text-pq-xs font-medium text-[var(--pq-text-faint)]">
               {l('关联笔记', 'Linked Notes')}
             </div>
             <div className="max-h-56 overflow-y-auto">
@@ -2618,7 +2654,7 @@ export default function LiteraturePaperList({
                     setNotePicker(null);
                     emitOpenNote(item.id);
                   }}
-                  className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                  className="flex w-full items-center gap-1.5 rounded-[var(--pq-radius-sm)] px-2 py-1.5 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                 >
                   <NotebookText className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                   <span className="min-w-0 flex-1 truncate">{item.title || l('未命名笔记', 'Untitled')}</span>

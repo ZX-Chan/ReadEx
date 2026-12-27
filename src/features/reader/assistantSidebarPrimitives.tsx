@@ -39,7 +39,7 @@ function SectionCard({
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2.5">
             {icon ? (
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--pq-radius-md)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]">
                 {icon}
               </span>
             ) : null}
@@ -68,7 +68,7 @@ function StatusBadge({
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium',
+        'inline-flex items-center rounded-full border px-2.5 py-0.5 text-pq-xs font-medium',
         tone === 'neutral' && 'border-[var(--pq-border)] bg-[var(--pq-surface-2)] text-[var(--pq-text-muted)]',
         tone === 'accent' && 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]',
         tone === 'success' && 'border-emerald-500/25 bg-[var(--pq-success-bg)] text-[var(--pq-success)]',
@@ -91,7 +91,7 @@ function HintPanel({
   return (
     <div
       className={cn(
-        'rounded-[var(--pq-radius-md)] border border-dashed border-[var(--pq-border)] bg-[var(--pq-surface-2)]/60 px-4 py-3.5 text-sm leading-6 text-[var(--pq-text-muted)]',
+        'rounded-[var(--pq-radius-md)] border border-dashed border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-4 py-3.5 text-sm leading-6 text-[var(--pq-text-muted)]',
         className,
       )}
     >
@@ -204,7 +204,7 @@ function MarkdownPreview({
           '[&_code]:rounded [&_code]:bg-[var(--pq-surface-2)] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.88em] [&_code]:text-[var(--pq-accent)]',
           '[&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-[var(--pq-radius-md)] [&_pre]:border [&_pre]:border-[var(--pq-border)] [&_pre]:bg-[var(--pq-bg-secondary)] [&_pre]:p-3.5 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-[var(--pq-text)]',
           '[&_a]:font-medium [&_a]:text-[var(--pq-accent)] [&_a]:underline [&_a]:underline-offset-2',
-          '[&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-hidden [&_table]:rounded-lg [&_th]:border [&_th]:border-[var(--pq-border)] [&_th]:bg-[var(--pq-surface-2)] [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold [&_th]:text-[var(--pq-text)] [&_td]:border [&_td]:border-[var(--pq-border)] [&_td]:px-3 [&_td]:py-2',
+          '[&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-hidden [&_table]:rounded-[var(--pq-radius-md)] [&_th]:border [&_th]:border-[var(--pq-border)] [&_th]:bg-[var(--pq-surface-2)] [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold [&_th]:text-[var(--pq-text)] [&_td]:border [&_td]:border-[var(--pq-border)] [&_td]:px-3 [&_td]:py-2',
           '[&_hr]:my-4 [&_hr]:border-[var(--pq-border)] [&_.katex]:text-[var(--pq-text)] [&_.katex-display]:my-4 [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-2',
           className,
         )}
@@ -273,7 +273,7 @@ function SummaryPanel({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--pq-text)]">
+        <div className="flex items-center gap-2 text-pq-md font-semibold text-[var(--pq-text)]">
           <Sparkles className="h-4 w-4 text-[var(--pq-accent)]" strokeWidth={1.8} />
           <span>{compact ? l('论文概览', 'Overview') : l('AI 概览', 'AI Overview')}</span>
         </div>
@@ -282,7 +282,7 @@ function SummaryPanel({
           data-tour="generate-summary"
           onClick={onGenerateSummary}
           disabled={loading}
-          className="pq-button h-7 px-2.5 text-[12px] disabled:opacity-60"
+          className="pq-button h-7 px-2.5 text-pq-sm disabled:opacity-60"
         >
           {loading
             ? l('生成中…', 'Generating…')
@@ -293,25 +293,25 @@ function SummaryPanel({
       </div>
 
       {!paperSummary && !hasBlocks ? (
-        <div className="rounded-[8px] border border-dashed border-[var(--pq-border)] px-4 py-6 text-center text-[12.5px] text-[var(--pq-text-faint)]">
+        <div className="rounded-[var(--pq-radius-md)] border border-dashed border-[var(--pq-border)] px-4 py-6 text-center text-pq-base text-[var(--pq-text-faint)]">
           {l('请先加载 PDF', 'Load a PDF first')}
         </div>
       ) : null}
 
       {!paperSummary && hasBlocks && !aiConfigured ? (
-        <div className="rounded-[8px] border border-dashed border-[var(--pq-border)] px-4 py-6 text-center text-[12.5px] text-[var(--pq-text-muted)]">
+        <div className="rounded-[var(--pq-radius-md)] border border-dashed border-[var(--pq-border)] px-4 py-6 text-center text-pq-base text-[var(--pq-text-muted)]">
           {l('请先在设置中配置 AI 模型', 'Configure an AI model in Settings first')}
         </div>
       ) : null}
 
       {!paperSummary && hasBlocks && aiConfigured && !loading && !error ? (
-        <div className="rounded-[8px] border border-dashed border-[var(--pq-border)] px-4 py-8 text-center text-[12.5px] text-[var(--pq-text-faint)]">
+        <div className="rounded-[var(--pq-radius-md)] border border-dashed border-[var(--pq-border)] px-4 py-8 text-center text-pq-base text-[var(--pq-text-faint)]">
           {l('暂无概览', 'No overview yet')}
         </div>
       ) : null}
 
       {error ? (
-        <div className="rounded-[7px] bg-[var(--pq-error-bg)] px-3.5 py-2.5 text-[12.5px] text-[var(--pq-error)]">
+        <div className="rounded-[var(--pq-radius-md)] bg-[var(--pq-error-bg)] px-3.5 py-2.5 text-pq-base text-[var(--pq-error)]">
           {error}
         </div>
       ) : null}
@@ -319,8 +319,8 @@ function SummaryPanel({
       {loading ? (
         <div className="space-y-2.5">
           <div className="h-4 w-1/3 animate-pulse rounded bg-[var(--pq-surface-2)]" />
-          <div className="h-16 animate-pulse rounded-[7px] bg-[var(--pq-surface-2)]" />
-          <div className="h-16 animate-pulse rounded-[7px] bg-[var(--pq-surface-2)]" />
+          <div className="h-16 animate-pulse rounded-[var(--pq-radius-md)] bg-[var(--pq-surface-2)]" />
+          <div className="h-16 animate-pulse rounded-[var(--pq-radius-md)] bg-[var(--pq-surface-2)]" />
         </div>
       ) : null}
 
@@ -332,7 +332,7 @@ function SummaryPanel({
                 {paperSummary.keywords.map((kw) => (
                   <span
                     key={kw}
-                    className="rounded-[4px] bg-[var(--pq-surface-2)] px-2 py-0.5 text-[11px] text-[var(--pq-text-muted)]"
+                    className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] px-2 py-0.5 text-pq-xs text-[var(--pq-text-muted)]"
                   >
                     {kw}
                   </span>
@@ -346,7 +346,7 @@ function SummaryPanel({
                   type="button"
                   onClick={() => setActiveTab(section.key)}
                   className={cn(
-                    'rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors',
+                    'rounded-[var(--pq-radius-sm)] px-2 py-1 text-pq-sm font-medium transition-colors',
                     activeCompactSection?.key === section.key
                       ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                       : 'bg-transparent text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
@@ -359,7 +359,7 @@ function SummaryPanel({
             {activeCompactSection ? (
               <MarkdownPreview
                 content={activeCompactSection.content}
-                className="text-[13px] leading-[1.7] text-[var(--pq-text)]"
+                className="text-pq-base leading-[1.7] text-[var(--pq-text)]"
               />
             ) : null}
           </div>
@@ -367,22 +367,22 @@ function SummaryPanel({
           <div className="space-y-6">
             {/* TL;DR + Abstract lead */}
             {paperSummary.overview || paperSummary.abstract ? (
-              <section className="rounded-[8px] border border-[var(--pq-border-subtle)] border-l-[3px] border-l-[var(--pq-accent)] bg-[var(--pq-surface-2)] px-5 py-4">
-                <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-[var(--pq-accent)]">
+              <section className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border-subtle)] border-l-[3px] border-l-[var(--pq-accent)] bg-[var(--pq-surface-2)] px-5 py-4">
+                <div className="mb-1.5 text-pq-xs font-semibold tracking-wide text-[var(--pq-accent)]">
                   {l('一句话 / 核心概览', 'TL;DR')}
                 </div>
                 <MarkdownPreview
                   content={paperSummary.overview || paperSummary.abstract}
-                  className="text-[14px] leading-[1.78] text-[var(--pq-text)]"
+                  className="text-pq-md leading-[1.78] text-[var(--pq-text)]"
                 />
                 {paperSummary.overview && paperSummary.abstract ? (
                   <details className="mt-3 border-t border-[var(--pq-border-subtle)] pt-2.5">
-                    <summary className="cursor-pointer select-none text-[11.5px] font-medium text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]">
+                    <summary className="cursor-pointer select-none text-pq-sm font-medium text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]">
                       {l('展开原文摘要', 'Show abstract')}
                     </summary>
                     <MarkdownPreview
                       content={paperSummary.abstract}
-                      className="mt-2 text-[13px] leading-[1.72] text-[var(--pq-text-muted)]"
+                      className="mt-2 text-pq-base leading-[1.72] text-[var(--pq-text-muted)]"
                     />
                   </details>
                 ) : null}
@@ -395,7 +395,7 @@ function SummaryPanel({
                 {paperSummary.keywords.map((kw) => (
                   <span
                     key={kw}
-                    className="rounded-[5px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-[11.5px] text-[var(--pq-text-muted)]"
+                    className="rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-pq-sm text-[var(--pq-text-muted)]"
                   >
                     {kw}
                   </span>
@@ -406,7 +406,7 @@ function SummaryPanel({
             {/* Key Findings: numbered scannable takeaways */}
             {(paperSummary.keyFindings ?? []).filter(Boolean).length > 0 ? (
               <section>
-                <h3 className="mb-3 text-[12.5px] font-semibold text-[var(--pq-text)]">
+                <h3 className="mb-3 text-pq-base font-semibold text-[var(--pq-text)]">
                   {l('关键发现', 'Key Findings')}
                 </h3>
                 <ol className="grid gap-2.5">
@@ -415,12 +415,12 @@ function SummaryPanel({
                     return (
                       <li
                         key={`${idx}-${item.slice(0, 16)}`}
-                        className="flex items-start gap-3 rounded-[7px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-3.5 py-2.5"
+                        className="flex items-start gap-3 rounded-[var(--pq-radius-md)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-3.5 py-2.5"
                       >
-                        <span className="mt-[2px] shrink-0 font-mono text-[11px] font-semibold tabular-nums text-[var(--pq-accent)]">
+                        <span className="mt-[2px] shrink-0 font-mono text-pq-xs font-semibold tabular-nums text-[var(--pq-accent)]">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
-                        <span className="min-w-0 flex-1 text-[13px] leading-[1.68] text-[var(--pq-text)]">
+                        <span className="min-w-0 flex-1 text-pq-base leading-[1.68] text-[var(--pq-text)]">
                           {colonMatch ? (
                             <>
                               <strong className="font-semibold text-[var(--pq-text)]">{colonMatch[1]}</strong>{' '}
@@ -442,23 +442,23 @@ function SummaryPanel({
               <div className="grid gap-5 border-t border-[var(--pq-border-subtle)] pt-5 md:grid-cols-2">
                 {paperSummary.researchProblem?.trim() ? (
                   <section className="min-w-0">
-                    <h3 className="mb-2 text-[12.5px] font-semibold text-[var(--pq-accent)]">
+                    <h3 className="mb-2 text-pq-base font-semibold text-[var(--pq-accent)]">
                       {l('研究问题', 'Problem')}
                     </h3>
                     <MarkdownPreview
                       content={paperSummary.researchProblem}
-                      className="text-[13px] leading-[1.72] text-[var(--pq-text)]"
+                      className="text-pq-base leading-[1.72] text-[var(--pq-text)]"
                     />
                   </section>
                 ) : null}
                 {paperSummary.approach?.trim() ? (
                   <section className="min-w-0">
-                    <h3 className="mb-2 text-[12.5px] font-semibold text-[var(--pq-accent)]">
+                    <h3 className="mb-2 text-pq-base font-semibold text-[var(--pq-accent)]">
                       {l('核心方法', 'Approach')}
                     </h3>
                     <MarkdownPreview
                       content={paperSummary.approach}
-                      className="text-[13px] leading-[1.72] text-[var(--pq-text)]"
+                      className="text-pq-base leading-[1.72] text-[var(--pq-text)]"
                     />
                   </section>
                 ) : null}
@@ -469,23 +469,23 @@ function SummaryPanel({
               <div className="grid gap-5 border-t border-[var(--pq-border-subtle)] pt-5 md:grid-cols-2">
                 {paperSummary.experimentSetup?.trim() ? (
                   <section className="min-w-0">
-                    <h3 className="mb-2 text-[12.5px] font-semibold text-[var(--pq-text)]">
+                    <h3 className="mb-2 text-pq-base font-semibold text-[var(--pq-text)]">
                       {l('实验设置', 'Experiments')}
                     </h3>
                     <MarkdownPreview
                       content={paperSummary.experimentSetup}
-                      className="text-[13px] leading-[1.72] text-[var(--pq-text-muted)]"
+                      className="text-pq-base leading-[1.72] text-[var(--pq-text-muted)]"
                     />
                   </section>
                 ) : null}
                 {paperSummary.limitations?.trim() ? (
                   <section className="min-w-0">
-                    <h3 className="mb-2 text-[12.5px] font-semibold text-[var(--pq-warning)]">
+                    <h3 className="mb-2 text-pq-base font-semibold text-[var(--pq-warning)]">
                       {l('局限性', 'Limitations')}
                     </h3>
                     <MarkdownPreview
                       content={paperSummary.limitations}
-                      className="text-[13px] leading-[1.72] text-[var(--pq-text-muted)]"
+                      className="text-pq-base leading-[1.72] text-[var(--pq-text-muted)]"
                     />
                   </section>
                 ) : null}
@@ -495,24 +495,24 @@ function SummaryPanel({
             {/* Conclusion & Background */}
             {paperSummary.conclusions?.trim() ? (
               <section className="border-t border-[var(--pq-border-subtle)] pt-5">
-                <h3 className="mb-2 text-[12.5px] font-semibold text-[var(--pq-text)]">
+                <h3 className="mb-2 text-pq-base font-semibold text-[var(--pq-text)]">
                   {l('结论', 'Conclusions')}
                 </h3>
                 <MarkdownPreview
                   content={paperSummary.conclusions}
-                  className="text-[13px] leading-[1.72] text-[var(--pq-text)]"
+                  className="text-pq-base leading-[1.72] text-[var(--pq-text)]"
                 />
               </section>
             ) : null}
 
             {paperSummary.background?.trim() ? (
               <details className="border-t border-[var(--pq-border-subtle)] pt-4">
-                <summary className="cursor-pointer select-none text-[12px] font-medium text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]">
+                <summary className="cursor-pointer select-none text-pq-sm font-medium text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]">
                   {l('展开研究背景', 'Show background')}
                 </summary>
                 <MarkdownPreview
                   content={paperSummary.background}
-                  className="mt-2.5 text-[13px] leading-[1.72] text-[var(--pq-text-muted)]"
+                  className="mt-2.5 text-pq-base leading-[1.72] text-[var(--pq-text-muted)]"
                 />
               </details>
             ) : null}
@@ -583,7 +583,7 @@ function SelectionPanel({
         </HintPanel>
       ) : (
         <>
-          <div className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/70 px-4 py-3.5">
+          <div className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-4 py-3.5">
             <MarkdownPreview content={selectedExcerpt.text} />
           </div>
 

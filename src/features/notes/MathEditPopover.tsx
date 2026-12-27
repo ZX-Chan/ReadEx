@@ -69,9 +69,9 @@ export function MathEditPopover({
       x={target.x}
       y={target.y}
       onClose={onClose}
-      className="pq-popover-in w-[min(420px,calc(100vw-24px))] rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-2.5 shadow-[var(--pq-shadow-dialog)]"
+      className="pq-popover-in w-[min(420px,calc(100vw-24px))] rounded-[var(--pq-radius-md)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-2.5 shadow-[var(--pq-shadow-dialog)]"
     >
-      <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--pq-text-faint)]">
+      <div className="mb-1.5 flex items-center justify-between text-pq-xs font-medium text-[var(--pq-text-faint)]">
         <span>{target.kind === 'block' ? '块级公式 (LaTeX)' : '行内公式 (LaTeX)'}</span>
         <span className="tabular-nums opacity-80">
           {target.kind === 'block' ? 'Ctrl+Enter 保存' : 'Enter 保存'}
@@ -98,19 +98,19 @@ export function MathEditPopover({
           }
         }}
         placeholder="例如：E = mc^2 或 \frac{a}{b}"
-        className="w-full resize-y rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 py-1.5 font-mono text-[12.5px] leading-[1.55] text-[var(--pq-text)] outline-none focus:border-[var(--pq-accent)]"
+        className="w-full resize-y rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 py-1.5 font-mono text-pq-base leading-[1.55] text-[var(--pq-text)] outline-none focus:border-[var(--pq-accent)]"
       />
 
       <div
         ref={previewRef}
-        className="mt-2 min-h-[36px] overflow-x-auto rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-3 py-2 text-center text-[var(--pq-text)]"
+        className="mt-2 min-h-[36px] overflow-x-auto rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-3 py-2 text-center text-[var(--pq-text)]"
       />
 
       <div className="mt-2 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onDelete}
-          className="inline-flex h-7 items-center gap-1 rounded-[5px] bg-transparent px-2 text-[11.5px] text-[var(--pq-danger)] hover:bg-[var(--pq-error-bg)]"
+          className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] bg-transparent px-2 text-pq-sm text-[var(--pq-danger)] hover:bg-[var(--pq-error-bg)]"
         >
           <Trash2 className="h-3 w-3" strokeWidth={1.8} />
           <span>删除</span>
@@ -119,14 +119,14 @@ export function MathEditPopover({
           <button
             type="button"
             onClick={onClose}
-            className="pq-button h-7 px-2.5 text-[11.5px]"
+            className="pq-button h-7 px-2.5 text-pq-sm"
           >
             取消
           </button>
           <button
             type="button"
             onClick={handleCommit}
-            className="pq-button-primary h-7 px-2.5 text-[11.5px]"
+            className="pq-button-primary h-7 px-2.5 text-pq-sm"
           >
             保存
           </button>

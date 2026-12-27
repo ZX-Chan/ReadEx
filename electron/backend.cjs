@@ -99,13 +99,11 @@ function createBackend({ app }) {
       store.close();
     },
     async invoke(command, args, event) {
-      const handler = commands[command];
-
-      if (!handler) {
+      if (typeof command !== 'string' || !Object.prototype.hasOwnProperty.call(commands, command)) {
         throw new Error(`Unsupported Electron command: ${command}`);
       }
 
-      return handler(args ?? {}, event);
+      return commands[command](args ?? {}, event);
     },
   };
 }

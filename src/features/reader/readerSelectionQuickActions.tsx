@@ -137,6 +137,7 @@ export interface SelectionQuickActionsProps {
   onAddSelectionToNote: () => void;
   onMarkSelection?: (kind: 'highlight' | 'underline', color: string) => void;
   onTranslateSelectedExcerpt: () => void;
+  onLocateInBuddy?: () => void;
   onClearSelectedExcerpt: () => void;
 }
 
@@ -158,6 +159,7 @@ export function SelectionQuickActions({
   onAddSelectionToNote,
   onMarkSelection,
   onTranslateSelectedExcerpt,
+  onLocateInBuddy,
   onClearSelectedExcerpt,
 }: SelectionQuickActionsProps) {
   const l = useLocaleText();
@@ -332,20 +334,20 @@ export function SelectionQuickActions({
     >
       <div
         ref={popoverRef}
-        className="pq-popover-in pointer-events-auto w-[min(460px,calc(100vw-32px))] rounded-[10px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-3 text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
+        className="pq-popover-in pointer-events-auto w-[min(460px,calc(100vw-32px))] rounded-[var(--pq-radius-lg)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-3 text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
         style={{
           maxHeight: `calc(100vh - ${POPOVER_VIEWPORT_MARGIN * 2}px)`,
           overflowY: 'auto',
         }}
       >
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0 flex-1 line-clamp-2 text-[12px] leading-[1.5] text-[var(--pq-text-muted)]">
+          <div className="min-w-0 flex-1 line-clamp-2 text-pq-sm leading-[1.5] text-[var(--pq-text-muted)]">
             {selectedExcerpt.text.replace(/\s+/g, ' ').trim()}
           </div>
           <button
             type="button"
             onClick={onClearSelectedExcerpt}
-            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
             aria-label={l('关闭', 'Close')}
           >
             <X className="h-3.5 w-3.5" strokeWidth={2} />
@@ -353,15 +355,15 @@ export function SelectionQuickActions({
         </div>
 
         {translationText ? (
-          <div className="mt-2.5 max-h-[min(56vh,420px)] overflow-y-auto border-t border-[var(--pq-border-subtle)] pt-2.5 text-[13.5px] leading-[1.65] text-[var(--pq-text)]">
+          <div className="mt-2.5 max-h-[min(56vh,420px)] overflow-y-auto border-t border-[var(--pq-border-subtle)] pt-2.5 text-pq-base leading-[1.65] text-[var(--pq-text)]">
             {selectedExcerptTranslating ? (
-              <span className="pq-shimmer-text text-[12.5px] font-medium">{translationText}</span>
+              <span className="pq-shimmer-text text-pq-base font-medium">{translationText}</span>
             ) : selectedExcerptError ? (
-              <span className="text-[12px] text-[var(--pq-danger)]">{translationText}</span>
+              <span className="text-pq-sm text-[var(--pq-danger)]">{translationText}</span>
             ) : (
               <MarkdownPreview
                 content={translationText}
-                className="text-[13.5px] leading-[1.65] text-[var(--pq-text)] [&_.katex-display]:my-1.5 [&_p]:my-1 [&_p]:leading-[1.65]"
+                className="text-pq-base leading-[1.65] text-[var(--pq-text)] [&_.katex-display]:my-1.5 [&_p]:my-1 [&_p]:leading-[1.65]"
               />
             )}
           </div>
@@ -369,7 +371,7 @@ export function SelectionQuickActions({
 
         {onMarkSelection && selectedExcerpt.pdfLocation?.bbox ? (
           <div className="mt-2 flex items-center gap-1.5 border-t border-[var(--pq-border-subtle)] pt-2">
-            <span className="mr-0.5 text-[11px] text-[var(--pq-text-faint)]">
+            <span className="mr-0.5 text-pq-xs text-[var(--pq-text-faint)]">
               {l('标记', 'Mark')}
             </span>
             {SELECTION_MARK_COLORS.map((swatch) => (
@@ -389,7 +391,7 @@ export function SelectionQuickActions({
               title={l('下划线标记', 'Underline')}
               aria-label={l('下划线标记', 'Underline')}
               onClick={() => onMarkSelection('underline', '#3b82f6')}
-              className="inline-flex h-5 items-center rounded-[4px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-1.5 text-[11px] font-medium text-[var(--pq-text-muted)] underline decoration-[#3b82f6] decoration-2 underline-offset-2 transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
+              className="inline-flex h-5 items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-1.5 text-pq-xs font-medium text-[var(--pq-text-muted)] underline decoration-[#3b82f6] decoration-2 underline-offset-2 transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
             >
               U
             </button>
@@ -400,21 +402,33 @@ export function SelectionQuickActions({
           <button
             type="button"
             onClick={onAppendSelectedExcerptToQa}
-            className="inline-flex h-7 items-center rounded-[6px] bg-[var(--pq-accent)] px-2.5 text-[12px] font-medium text-[var(--pq-accent-text)] transition-opacity hover:opacity-90"
+            className="inline-flex h-7 items-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] px-2.5 text-pq-sm font-medium text-[var(--pq-accent-text)] transition-opacity hover:opacity-90"
           >
             {l('引用至 Buddy', 'Ask Buddy')}
           </button>
           <button
             type="button"
             onClick={onAddSelectionToNote}
-            className="pq-button h-7 px-2.5 text-[12px]"
+            className="pq-button h-7 px-2.5 text-pq-sm"
           >
             {l('记笔记', 'Note')}
           </button>
+          {onLocateInBuddy ? (
+            <button
+              type="button"
+              onClick={() => {
+                onLocateInBuddy();
+                onClearSelectedExcerpt();
+              }}
+              className="pq-button h-7 px-2.5 text-pq-sm text-[var(--pq-accent)]"
+            >
+              {l('相关解读', 'Related reply')}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onTranslateSelectedExcerpt}
-            className="pq-button ml-auto h-7 px-2.5 text-[12px]"
+            className="pq-button ml-auto h-7 px-2.5 text-pq-sm"
           >
             {selectedExcerptTranslation.trim()
               ? l('重译', 'Retry')

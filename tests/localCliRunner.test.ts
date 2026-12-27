@@ -94,3 +94,33 @@ test('modelHasBuiltInEffort detects built-in reasoning tiers and buildCodexExecA
   assert.equal(normalArgs[normalArgs.indexOf('--effort') + 1], 'high');
   assert.equal(normalArgs.includes('--verbosity'), false);
 });
+
+test('Windows cmd shim helpers detect shims, route agy prompts to files, and escape cmd metacharacters', () => {
+  const {
+    buildWindowsCmdCommandLine,
+    escapeWindowsCmdArg,
+    isWindowsCmdShim,
+    shouldUseAgyPromptFile,
+  } = require('../electron/backend/localCliRunner.cjs');
+
+  assert.equal(isWindowsCmdShim('C:\\npm\\codex.cmd', 'win32'), true);
+  assert.equal(isWindowsCmdShim('C:\\npm\\codex.BAT', 'win32'), true);
+  assert.equal(isWindowsCmdShim('C:\\npm\\codex.exe', 'win32'), false);
+  assert.equal(isWindowsCmdShim('/usr/local/bin/codex.cmd', 'linux'), false);
+
+  assert.equal(shouldUseAgyPromptFile('hello', 'C:\\npm\\agy.cmd', 'win32'), true);
+  assert.equal(shouldUseAgyPromptFile('line1\nline2', 'C:\\bin\\agy.exe', 'win32'), true);
+  assert.equal(shouldUseAgyPromptFile('short prompt', '/usr/local/bin/agy', 'linux'), false);
+
+  const escaped = escapeWindowsCmdArg('a&b|c<d>e(f)^g%h!i\\');
+  assert.equal(escaped, '^"a^&b^|c^<d^>e^(f^)^^g^%h^!i\\\\^"');
+
+  assert.throws(() => escapeWindowsCmdArg('bad"quote'), /disallowed/);
+  assert.throws(() => escapeWindowsCmdArg('bad\nnewline'), /disallowed/);
+  assert.throws(() => escapeWindowsCmdArg('bad\rreturn'), /disallowed/);
+  assert.throws(() => escapeWindowsCmdArg('bad\0nul'), /disallowed/);
+
+  const cmdLine = buildWindowsCmdCommandLine('C:\\Program Files (x86)\\cli\\codex.cmd', ['--model', 'gpt&calc']);
+  assert.equal(cmdLine, '""C:\\Program Files (x86)\\cli\\codex.cmd" ^"--model^" ^"gpt^&calc^""');
+  assert.throws(() => buildWindowsCmdCommandLine('C:\\bad&path\\codex.cmd', []), /disallowed/);
+});

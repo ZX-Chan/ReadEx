@@ -8,19 +8,24 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const {
   GithubSyncClient,
+  fetchWithRetry,
   parseOwnerRepoInput,
 } = require('../electron/backend/githubSyncClient.cjs');
 const {
   gitBlobSha,
+  isNonFastForwardConflict,
   mergeCategories,
   mergeGraphRelations,
+  mergeNoteFolders,
   mergeNotes,
   mergePapers,
   mergeSyncedSettings,
+  mergeTombstones,
   pdfAssetName,
   runGithubSync,
   sanitizeSettingsForSync,
 } = require('../electron/backend/githubSync.cjs');
+const { recordLocalTombstones } = require('../electron/backend/syncTombstones.cjs');
 
 test('parseOwnerRepoInput splits owner/repo and strips .git suffix', () => {
   assert.deepEqual(parseOwnerRepoInput('ZX-Chan/readex-sync.git', ''), {
@@ -715,4 +720,313 @@ test('mergeSyncedSettings applies newer remote settings while preserving local s
   assert.equal(merged.nextLibrarySettings.storageDir, 'E:\\DeviceB\\Papers');
   assert.equal(merged.nextLibrarySettings.openAlexApiKey, 'oa-device-b');
   assert.equal(merged.nextLibrarySettings.fileNamingRule, '{year}_{author}_{title}');
+});
+
+test('mergePapers resolves readingProgress symmetrically by lastReadAt', () => {
+  const localNewer = mergePapers(
+    [{ id: 'p1', updatedAt: 100, lastReadAt: 500, readingProgress: 0.2, attachments: [] }],
+    [{ id: 'p1', updatedAt: 100, lastReadAt: 200, readingProgress: 0.8, attachments: [] }],
+  );
+  assert.equal(localNewer.papers[0].readingProgress, 0.2);
+
+  const remoteNewer = mergePapers(
+    [{ id: 'p1', updatedAt: 100, lastReadAt: 200, readingProgress: 0.8, attachments: [] }],
+    [{ id: 'p1', updatedAt: 100, lastReadAt: 500, readingProgress: 0.2, attachments: [] }],
+  );
+  assert.equal(remoteNewer.papers[0].readingProgress, 0.2);
+
+  const tied = mergePapers(
+    [{ id: 'p1', updatedAt: 100, lastReadAt: 500, readingProgress: 0.3, attachments: [] }],
+    [{ id: 'p1', updatedAt: 100, lastReadAt: 500, readingProgress: 0.7, attachments: [] }],
+  );
+  assert.equal(tied.papers[0].readingProgress, 0.7);
+});
+
+test('sync tombstones propagate deletions, delete remote paper blobs, clear last graph relation, and allow newer updates to win', async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'readex-gh-tombstones-'));
+  const dirA = path.join(tmpRoot, 'deviceA');
+  const dirB = path.join(tmpRoot, 'deviceB');
+  await fs.mkdir(dirA, { recursive: true });
+  await fs.mkdir(dirB, { recursive: true });
+
+  // Unit checks for tombstone precedence
+  const merged = mergeTombstones(
+    { papers: { p_del: 300 }, categories: { c_del: 200 }, graphRelations: { r_del: 150 } },
+    { papers: { p_del: 500 }, categories: {}, graphRelations: {} },
+  );
+  assert.equal(merged.papers.p_del, 500);
+
+  const papersAfterTombstone = mergePapers(
+    [{ id: 'p_del', updatedAt: 200, attachments: [] }, { id: 'p_revived', updatedAt: 600, attachments: [] }],
+    [{ id: 'p_del', updatedAt: 400, attachments: [] }],
+    { p_del: 500, p_revived: 300 },
+  );
+  assert.deepEqual(papersAfterTombstone.papers.map((p) => p.id), ['p_revived']);
+  assert.equal(papersAfterTombstone.deletedLocalCount, 1);
+
+  const catsAfterTombstone = mergeCategories(
+    [{ id: 'system-all', name: 'All', isSystem: true, updatedAt: 1, sortOrder: 0 }, { id: 'c_del', name: 'Old', isSystem: false, updatedAt: 100, sortOrder: 1 }],
+    [{ id: 'c_del', name: 'OldRemote', isSystem: false, updatedAt: 150, sortOrder: 1 }],
+    { 'system-all': 9999, c_del: 200 },
+  );
+  assert.deepEqual(catsAfterTombstone.map((c) => c.id), ['system-all']);
+
+  const relsAfterTombstone = mergeGraphRelations(
+    [{ id: 'r_del', source: 'p1', target: 'p2', updatedAt: 100 }],
+    [{ id: 'r_del', source: 'p1', target: 'p2', updatedAt: 120 }],
+    { r_del: 200 },
+  );
+  assert.equal(relsAfterTombstone.length, 0);
+
+  // End-to-end mocked repo confirming deletes propagate from A to B and clear last graph relation
+  const remoteBlobs = new Map();
+  let remoteTree = new Map();
+  const putBlob = (text) => {
+    const sha = gitBlobSha(text);
+    remoteBlobs.set(sha, text);
+    return sha;
+  };
+  const fakeClient = {
+    getBranchHead: async () => ({ commitSha: 'c1', treeSha: 't1' }),
+    getTreeMap: async () => new Map(remoteTree),
+    getBlobText: async (sha) => remoteBlobs.get(sha) ?? '',
+    commitFiles: async ({ upserts = [], deletes = [] }) => {
+      for (const delPath of deletes) {
+        remoteTree.delete(delPath);
+      }
+      for (const item of upserts) {
+        const sha = putBlob(item.content);
+        remoteTree.set(item.path, { path: item.path, sha });
+      }
+      return { committed: true, commitSha: 'c2' };
+    },
+  };
+
+  let libA = {
+    settings: { storageDir: path.join(dirA, 'storage') },
+    githubSync: { includePdfs: false, includeDerived: false, includeSettings: false },
+    categories: [{ id: 'c1', name: 'ML', isSystem: false, updatedAt: 100, sortOrder: 1 }],
+    papers: [{ id: 'p1', title: 'To Delete', updatedAt: 100, categoryIds: ['c1'], attachments: [] }],
+  };
+  let libB = {
+    settings: { storageDir: path.join(dirB, 'storage') },
+    githubSync: { includePdfs: false, includeDerived: false, includeSettings: false },
+    categories: [{ id: 'c1', name: 'ML', isSystem: false, updatedAt: 100, sortOrder: 1 }],
+    papers: [{ id: 'p1', title: 'To Delete', updatedAt: 100, categoryIds: ['c1'], attachments: [] }],
+  };
+  const relationFileB = path.join(dirB, 'paperquay-knowledge-graph-relations.json');
+  await fs.writeFile(relationFileB, JSON.stringify({ version: 1, relations: [{ id: 'r1', source: 'p1', target: 'p2', updatedAt: 100 }] }), 'utf8');
+
+  const ctxA = {
+    appPaths: { dataDir: dirA },
+    store: { load: () => libA, save: async (next) => { libA = next; } },
+    noteStore: { listNotes: () => [], upsertSyncedNotes: () => 0 },
+  };
+  const ctxB = {
+    appPaths: { dataDir: dirB },
+    store: { load: () => libB, save: async (next) => { libB = next; } },
+    noteStore: { listNotes: () => [], upsertSyncedNotes: () => 0 },
+  };
+
+  try {
+    // Seed remote from A
+    await runGithubSync(ctxA, fakeClient, { mode: 'push' });
+    assert.ok(remoteTree.has('readex-sync/papers/p1.json'));
+
+    // Device A deletes p1, c1, and r1
+    libA.papers = [];
+    libA.categories = [];
+    recordLocalTombstones(ctxA.appPaths, 'papers', ['p1'], 500);
+    recordLocalTombstones(ctxA.appPaths, 'categories', ['c1'], 500);
+    recordLocalTombstones(ctxA.appPaths, 'graphRelations', ['r1'], 500);
+
+    await runGithubSync(ctxA, fakeClient, { mode: 'sync' });
+    assert.equal(remoteTree.has('readex-sync/papers/p1.json'), false);
+    assert.ok(remoteTree.has('readex-sync/tombstones.json'));
+
+    // Device B syncs -> p1, c1, and the last relation r1 are all removed locally and do not resurrect
+    await runGithubSync(ctxB, fakeClient, { mode: 'sync' });
+    assert.equal(libB.papers.length, 0);
+    assert.equal(libB.categories.length, 0);
+    const savedRelsB = JSON.parse(await fs.readFile(relationFileB, 'utf8'));
+    assert.equal(savedRelsB.relations.length, 0);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('runGithubSync retries once after HTTP 422 non-fast-forward conflict in sync mode', async () => {
+  const conflictErr = Object.assign(new Error('GitHub API 请求失败 (422): Update is not a fast forward'), {
+    status: 422,
+  });
+  assert.equal(isNonFastForwardConflict(conflictErr), true);
+  assert.equal(isNonFastForwardConflict(Object.assign(new Error('Validation failed'), { status: 422 })), false);
+
+  let commitAttempts = 0;
+  let treeFetches = 0;
+  const fakeClient = {
+    getBranchHead: async () => ({ commitSha: `sha-${treeFetches}`, treeSha: `tree-${treeFetches}` }),
+    getTreeMap: async () => {
+      treeFetches += 1;
+      return new Map();
+    },
+    getBlobText: async () => '',
+    commitFiles: async () => {
+      commitAttempts += 1;
+      if (commitAttempts === 1) {
+        throw conflictErr;
+      }
+      return { committed: true, commitSha: 'sha-retried' };
+    },
+  };
+
+  let lib = {
+    settings: { storageDir: '' },
+    githubSync: { includePdfs: false, includeDerived: false, includeSettings: false },
+    categories: [],
+    papers: [{ id: 'p1', title: 'Race Paper', updatedAt: 100, categoryIds: [], attachments: [] }],
+  };
+  const ctx = {
+    appPaths: { dataDir: '' },
+    store: { load: () => lib, save: async (next) => { lib = next; } },
+    noteStore: { listNotes: () => [], upsertSyncedNotes: () => 0 },
+  };
+
+  const progressMessages = [];
+  const res = await runGithubSync(ctx, fakeClient, {
+    mode: 'sync',
+    onProgress: (p) => progressMessages.push(p.phase),
+  });
+  assert.equal(commitAttempts, 2);
+  assert.equal(treeFetches, 2);
+  assert.equal(res.commitSha, 'sha-retried');
+  assert.ok(progressMessages.includes('retry'));
+
+  commitAttempts = 0;
+  await assert.rejects(
+    () => runGithubSync(ctx, fakeClient, { mode: 'push' }),
+    /立即双向同步/,
+  );
+  assert.equal(commitAttempts, 1);
+});
+
+test('fetchWithRetry cancels 429 response body and honors HTTP-date Retry-After', async () => {
+  let calls = 0;
+  let cancelled = false;
+  const retryDate = new Date(Date.now() + 20).toUTCString();
+
+  const res = await fetchWithRetry(
+    async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: false,
+          status: 429,
+          headers: { get: (name) => (name.toLowerCase() === 'retry-after' ? retryDate : null) },
+          body: {
+            cancel: async () => {
+              cancelled = true;
+            },
+          },
+        };
+      }
+      return { ok: true, status: 200, headers: { get: () => null } };
+    },
+    'https://api.github.com/test',
+    {},
+    { timeoutMs: 2000, maxAttempts: 2 },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(calls, 2);
+  assert.equal(cancelled, true);
+});
+
+test('mergeNoteFolders propagates tombstones by updatedAt and syncs note-folders.json end-to-end', async () => {
+  const merged = mergeNoteFolders(
+    [
+      { id: 'f1', name: 'Local Old', parentId: null, sortOrder: 0, createdAt: 10, updatedAt: 100, deletedAt: null },
+      { id: 'f2', name: 'Deleted Locally', parentId: null, sortOrder: 1, createdAt: 10, updatedAt: 300, deletedAt: 300 },
+    ],
+    [
+      { id: 'f1', name: 'Remote New', parentId: null, sortOrder: 0, createdAt: 10, updatedAt: 200, deletedAt: null },
+      { id: 'f2', name: 'Stale Active', parentId: null, sortOrder: 1, createdAt: 10, updatedAt: 150, deletedAt: null },
+      { id: 'f3', name: 'Remote Added', parentId: 'f1', sortOrder: 2, createdAt: 20, updatedAt: 250, deletedAt: null },
+    ],
+  );
+  assert.equal(merged.find((f) => f.id === 'f1')?.name, 'Remote New');
+  assert.equal(merged.find((f) => f.id === 'f2')?.deletedAt, 300);
+  assert.equal(merged.find((f) => f.id === 'f3')?.parentId, 'f1');
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'readex-gh-folders-'));
+  try {
+    const blobs = new Map();
+    let treeEntries = new Map();
+    let seq = 0;
+
+    const fakeClient = {
+      async getBranchHead() {
+        return treeEntries.size > 0 ? { commitSha: 'c1', treeSha: 't1' } : null;
+      },
+      async getTreeMap() {
+        return new Map(treeEntries);
+      },
+      async getBlobText(sha) {
+        return blobs.get(sha);
+      },
+      async commitFiles({ upserts }) {
+        const next = new Map(treeEntries);
+        for (const item of upserts) {
+          seq += 1;
+          const sha = gitBlobSha(item.content);
+          blobs.set(sha, item.content);
+          next.set(item.path, { path: item.path, sha, type: 'blob' });
+        }
+        treeEntries = next;
+        return { commitSha: `commit-${seq}`, skipped: false };
+      },
+      async getOrCreateRelease() {
+        return { id: 1, assets: [] };
+      },
+      async uploadReleaseAsset() {},
+      async downloadReleaseAsset() {},
+    };
+
+    const makeDevice = (folders) => {
+      let state = [...folders];
+      const lib = { settings: { storageDir: tmpDir }, categories: [], papers: [] };
+      return {
+        getFolders: () => state,
+        ctx: {
+          appPaths: { dataDir: tmpDir },
+          store: { load: () => lib, save: async (next) => Object.assign(lib, next) },
+          noteStore: {
+            listNotes: () => [],
+            upsertSyncedNotes: () => 0,
+            listFolders: () => state,
+            upsertSyncedFolders: (next) => {
+              state = [...next];
+              return next.length;
+            },
+          },
+        },
+      };
+    };
+
+    const deviceA = makeDevice([
+      { id: 'folder-a', name: 'Papers', parentId: null, sortOrder: 0, createdAt: 100, updatedAt: 100, deletedAt: null },
+    ]);
+    const deviceB = makeDevice([]);
+
+    await runGithubSync(deviceA.ctx, fakeClient, { mode: 'sync' });
+    assert.ok(treeEntries.has('readex-sync/note-folders.json'));
+
+    await runGithubSync(deviceB.ctx, fakeClient, { mode: 'sync' });
+    assert.deepEqual(
+      deviceB.getFolders().map((f) => ({ id: f.id, name: f.name })),
+      [{ id: 'folder-a', name: 'Papers' }],
+    );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
 });

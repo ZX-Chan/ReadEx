@@ -153,7 +153,7 @@ export default function AgentMarkdown({
             <button
               type="button"
               onClick={() => onCitationClick(citation)}
-              className="mx-0.5 inline-flex items-center rounded-[4px] bg-[var(--pq-accent-soft)] px-1 py-0 text-[11px] font-medium text-[var(--pq-accent)] transition-colors hover:bg-[var(--pq-active)]"
+              className="mx-0.5 inline-flex items-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-1 py-0 text-pq-xs font-medium text-[var(--pq-accent)] transition-colors hover:bg-[var(--pq-active)]"
               title={`${citation.paperTitle}${citation.pageIndex !== null && citation.pageIndex !== undefined ? ` · Page ${citation.pageIndex + 1}` : ''}`}
             >
               [{children}]
@@ -176,19 +176,19 @@ export default function AgentMarkdown({
     <AgentMarkdownBoundary resetKey={normalizedContent} fallback={fallback}>
       <ReactMarkdown
         className={[
-          'max-w-none text-[13.5px] leading-[1.68] text-[var(--pq-text)]',
+          'max-w-none text-pq-base leading-[1.68] text-[var(--pq-text)]',
           '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
-          '[&_h1]:mb-2 [&_h1]:mt-4 [&_h1]:border-b [&_h1]:border-[var(--pq-border-subtle)] [&_h1]:pb-1.5 [&_h1]:text-[16.5px] [&_h1]:font-semibold [&_h1]:tracking-tight [&_h1]:text-[var(--pq-text)]',
-          '[&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-[14.5px] [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2]:text-[var(--pq-text)]',
-          '[&_h3]:mb-1.5 [&_h3]:mt-3 [&_h3]:text-[13.5px] [&_h3]:font-semibold [&_h3]:text-[var(--pq-text)]',
+          '[&_h1]:mb-2 [&_h1]:mt-4 [&_h1]:border-b [&_h1]:border-[var(--pq-border-subtle)] [&_h1]:pb-1.5 [&_h1]:text-base [&_h1]:font-semibold [&_h1]:tracking-tight [&_h1]:text-[var(--pq-text)]',
+          '[&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-pq-md [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2]:text-[var(--pq-text)]',
+          '[&_h3]:mb-1.5 [&_h3]:mt-3 [&_h3]:text-pq-base [&_h3]:font-semibold [&_h3]:text-[var(--pq-text)]',
           '[&_p]:my-2 [&_p]:leading-[1.68] [&_strong]:font-semibold [&_strong]:text-[var(--pq-text)] [&_em]:text-[var(--pq-text-muted)]',
           '[&_ul]:my-2 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_li]:pl-0.5',
           '[&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--pq-border-strong)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--pq-text-muted)]',
           '[&_hr]:my-4 [&_hr]:border-[var(--pq-border-subtle)]',
-          '[&_code]:rounded-[4px] [&_code]:bg-[var(--pq-surface-2)] [&_code]:px-1.5 [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.86em] [&_code]:text-[var(--pq-text)]',
-          '[&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-[8px] [&_pre]:border [&_pre]:border-[var(--pq-border)] [&_pre]:bg-[var(--pq-surface-2)] [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-[12px] [&_pre_code]:text-[var(--pq-text)]',
+          '[&_code]:rounded-[var(--pq-radius-sm)] [&_code]:bg-[var(--pq-surface-2)] [&_code]:px-1.5 [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.86em] [&_code]:text-[var(--pq-text)]',
+          '[&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-[var(--pq-radius-md)] [&_pre]:border [&_pre]:border-[var(--pq-border)] [&_pre]:bg-[var(--pq-surface-2)] [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-pq-sm [&_pre_code]:text-[var(--pq-text)]',
           '[&_a]:font-medium [&_a]:text-[var(--pq-accent)] [&_a]:underline [&_a]:underline-offset-2',
-          '[&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-hidden [&_table]:rounded-[6px] [&_table]:text-[12.5px] [&_th]:border [&_th]:border-[var(--pq-border)] [&_th]:bg-[var(--pq-surface-2)] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_td]:border [&_td]:border-[var(--pq-border)] [&_td]:px-2.5 [&_td]:py-1.5',
+          '[&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-hidden [&_table]:rounded-[var(--pq-radius-sm)] [&_table]:text-pq-base [&_th]:border [&_th]:border-[var(--pq-border)] [&_th]:bg-[var(--pq-surface-2)] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_td]:border [&_td]:border-[var(--pq-border)] [&_td]:px-2.5 [&_td]:py-1.5',
           '[&_.katex]:text-[var(--pq-text)] [&_.katex-display]:my-3 [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-1.5',
         ].join(' ')}
         remarkPlugins={

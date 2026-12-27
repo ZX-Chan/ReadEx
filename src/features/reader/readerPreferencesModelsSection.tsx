@@ -273,14 +273,14 @@ export function ReaderPreferencesModelsSection({
     <div className="space-y-6">
       <section>
         <div className="mb-2 flex items-center justify-between gap-2">
-          <h3 className="text-[12px] font-semibold text-[var(--pq-text-muted)]">
+          <h3 className="text-pq-sm font-semibold text-[var(--pq-text-muted)]">
             {l('模型厂商与平台', 'Model Providers & Platforms')}
           </h3>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => onModelProviderAdd('api')}
-              className="pq-button h-7 gap-1 px-2 text-[12px]"
+              className="pq-button h-7 gap-1 px-2 text-pq-sm"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={2} />
               <span>{l('API 平台', 'API Provider')}</span>
@@ -288,7 +288,7 @@ export function ReaderPreferencesModelsSection({
             <button
               type="button"
               onClick={() => onModelProviderAdd('local_cli')}
-              className="pq-button h-7 gap-1 px-2 text-[12px]"
+              className="pq-button h-7 gap-1 px-2 text-pq-sm"
             >
               <Terminal className="h-3 w-3" strokeWidth={2} />
               <span>{l('本地 CLI', 'Local CLI')}</span>
@@ -337,7 +337,7 @@ export function ReaderPreferencesModelsSection({
                   type="button"
                   onClick={() => toggleProviderExpanded(provider.id)}
                   aria-expanded={expanded}
-                  className="flex h-10 w-full items-center justify-between gap-3 rounded-[6px] px-1.5 text-left transition-colors hover:bg-[var(--pq-hover)]"
+                  className="flex h-10 w-full items-center justify-between gap-3 rounded-[var(--pq-radius-sm)] px-1.5 text-left transition-colors hover:bg-[var(--pq-hover)]"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2">
                     <ChevronRight
@@ -353,10 +353,10 @@ export function ReaderPreferencesModelsSection({
                         configured ? 'bg-[var(--pq-success)]' : 'bg-[var(--pq-text-faint)] opacity-50',
                       )}
                     />
-                    <span className="truncate text-[13px] font-medium text-[var(--pq-text)]">
+                    <span className="truncate text-pq-base font-medium text-[var(--pq-text)]">
                       {displayName}
                     </span>
-                    <span className="shrink-0 rounded bg-[var(--pq-surface-3)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--pq-text-muted)]">
+                    <span className="shrink-0 rounded bg-[var(--pq-surface-3)] px-1.5 py-0.5 text-pq-xs font-medium text-[var(--pq-text-muted)]">
                       {isLocalCli
                         ? 'CLI'
                         : provider.apiMode === 'responses'
@@ -364,21 +364,21 @@ export function ReaderPreferencesModelsSection({
                           : 'API'}
                     </span>
                     {subtitle ? (
-                      <span className="hidden min-w-0 truncate text-[11.5px] text-[var(--pq-text-faint)] sm:inline">
+                      <span className="hidden min-w-0 truncate text-pq-sm text-[var(--pq-text-faint)] sm:inline">
                         {subtitle}
                       </span>
                     ) : null}
                   </div>
-                  <span className="shrink-0 text-[11.5px] text-[var(--pq-text-faint)]">
+                  <span className="shrink-0 text-pq-sm text-[var(--pq-text-faint)]">
                     {configured ? (expanded ? l('收起', 'Hide') : l('管理', 'Edit')) : l('待配置', 'Setup')}
                   </span>
                 </button>
 
                 {expanded ? (
-                  <div className="pq-fade-in mb-2 ml-6 mr-1 mt-1 space-y-3 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-3">
+                  <div className="pq-fade-in mb-2 ml-6 mr-1 mt-1 space-y-3 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-3">
                     <div className="grid gap-2.5 sm:grid-cols-2">
                       <label className="space-y-1">
-                        <div className="text-[11px] text-[var(--pq-text-muted)]">
+                        <div className="text-pq-xs text-[var(--pq-text-muted)]">
                           {l('厂商 / 平台名称', 'Provider / Platform Name')}
                         </div>
                         <SettingsInput
@@ -392,11 +392,11 @@ export function ReaderPreferencesModelsSection({
 
                       {isLocalCli ? (
                         <label className="space-y-1">
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--pq-text-muted)]">
+                          <div className="flex items-center justify-between gap-2 text-pq-xs text-[var(--pq-text-muted)]">
                             <span>{l('CLI 工具', 'CLI Tool')}</span>
                             <span
                               className={clsx(
-                                'text-[10.5px]',
+                                'text-pq-xs',
                                 cliReady ? 'text-[var(--pq-success)]' : 'text-[var(--pq-warning)]',
                               )}
                               title={detectedCli?.path || ''}
@@ -436,7 +436,7 @@ export function ReaderPreferencesModelsSection({
                         </label>
                       ) : (
                         <label className="space-y-1">
-                          <div className="text-[11px] text-[var(--pq-text-muted)]">
+                          <div className="text-pq-xs text-[var(--pq-text-muted)]">
                             {l('接口格式', 'API Format')}
                           </div>
                           <SettingsSelect
@@ -455,7 +455,7 @@ export function ReaderPreferencesModelsSection({
 
                       {isLocalCli ? (
                         <label className="space-y-1 sm:col-span-2">
-                          <div className="text-[11px] text-[var(--pq-text-muted)]">
+                          <div className="text-pq-xs text-[var(--pq-text-muted)]">
                             {l('可执行文件路径（可选，留空自动探测）', 'Executable path (optional)')}
                           </div>
                           <SettingsInput
@@ -466,7 +466,7 @@ export function ReaderPreferencesModelsSection({
                             placeholder={detectedCli?.path || l('自动探测 PATH', 'Auto-detect from PATH')}
                           />
                           {cliKind === 'agy' || cliKind === 'claude' || cliKind === 'codex' ? (
-                            <div className="text-[11px] text-[var(--pq-text-faint)]">
+                            <div className="text-pq-xs text-[var(--pq-text-faint)]">
                               {l(
                                 '已启用长驻会话模式：同一篇论文的连续追问直接复用会话，避免重复冷启动与重复发送全文。',
                                 'Persistent session enabled: follow-up turns on the same paper reuse the active session without cold starts.',
@@ -477,7 +477,7 @@ export function ReaderPreferencesModelsSection({
                       ) : (
                         <>
                           <label className="space-y-1 sm:col-span-2">
-                            <div className="text-[11px] text-[var(--pq-text-muted)]">Base URL</div>
+                            <div className="text-pq-xs text-[var(--pq-text-muted)]">Base URL</div>
                             <SettingsInput
                               value={provider.baseUrl}
                               onChange={(event) =>
@@ -487,7 +487,7 @@ export function ReaderPreferencesModelsSection({
                             />
                           </label>
                           <label className="space-y-1 sm:col-span-2">
-                            <div className="text-[11px] text-[var(--pq-text-muted)]">API Key</div>
+                            <div className="text-pq-xs text-[var(--pq-text-muted)]">API Key</div>
                             <SettingsInput
                               value={provider.apiKey}
                               onChange={(event) =>
@@ -509,7 +509,7 @@ export function ReaderPreferencesModelsSection({
                           (isLocalCli ? !connectionReady : !provider.baseUrl.trim()) ||
                           Boolean(modelListLoadingMap[provider.id])
                         }
-                        className="pq-button h-7 gap-1 px-2.5 text-[11.5px] disabled:opacity-50"
+                        className="pq-button h-7 gap-1 px-2.5 text-pq-sm disabled:opacity-50"
                       >
                         <RefreshCw
                           className={clsx('h-3 w-3', modelListLoadingMap[provider.id] && 'animate-spin')}
@@ -528,7 +528,7 @@ export function ReaderPreferencesModelsSection({
                           (isLocalCli ? !connectionReady : !configured) ||
                           Boolean(testLoadingMap[provider.id])
                         }
-                        className="pq-button h-7 gap-1 px-2.5 text-[11.5px] disabled:opacity-50"
+                        className="pq-button h-7 gap-1 px-2.5 text-pq-sm disabled:opacity-50"
                       >
                         <TestTube2 className="h-3 w-3" strokeWidth={1.9} />
                         <span>
@@ -541,7 +541,7 @@ export function ReaderPreferencesModelsSection({
                         type="button"
                         onClick={() => onModelProviderRemove(provider.id)}
                         disabled={modelProviders.length <= 1}
-                        className="ml-auto inline-flex h-7 items-center gap-1 rounded-[5px] px-2 text-[11.5px] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-error-bg)] hover:text-[var(--pq-danger)] disabled:opacity-40"
+                        className="ml-auto inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-pq-sm text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-error-bg)] hover:text-[var(--pq-danger)] disabled:opacity-40"
                       >
                         <Trash2 className="h-3 w-3" strokeWidth={1.9} />
                         <span>{l('删除平台', 'Delete')}</span>
@@ -549,7 +549,7 @@ export function ReaderPreferencesModelsSection({
                     </div>
 
                     {modelListError ? (
-                      <div className="rounded-[5px] bg-[var(--pq-error-bg)] px-2.5 py-1.5 text-[11.5px] text-[var(--pq-error)]">
+                      <div className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2.5 py-1.5 text-pq-sm text-[var(--pq-error)]">
                         {modelListError}
                       </div>
                     ) : null}
@@ -557,7 +557,7 @@ export function ReaderPreferencesModelsSection({
                     {testResult ? (
                       <div
                         className={clsx(
-                          'rounded-[5px] px-2.5 py-1.5 text-[11.5px]',
+                          'rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-pq-sm',
                           testResult.ok
                             ? 'bg-[var(--pq-success-bg)] text-[var(--pq-success)]'
                             : 'bg-[var(--pq-error-bg)] text-[var(--pq-error)]',
@@ -572,14 +572,14 @@ export function ReaderPreferencesModelsSection({
                     {/* Enabled Models List */}
                     <div className="space-y-2 border-t border-[var(--pq-border-subtle)] pt-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium text-[var(--pq-text-muted)]">
+                        <span className="text-pq-xs font-medium text-[var(--pq-text-muted)]">
                           {l('已启用模型', 'Enabled Models')} ({provider.models.length})
                         </span>
                         {isLocalCli && !hasCliDefaultModel ? (
                           <button
                             type="button"
                             onClick={() => onProviderModelAdd(provider.id, '')}
-                            className="text-[11px] font-medium text-[var(--pq-accent)] hover:underline"
+                            className="text-pq-xs font-medium text-[var(--pq-accent)] hover:underline"
                           >
                             + {l('添加 CLI 默认模型', 'Add CLI default')}
                           </button>
@@ -587,7 +587,7 @@ export function ReaderPreferencesModelsSection({
                       </div>
 
                       {provider.models.length === 0 ? (
-                        <div className="rounded-[6px] border border-dashed border-[var(--pq-border)] px-2.5 py-2 text-[11.5px] text-[var(--pq-text-faint)]">
+                        <div className="rounded-[var(--pq-radius-sm)] border border-dashed border-[var(--pq-border)] px-2.5 py-2 text-pq-sm text-[var(--pq-text-faint)]">
                           {l(
                             '尚未启用任何模型。可点击上方「拉取模型」勾选，或在下方手动输入模型 ID。',
                             'No models enabled yet. Click "Fetch Models" to pick, or type a model ID below.',
@@ -619,9 +619,9 @@ export function ReaderPreferencesModelsSection({
                             return (
                               <div
                                 key={item.id}
-                                className="flex items-center justify-between gap-2 rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] py-1 pl-2.5 pr-1.5 text-[11.5px] text-[var(--pq-text)]"
+                                className="flex items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] py-1 pl-2.5 pr-1.5 text-pq-sm text-[var(--pq-text)]"
                               >
-                                <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{label}</span>
+                                <span className="min-w-0 flex-1 truncate font-mono text-pq-xs">{label}</span>
                                 <select
                                   value={currentMode}
                                   onChange={(event) => {
@@ -631,7 +631,7 @@ export function ReaderPreferencesModelsSection({
                                     });
                                   }}
                                   title={l('思考强度模式（自动识别或手动覆写）', 'Reasoning mode (auto or manual override)')}
-                                  className="h-6 shrink-0 rounded-[4px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-1.5 text-[10.5px] text-[var(--pq-text-muted)] outline-none focus:border-[var(--pq-accent)]"
+                                  className="h-6 shrink-0 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-1.5 text-pq-xs text-[var(--pq-text-muted)] outline-none focus:border-[var(--pq-accent)]"
                                 >
                                   {MODEL_REASONING_MODE_OPTIONS.map((opt) => (
                                     <option key={opt.value} value={opt.value}>
@@ -681,7 +681,7 @@ export function ReaderPreferencesModelsSection({
                           type="button"
                           onClick={() => handleManualModelAdd(provider.id)}
                           disabled={!(modelInputMap[provider.id] ?? '').trim()}
-                          className="pq-button h-8 shrink-0 gap-1 px-2.5 text-[11.5px] disabled:opacity-40"
+                          className="pq-button h-8 shrink-0 gap-1 px-2.5 text-pq-sm disabled:opacity-40"
                         >
                           <Plus className="h-3.5 w-3.5" strokeWidth={2} />
                           <span>{l('添加', 'Add')}</span>
@@ -689,9 +689,9 @@ export function ReaderPreferencesModelsSection({
                       </div>
 
                       {loadedModels.length > 0 ? (
-                        <div className="space-y-1.5 rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2">
+                        <div className="space-y-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-medium text-[var(--pq-text-muted)]">
+                            <span className="text-pq-xs font-medium text-[var(--pq-text-muted)]">
                               {l(
                                 `远端可用模型 (${loadedModels.length}) · 点击勾选启用`,
                                 `Available models (${loadedModels.length}) · click to toggle`,
@@ -702,7 +702,7 @@ export function ReaderPreferencesModelsSection({
                               onClick={() =>
                                 setModelListResultMap((current) => ({ ...current, [provider.id]: null }))
                               }
-                              className="text-[10.5px] text-[var(--pq-text-faint)] hover:text-[var(--pq-text)]"
+                              className="text-pq-xs text-[var(--pq-text-faint)] hover:text-[var(--pq-text)]"
                             >
                               {l('收起列表', 'Hide')}
                             </button>
@@ -723,7 +723,7 @@ export function ReaderPreferencesModelsSection({
                                   }))
                                 }
                                 placeholder={l('筛选模型...', 'Filter models...')}
-                                className="h-7 w-full rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] pl-7 pr-2 text-[11.5px] text-[var(--pq-text)] outline-none focus:border-[var(--pq-accent)]"
+                                className="h-7 w-full rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] pl-7 pr-2 text-pq-sm text-[var(--pq-text)] outline-none focus:border-[var(--pq-accent)]"
                               />
                             </div>
                           ) : null}
@@ -743,17 +743,17 @@ export function ReaderPreferencesModelsSection({
                                   type="button"
                                   onClick={() => onProviderModelToggle(provider.id, model.id, model.reasoning)}
                                   className={clsx(
-                                    'flex w-full items-center justify-between gap-2 rounded-[5px] px-2 py-1 text-left text-[11.5px] transition-colors',
+                                    'flex w-full items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] px-2 py-1 text-left text-pq-sm transition-colors',
                                     enabled
                                       ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                                       : 'text-[var(--pq-text)] hover:bg-[var(--pq-hover)]',
                                   )}
                                 >
-                                  <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
+                                  <span className="min-w-0 flex-1 truncate font-mono text-pq-xs">
                                     {model.id}
                                   </span>
                                   {detectedBadge ? (
-                                    <span className="shrink-0 rounded bg-[var(--pq-surface-3)] px-1 py-0.5 text-[10px] text-[var(--pq-text-faint)]">
+                                    <span className="shrink-0 rounded bg-[var(--pq-surface-3)] px-1 py-0.5 text-pq-xs text-[var(--pq-text-faint)]">
                                       {detectedBadge}
                                     </span>
                                   ) : null}
@@ -766,7 +766,7 @@ export function ReaderPreferencesModelsSection({
                               );
                             })}
                             {filteredFetchedModels.length === 0 ? (
-                              <div className="px-2 py-1.5 text-[11px] text-[var(--pq-text-faint)]">
+                              <div className="px-2 py-1.5 text-pq-xs text-[var(--pq-text-faint)]">
                                 {l('无匹配模型', 'No matching models')}
                               </div>
                             ) : null}
@@ -783,7 +783,7 @@ export function ReaderPreferencesModelsSection({
       </section>
 
       <section>
-        <h3 className="mb-2 text-[12px] font-semibold text-[var(--pq-text-muted)]">
+        <h3 className="mb-2 text-pq-sm font-semibold text-[var(--pq-text-muted)]">
           {l('功能绑定', 'Role Bindings')}
         </h3>
         <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
@@ -807,7 +807,7 @@ export function ReaderPreferencesModelsSection({
             return (
               <div key={binding.key} className="py-2.5">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="min-w-0 truncate text-[13px] font-medium text-[var(--pq-text)]">
+                  <span className="min-w-0 truncate text-pq-base font-medium text-[var(--pq-text)]">
                     {binding.title}
                   </span>
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -837,7 +837,7 @@ export function ReaderPreferencesModelsSection({
                       disabled={!selectedPreset}
                       title={l('参数', 'Params')}
                       className={clsx(
-                        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border transition-colors disabled:opacity-40',
+                        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors disabled:opacity-40',
                         expanded
                           ? 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                           : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
@@ -849,9 +849,9 @@ export function ReaderPreferencesModelsSection({
                 </div>
 
                 {expanded && selectedPreset ? (
-                  <div className="pq-fade-in mt-2 grid grid-cols-2 gap-2.5 rounded-[7px] bg-[var(--pq-surface-2)]/70 p-2.5">
+                  <div className="pq-fade-in mt-2 grid grid-cols-2 gap-2.5 rounded-[var(--pq-radius-md)] bg-[var(--pq-surface-2)] p-2.5">
                     <label className="space-y-1">
-                      <div className="text-[11px] text-[var(--pq-text-muted)]">Temperature</div>
+                      <div className="text-pq-xs text-[var(--pq-text-muted)]">Temperature</div>
                       <SettingsInput
                         type="number"
                         min={0}
@@ -868,10 +868,10 @@ export function ReaderPreferencesModelsSection({
                     </label>
                     {reasoningOptions.length === 0 ? (
                       <div className="flex flex-col justify-end space-y-1">
-                        <div className="text-[11px] text-[var(--pq-text-muted)]">
+                        <div className="text-pq-xs text-[var(--pq-text-muted)]">
                           {l('思考强度', 'Reasoning Effort')}
                         </div>
-                        <div className="flex h-8 items-center rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)]/60 px-2.5 text-[11.5px] text-[var(--pq-text-faint)]">
+                        <div className="flex h-8 items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-2.5 text-pq-sm text-[var(--pq-text-faint)]">
                           {reasoningCapability.mode === 'builtin'
                             ? l('该模型已自带思考强度', 'Built into model name')
                             : reasoningCapability.fixedReasoning
@@ -881,7 +881,7 @@ export function ReaderPreferencesModelsSection({
                       </div>
                     ) : (
                       <label className="space-y-1">
-                        <div className="text-[11px] text-[var(--pq-text-muted)]">
+                        <div className="text-pq-xs text-[var(--pq-text-muted)]">
                           {reasoningCapability.mode === 'toggle'
                             ? l('默认思考模式（聊天时可随时切换）', 'Default Thinking Mode (overridable in chat)')
                             : l('默认思考强度（聊天时可随时切换）', 'Default Reasoning (overridable in chat)')}

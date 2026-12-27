@@ -287,7 +287,7 @@ export function NoteBlockControls({
             onClose={() => setMenuOpen(false)}
             className="pq-note-toolbar-menu pq-popover-in"
           >
-            <div className="px-2 py-1 text-[11px] font-semibold text-[var(--pq-text-faint)]">
+            <div className="px-2 py-1 text-pq-xs font-semibold text-[var(--pq-text-faint)]">
               {activeBlock?.label ?? 'Block'}
             </div>
             <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => convertBlock(() => editor.chain().focus().setParagraph().run())}>

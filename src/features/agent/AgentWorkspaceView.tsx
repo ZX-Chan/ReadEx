@@ -28,6 +28,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Square,
   Tags,
   Trash2,
   X,
@@ -115,6 +116,7 @@ interface AgentWorkspaceViewProps {
   onSelectFileAttachments: () => void;
   onSelectImageAttachments: () => void;
   onSubmitPrompt: (value: string) => void;
+  onStopAgent?: () => void;
   onToggleAgentRag: () => void;
   onTogglePaper: (paperId: string) => void;
   onUseFullLibraryRag: () => void;
@@ -132,6 +134,8 @@ interface AgentWorkspaceViewProps {
   selectedPapers: LiteraturePaper[];
   selectedTags: string[];
   screenshotLoading: boolean;
+  statusMessage?: string;
+  onDismissStatusMessage?: () => void;
   setStatusMessage: (message: string) => void;
   sortedHistorySessions: AgentHistorySession[];
 }
@@ -140,10 +144,10 @@ const agentIconButtonClass =
   'pq-icon-button h-7 w-7 border border-[var(--pq-border)] bg-[var(--pq-surface-1)] disabled:opacity-50';
 const agentHistoryIconButtonClass =
   'pq-icon-button h-7 w-7 border border-transparent bg-transparent text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:opacity-50';
-const agentToolbarButtonClass = 'pq-button h-7 px-2 text-[11.5px]';
-const agentToolbarPrimaryButtonClass = 'pq-button-primary h-7 px-2.5 text-[11.5px]';
+const agentToolbarButtonClass = 'pq-button h-7 px-2 text-pq-sm';
+const agentToolbarPrimaryButtonClass = 'pq-button-primary h-7 px-2.5 text-pq-sm';
 const agentComposerIconButtonClass =
-  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-40';
+  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-40';
 const defaultAgentReasoningOptions: Array<{ value: ModelReasoningEffort; labelZh: string; labelEn: string }> = [
   { value: 'auto', labelZh: '自动', labelEn: 'Auto' },
   { value: 'low', labelZh: '低', labelEn: 'Low' },
@@ -224,7 +228,7 @@ function AgentReasoningPicker({
   const menu = open ? (
     <div
       ref={menuRef}
-      className="pq-popover-in fixed z-[9999] overflow-hidden rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
+      className="pq-popover-in fixed z-[9999] overflow-hidden rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
       style={menuStyle}
     >
       {activeOptions.map((option) => {
@@ -239,7 +243,7 @@ function AgentReasoningPicker({
               setOpen(false);
             }}
             className={[
-              'flex w-full items-center justify-between gap-2 rounded-[5px] px-2 py-1 text-left text-[11.5px] transition-colors',
+              'flex w-full items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] px-2 py-1 text-left text-pq-sm transition-colors',
               selected
                 ? 'bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                 : 'text-[var(--pq-text)] hover:bg-[var(--pq-hover)]',
@@ -263,7 +267,7 @@ function AgentReasoningPicker({
         aria-label={title ?? l('选择思考强度', 'Choose reasoning effort')}
         aria-expanded={open}
         className={[
-          'inline-flex h-6 items-center gap-1 rounded-[5px] px-1.5 text-[11.5px] font-medium transition-colors',
+          'inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] px-1.5 text-pq-sm font-medium transition-colors',
           (selectedOption?.value ?? 'auto') === 'auto'
             ? 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]'
             : 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]',
@@ -335,6 +339,7 @@ export default function AgentWorkspaceView({
   onSelectFileAttachments,
   onSelectImageAttachments,
   onSubmitPrompt,
+  onStopAgent,
   onToggleAgentRag,
   onTogglePaper,
   onUseFullLibraryRag,
@@ -352,6 +357,8 @@ export default function AgentWorkspaceView({
   selectedPapers,
   selectedTags,
   screenshotLoading,
+  statusMessage,
+  onDismissStatusMessage,
   setStatusMessage,
   sortedHistorySessions,
 }: AgentWorkspaceViewProps) {
@@ -552,7 +559,7 @@ export default function AgentWorkspaceView({
   return (
     <div
       ref={workspaceRootRef}
-      className="pq-saas-scope pq-agent-workspace relative h-full min-h-0 overflow-hidden bg-[var(--pq-bg-primary)] text-[var(--pq-text)]"
+      className="pq-agent-workspace relative h-full min-h-0 overflow-hidden bg-[var(--pq-bg-primary)] text-[var(--pq-text)]"
     >
       <div className="flex h-full min-h-0 flex-col bg-transparent">
         <main
@@ -587,7 +594,7 @@ export default function AgentWorkspaceView({
                 <button
                   type="button"
                   onClick={handleNewAgentSession}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] bg-[var(--pq-accent)] text-[var(--pq-accent-text)] transition-opacity hover:opacity-90"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)] transition-opacity hover:opacity-90"
                   title={l('新对话', 'New Chat')}
                 >
                   <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
@@ -618,7 +625,7 @@ export default function AgentWorkspaceView({
               <div className="flex h-full min-h-0 flex-col">
                 <div className="px-2.5 py-2.5">
                   <div className="flex items-center justify-between gap-1">
-                    <div className="truncate px-1 text-[12px] font-medium text-[var(--pq-text-muted)]">
+                    <div className="truncate px-1 text-pq-sm font-medium text-[var(--pq-text-muted)]">
                       {l('对话', 'Chats')}
                     </div>
                     <div className="flex items-center gap-0.5">
@@ -644,7 +651,7 @@ export default function AgentWorkspaceView({
                   <button
                     type="button"
                     onClick={handleNewAgentSession}
-                    className="mt-1.5 flex h-8 w-full items-center gap-2 rounded-[6px] px-2 text-left text-[12.5px] font-medium text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                    className="mt-1.5 flex h-8 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-base font-medium text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                   >
                     <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={2} />
                     <span className="truncate">{l('新对话', 'New Chat')}</span>
@@ -663,7 +670,7 @@ export default function AgentWorkspaceView({
                         onClick={() => handleOpenHistorySession(session)}
                         onContextMenu={(event) => openSessionContextMenu(event, session.id)}
                         className={[
-                          'flex h-8 w-full items-center gap-1.5 rounded-[6px] px-2 text-left text-[12.5px] transition-colors',
+                          'flex h-8 w-full items-center gap-1.5 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-base transition-colors',
                           session.id === activeSessionId
                             ? 'bg-[var(--pq-surface-3)] font-medium text-[var(--pq-text)]'
                             : 'bg-transparent font-normal text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
@@ -682,7 +689,7 @@ export default function AgentWorkspaceView({
                   <button
                     type="button"
                     onClick={handleClearAgentHistory}
-                    className="flex h-8 w-full items-center rounded-[var(--pq-radius-sm)] px-2.5 text-left text-xs font-medium text-[var(--pq-text-faint)] transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-400/10 dark:hover:text-rose-300"
+                    className="flex h-8 w-full items-center rounded-[var(--pq-radius-sm)] px-2.5 text-left text-xs font-medium text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-error-bg)] hover:text-[var(--pq-error)]"
                   >
                     {l('清空历史记录', 'Clear history')}
                   </button>
@@ -769,7 +776,7 @@ export default function AgentWorkspaceView({
               <div className={isFreshAgentSession ? 'mx-auto w-full max-w-[660px]' : 'mx-auto max-w-[680px]'}>
                 {isFreshAgentSession ? (
                   <div className="mb-4 text-center">
-                    <h1 className="text-[17px] font-semibold tracking-tight text-[var(--pq-text)]">
+                    <h1 className="text-lg font-semibold tracking-tight text-[var(--pq-text)]">
                       ReadEx Buddy
                     </h1>
                   </div>
@@ -797,7 +804,7 @@ export default function AgentWorkspaceView({
                 </div>
 
                 {error ? (
-                  <div className="mb-3 whitespace-pre-wrap rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm leading-6 text-rose-700 dark:border-rose-300/20 dark:bg-rose-400/10 dark:text-rose-200">
+                  <div className="mb-3 whitespace-pre-wrap rounded-[var(--pq-radius-md)] border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm leading-6 text-rose-700 dark:border-rose-300/20 dark:bg-rose-400/10 dark:text-rose-200">
                     {error}
                   </div>
                 ) : null}
@@ -815,14 +822,14 @@ export default function AgentWorkspaceView({
                       return (
                         <div
                           key={attachment.id}
-                          className="inline-flex items-center gap-2 rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-1 text-[11.5px] text-[var(--pq-text-muted)]"
+                          className="inline-flex items-center gap-2 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-1 text-pq-sm text-[var(--pq-text-muted)]"
                         >
                           {attachment.dataUrl &&
                           (attachment.kind === 'image' || attachment.kind === 'screenshot') ? (
                             <img
                               src={attachment.dataUrl}
                               alt={attachment.name}
-                              className="h-6 w-6 rounded-[4px] object-cover"
+                              className="h-6 w-6 rounded-[var(--pq-radius-sm)] object-cover"
                             />
                           ) : (
                             <AttachmentIcon className="h-3.5 w-3.5 shrink-0 text-[var(--pq-accent)]" strokeWidth={1.8} />
@@ -830,13 +837,13 @@ export default function AgentWorkspaceView({
                           <span className="max-w-[160px] truncate font-medium text-[var(--pq-text)]">
                             {attachment.name}
                           </span>
-                          <span className="text-[10.5px] text-[var(--pq-text-faint)]">
+                          <span className="text-pq-xs text-[var(--pq-text-faint)]">
                             {formatFileSize(attachment.size)}
                           </span>
                           <button
                             type="button"
                             onClick={() => onRemoveAttachment(attachment.id)}
-                            className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] text-[var(--pq-text-faint)] hover:bg-[var(--pq-active)] hover:text-[var(--pq-text)]"
+                            className="inline-flex h-4 w-4 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] hover:bg-[var(--pq-active)] hover:text-[var(--pq-text)]"
                             aria-label={l('移除附件', 'Remove attachment')}
                           >
                             <X className="h-3 w-3" />
@@ -848,12 +855,12 @@ export default function AgentWorkspaceView({
                 ) : null}
 
                 {paperToolOpen ? (
-                  <div className="mb-2.5 overflow-hidden rounded-[10px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
+                  <div className="mb-2.5 overflow-hidden rounded-[var(--pq-radius-lg)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--pq-border-subtle)] px-3 py-2">
-                      <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--pq-text)]">
+                      <div className="flex items-center gap-1.5 text-pq-base font-medium text-[var(--pq-text)]">
                         <BookOpen className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                         {l('选择文献', 'Select Papers')}
-                        <span className="rounded-[4px] bg-[var(--pq-surface-3)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--pq-text-muted)]">
+                        <span className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-3)] px-1.5 py-0.5 text-pq-xs tabular-nums text-[var(--pq-text-muted)]">
                           {selectedPaperIds.size}/{papers.length}
                         </span>
                       </div>
@@ -894,13 +901,13 @@ export default function AgentWorkspaceView({
 
                     <div className="p-2.5">
                       <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                        <label className="pq-input flex h-8 min-w-[200px] flex-1 items-center gap-2 px-2.5 text-[12.5px] text-[var(--pq-text-muted)]">
+                        <label className="pq-input flex h-8 min-w-[200px] flex-1 items-center gap-2 px-2.5 text-pq-base text-[var(--pq-text-muted)]">
                           <Search className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-faint)]" strokeWidth={1.9} />
                           <input
                             value={paperSearchQuery}
                             onChange={(event) => onPaperSearchQueryChange(event.target.value)}
                             placeholder={l('搜索标题、作者、年份、标签...', 'Search title, author, year, tags...')}
-                            className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+                            className="min-w-0 flex-1 bg-transparent text-pq-base text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
                           />
                         </label>
                         <button
@@ -940,7 +947,7 @@ export default function AgentWorkspaceView({
                                   setPickerCategoryId((current) => (current === category.id ? null : category.id))
                                 }
                                 className={[
-                                  'inline-flex h-6 shrink-0 items-center gap-1 rounded-[5px] border px-2 text-[11px] font-medium transition-colors',
+                                  'inline-flex h-6 shrink-0 items-center gap-1 rounded-[var(--pq-radius-sm)] border px-2 text-pq-xs font-medium transition-colors',
                                   active
                                     ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                                     : 'border-[var(--pq-border)] bg-transparent text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -969,7 +976,7 @@ export default function AgentWorkspaceView({
                                   setPickerTagName((current) => (current === name ? null : name))
                                 }
                                 className={[
-                                  'inline-flex h-6 shrink-0 items-center gap-1 rounded-[5px] border px-2 text-[11px] font-medium transition-colors',
+                                  'inline-flex h-6 shrink-0 items-center gap-1 rounded-[var(--pq-radius-sm)] border px-2 text-pq-xs font-medium transition-colors',
                                   active
                                     ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                                     : 'border-[var(--pq-border)] bg-transparent text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -989,19 +996,19 @@ export default function AgentWorkspaceView({
 
                       <div
                         data-wheel-scroll-target
-                        className="max-h-60 overflow-y-auto overscroll-y-contain rounded-[7px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)]"
+                        className="max-h-60 overflow-y-auto overscroll-y-contain rounded-[var(--pq-radius-md)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)]"
                       >
                         {loading ? (
-                          <div className="flex h-28 items-center justify-center text-[12.5px] text-[var(--pq-text-muted)]">
+                          <div className="flex h-28 items-center justify-center text-pq-base text-[var(--pq-text-muted)]">
                             <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" strokeWidth={2} />
                             {l('正在加载文库...', 'Loading library...')}
                           </div>
                         ) : papers.length === 0 ? (
-                          <div className="p-3 text-[12.5px] text-[var(--pq-text-muted)]">
+                          <div className="p-3 text-pq-base text-[var(--pq-text-muted)]">
                             {l('当前文库为空，请先在文库中导入 PDF。', 'Library is empty. Import PDFs first.')}
                           </div>
                         ) : pickerVisiblePapers.length === 0 ? (
-                          <div className="p-3 text-[12.5px] text-[var(--pq-text-muted)]">
+                          <div className="p-3 text-pq-base text-[var(--pq-text-muted)]">
                             {l('没有匹配的文献。', 'No matching papers.')}
                           </div>
                         ) : (
@@ -1024,7 +1031,7 @@ export default function AgentWorkspaceView({
                                 >
                                   <span
                                     className={[
-                                      'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border',
+                                      'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border',
                                       selected
                                         ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
                                         : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-transparent',
@@ -1033,14 +1040,14 @@ export default function AgentWorkspaceView({
                                     <Check className="h-2.5 w-2.5" strokeWidth={3} />
                                   </span>
                                   <span className="min-w-0 flex-1">
-                                    <span className="block truncate text-[12.5px] font-medium text-[var(--pq-text)]">
+                                    <span className="block truncate text-pq-base font-medium text-[var(--pq-text)]">
                                       {paper.title}
                                     </span>
-                                    <span className="block truncate text-[11px] text-[var(--pq-text-faint)]">
+                                    <span className="block truncate text-pq-xs text-[var(--pq-text-faint)]">
                                       {formatPaperMeta(paper, locale) || l('暂无元数据', 'No metadata')}
                                     </span>
                                   </span>
-                                  <span className="hidden shrink-0 text-[11px] tabular-nums text-[var(--pq-text-faint)] sm:inline">
+                                  <span className="hidden shrink-0 text-pq-xs tabular-nums text-[var(--pq-text-faint)] sm:inline">
                                     {paper.year || ''}
                                   </span>
                                 </button>
@@ -1050,6 +1057,22 @@ export default function AgentWorkspaceView({
                         )}
                       </div>
                     </div>
+                  </div>
+                ) : null}
+
+                {statusMessage?.trim() ? (
+                  <div className="mb-2 flex items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2.5 py-1.5 text-pq-sm text-[var(--pq-text-muted)]">
+                    <span className="min-w-0 flex-1 truncate">{statusMessage}</span>
+                    {onDismissStatusMessage ? (
+                      <button
+                        type="button"
+                        onClick={onDismissStatusMessage}
+                        aria-label={l('关闭提示', 'Dismiss')}
+                        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                      >
+                        <X className="h-3 w-3" strokeWidth={1.8} />
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
 
@@ -1084,8 +1107,8 @@ export default function AgentWorkspaceView({
                     rows={1}
                     className={
                       isFreshAgentSession
-                        ? 'block max-h-40 min-h-[46px] w-full resize-none border-0 bg-transparent px-0.5 py-0 text-[13.5px] leading-[1.5] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]'
-                        : 'block max-h-40 min-h-[28px] w-full resize-none border-0 bg-transparent px-0.5 py-0 text-[13px] leading-[1.5] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]'
+                        ? 'block max-h-40 min-h-[46px] w-full resize-none border-0 bg-transparent px-0.5 py-0 text-pq-base leading-[1.5] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]'
+                        : 'block max-h-40 min-h-[28px] w-full resize-none border-0 bg-transparent px-0.5 py-0 text-pq-base leading-[1.5] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]'
                     }
                     placeholder={l('输入任务或问题，Enter 发送...', 'Ask anything, Enter to send...')}
                   />
@@ -1129,7 +1152,7 @@ export default function AgentWorkspaceView({
                         title={l('选择文献', 'Select papers')}
                         aria-label={l('选择文献', 'Select papers')}
                         className={[
-                          'inline-flex h-6 shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-[11.5px] font-medium transition-colors',
+                          'inline-flex h-6 shrink-0 items-center gap-1 rounded-[var(--pq-radius-sm)] px-1.5 text-pq-sm font-medium transition-colors',
                           selectedPaperIds.size > 0 || paperToolOpen
                             ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                             : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
@@ -1173,19 +1196,31 @@ export default function AgentWorkspaceView({
                       })()}
                     </div>
 
-                    <button
-                      type="submit"
-                      disabled={!canSubmitPrompt}
-                      title={l('发送', 'Send')}
-                      aria-label={l('发送', 'Send')}
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] bg-[var(--pq-accent)] text-[var(--pq-accent-text)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-[var(--pq-surface-3)] disabled:text-[var(--pq-text-faint)]"
-                    >
-                      {activeSessionRunning ? (
-                        <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2.2} />
-                      ) : (
-                        <ArrowUp className="h-3 w-3" strokeWidth={2.2} />
-                      )}
-                    </button>
+                    {activeSessionRunning && onStopAgent ? (
+                      <button
+                        type="button"
+                        onClick={onStopAgent}
+                        title={l('停止生成', 'Stop generating')}
+                        aria-label={l('停止生成', 'Stop generating')}
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-danger-button-bg)] text-[var(--pq-danger-button-text)] transition-colors hover:bg-[var(--pq-danger-button-bg-hover)]"
+                      >
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={!canSubmitPrompt}
+                        title={l('发送', 'Send')}
+                        aria-label={l('发送', 'Send')}
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-[var(--pq-surface-3)] disabled:text-[var(--pq-text-faint)]"
+                      >
+                        {activeSessionRunning ? (
+                          <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2.2} />
+                        ) : (
+                          <ArrowUp className="h-3 w-3" strokeWidth={2.2} />
+                        )}
+                      </button>
+                    )}
                   </div>
                 </form>
 
@@ -1204,7 +1239,7 @@ export default function AgentWorkspaceView({
                             ),
                           );
                         }}
-                        className="rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-[11.5px] text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
+                        className="rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-pq-sm text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
                       >
                         {suggestion}
                       </button>
@@ -1226,7 +1261,7 @@ export default function AgentWorkspaceView({
               >
                 <div className="px-2.5 py-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="truncate px-1 text-[12px] font-medium text-[var(--pq-text-muted)]">
+                    <div className="truncate px-1 text-pq-sm font-medium text-[var(--pq-text-muted)]">
                       {l('对话', 'Chats')}
                     </div>
                     <button
@@ -1244,7 +1279,7 @@ export default function AgentWorkspaceView({
                       handleNewAgentSession();
                       onHistorySidebarCollapsedChange(true);
                     }}
-                    className="mt-1.5 flex h-8 w-full items-center gap-2 rounded-[6px] px-2 text-left text-[12.5px] font-medium text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
+                    className="mt-1.5 flex h-8 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-base font-medium text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                   >
                     <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={2} />
                     <span className="truncate">{l('新对话', 'New Chat')}</span>
@@ -1262,7 +1297,7 @@ export default function AgentWorkspaceView({
                         }}
                         onContextMenu={(event) => openSessionContextMenu(event, session.id)}
                         className={[
-                          'block h-8 w-full truncate rounded-[6px] px-2 text-left text-[12.5px] transition-colors',
+                          'block h-8 w-full truncate rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-base transition-colors',
                           session.id === activeSessionId
                             ? 'bg-[var(--pq-surface-3)] font-medium text-[var(--pq-text)]'
                             : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
@@ -1288,22 +1323,22 @@ export default function AgentWorkspaceView({
             >
               <div
                 onMouseDown={(event) => event.stopPropagation()}
-                className="pq-dialog-in w-[min(460px,calc(100vw-32px))] overflow-hidden rounded-[10px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
+                className="pq-dialog-in w-[min(460px,calc(100vw-32px))] overflow-hidden rounded-[var(--pq-radius-lg)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
               >
                 <div className="flex h-10 items-center justify-between border-b border-[var(--pq-border-subtle)] px-4">
-                  <span className="text-[13px] font-semibold">
+                  <span className="text-pq-base font-semibold">
                     {l('Buddy 可接入的 ReadEx 原生能力', 'ReadEx Native Capabilities')}
                   </span>
                   <button
                     type="button"
                     onClick={() => setCapabilitiesOpen(false)}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--pq-text-faint)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                     aria-label={l('关闭', 'Close')}
                   >
                     <X className="h-3.5 w-3.5" strokeWidth={2} />
                   </button>
                 </div>
-                <div className="divide-y divide-[var(--pq-border-subtle)] px-4 py-1 text-[12.5px]">
+                <div className="divide-y divide-[var(--pq-border-subtle)] px-4 py-1 text-pq-base">
                   {[
                     [l('文件夹分类与清理', 'Folders & cleanup'), l('按 3–7 个研究方向新建或复用两级文件夹归类，也可删除旧/空分类。', 'Create or reuse 2-level topic folders and delete empty/old ones.')],
                     [l('标签生成与清洗', 'Tags & cleanup'), l('批量生成学术标签，合并同义词与重复标签。', 'Batch-generate academic tags and merge duplicates.')],
@@ -1314,7 +1349,7 @@ export default function AgentWorkspaceView({
                   ].map(([title, desc]) => (
                     <div key={title} className="py-2.5">
                       <div className="font-medium text-[var(--pq-text)]">{title}</div>
-                      <div className="mt-0.5 text-[11.5px] leading-5 text-[var(--pq-text-muted)]">{desc}</div>
+                      <div className="mt-0.5 text-pq-sm leading-5 text-[var(--pq-text-muted)]">{desc}</div>
                     </div>
                   ))}
                 </div>
@@ -1328,7 +1363,7 @@ export default function AgentWorkspaceView({
           x={sessionContextMenu.x}
           y={sessionContextMenu.y}
           onClose={() => setSessionContextMenu(null)}
-          className="pq-popover-in min-w-[132px] rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
+          className="pq-popover-in min-w-[132px] rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
         >
           <button
             type="button"
@@ -1336,7 +1371,7 @@ export default function AgentWorkspaceView({
               handleDeleteHistorySession(sessionContextMenu.sessionId);
               setSessionContextMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[12px] text-[var(--pq-danger)] transition-colors hover:bg-[var(--pq-error-bg)]"
+            className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 py-1.5 text-left text-pq-sm text-[var(--pq-danger)] transition-colors hover:bg-[var(--pq-error-bg)]"
           >
             <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
             <span>{l('删除对话', 'Delete chat')}</span>

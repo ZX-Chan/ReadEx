@@ -3,6 +3,12 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { runWithConcurrency } = require('./githubSyncClient.cjs');
 const {
+  loadLocalTombstones,
+  mergeTombstones,
+  normalizeTombstones,
+  saveLocalTombstones,
+} = require('./syncTombstones.cjs');
+const {
   cleanString,
   hashFile,
   pathExists,
@@ -15,8 +21,10 @@ const SYNC_SCHEMA_VERSION = 1;
 const SYNC_ROOT = 'readex-sync';
 const MANIFEST_PATH = `${SYNC_ROOT}/manifest.json`;
 const CATEGORIES_PATH = `${SYNC_ROOT}/categories.json`;
+const NOTE_FOLDERS_PATH = `${SYNC_ROOT}/note-folders.json`;
 const GRAPH_RELATIONS_PATH = `${SYNC_ROOT}/graph-relations.json`;
 const SETTINGS_PATH = `${SYNC_ROOT}/settings.json`;
+const TOMBSTONES_PATH = `${SYNC_ROOT}/tombstones.json`;
 const PAPERS_PREFIX = `${SYNC_ROOT}/papers/`;
 const NOTES_PREFIX = `${SYNC_ROOT}/notes/`;
 const DERIVED_PREFIX = `${SYNC_ROOT}/derived/`;
@@ -223,7 +231,7 @@ function toPortablePaper(paper) {
   };
 }
 
-function mergeCategories(localCategories = [], remoteCategories = []) {
+function mergeCategories(localCategories = [], remoteCategories = [], categoryTombstones = {}) {
   const map = new Map();
   for (const cat of localCategories) {
     if (cat?.id) map.set(cat.id, cat);
@@ -241,9 +249,45 @@ function mergeCategories(localCategories = [], remoteCategories = []) {
       map.set(remote.id, { ...local, ...remote, paperCount: 0 });
     }
   }
+  return Array.from(map.values())
+    .filter((cat) => {
+      if (cat.isSystem) return true;
+      const deletedAt = Number(categoryTombstones?.[cat.id]) || 0;
+      const updatedAt = Number(cat.updatedAt || cat.createdAt) || 0;
+      return deletedAt <= updatedAt;
+    })
+    .sort((a, b) => {
+      if (Boolean(a.isSystem) !== Boolean(b.isSystem)) return a.isSystem ? -1 : 1;
+      return (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
+    });
+}
+
+function mergeNoteFolders(localFolders = [], remoteFolders = []) {
+  const map = new Map();
+  for (const folder of localFolders) {
+    if (folder?.id) map.set(folder.id, folder);
+  }
+  for (const remote of remoteFolders) {
+    if (!remote?.id) continue;
+    const local = map.get(remote.id);
+    if (!local) {
+      map.set(remote.id, remote);
+      continue;
+    }
+    const localTs = Number(local.updatedAt) || 0;
+    const remoteTs = Number(remote.updatedAt) || 0;
+    const remoteDeleted = remote.deletedAt != null;
+    const localDeleted = local.deletedAt != null;
+    if (remoteTs > localTs || (remoteTs === localTs && remoteDeleted && !localDeleted)) {
+      map.set(remote.id, remote);
+    }
+  }
   return Array.from(map.values()).sort((a, b) => {
-    if (Boolean(a.isSystem) !== Boolean(b.isSystem)) return a.isSystem ? -1 : 1;
-    return (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
+    const orderDiff = (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
+    if (orderDiff !== 0) return orderDiff;
+    const createdDiff = (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+    if (createdDiff !== 0) return createdDiff;
+    return String(a.name || '').localeCompare(String(b.name || ''));
   });
 }
 
@@ -300,18 +344,24 @@ function mergePaperPair(local, remote) {
     readingProgress:
       remoteReadTs > localReadTs
         ? Number(remote.readingProgress) || 0
-        : Math.max(Number(local.readingProgress) || 0, Number(remote.readingProgress) || 0),
+        : localReadTs > remoteReadTs
+          ? Number(local.readingProgress) || 0
+          : Math.max(Number(local.readingProgress) || 0, Number(remote.readingProgress) || 0),
     attachments: mergeAttachments(local.attachments, remote.attachments),
   };
 }
 
-function mergePapers(localPapers = [], remotePapers = []) {
+function mergePapers(localPapers = [], remotePapers = [], paperTombstones = {}) {
   const map = new Map();
-  let pulledCount = 0;
-  let updatedLocalCount = 0;
+  const localIds = new Set();
+  const pulledIds = new Set();
+  const updatedIds = new Set();
 
   for (const paper of localPapers) {
-    if (paper?.id) map.set(paper.id, paper);
+    if (paper?.id) {
+      map.set(paper.id, paper);
+      localIds.add(paper.id);
+    }
   }
 
   for (const remote of remotePapers) {
@@ -322,22 +372,41 @@ function mergePapers(localPapers = [], remotePapers = []) {
         ...remote,
         attachments: mergeAttachments([], remote.attachments),
       });
-      pulledCount += 1;
+      pulledIds.add(remote.id);
       continue;
     }
     const localTs = Number(local.updatedAt) || 0;
     const remoteTs = Number(remote.updatedAt) || 0;
     const merged = mergePaperPair(local, remote);
     if (remoteTs > localTs) {
-      updatedLocalCount += 1;
+      updatedIds.add(remote.id);
     }
     map.set(remote.id, merged);
   }
 
+  const papers = [];
+  let deletedLocalCount = 0;
+  let pulledCount = 0;
+  let updatedLocalCount = 0;
+  for (const paper of map.values()) {
+    const deletedAt = Number(paperTombstones?.[paper.id]) || 0;
+    const updatedAt = Number(paper.updatedAt || paper.importedAt) || 0;
+    if (deletedAt > updatedAt) {
+      if (localIds.has(paper.id)) {
+        deletedLocalCount += 1;
+      }
+      continue;
+    }
+    papers.push(paper);
+    if (pulledIds.has(paper.id)) pulledCount += 1;
+    if (updatedIds.has(paper.id)) updatedLocalCount += 1;
+  }
+
   return {
-    papers: Array.from(map.values()),
+    papers,
     pulledCount,
     updatedLocalCount,
+    deletedLocalCount,
   };
 }
 
@@ -373,7 +442,7 @@ function mergeNotes(localNotes = [], remoteNotes = []) {
   };
 }
 
-function mergeGraphRelations(localRelations = [], remoteRelations = []) {
+function mergeGraphRelations(localRelations = [], remoteRelations = [], relationTombstones = {}) {
   const map = new Map();
   for (const rel of localRelations) {
     if (rel?.id) map.set(rel.id, rel);
@@ -391,7 +460,11 @@ function mergeGraphRelations(localRelations = [], remoteRelations = []) {
       map.set(remote.id, remote);
     }
   }
-  return Array.from(map.values());
+  return Array.from(map.values()).filter((rel) => {
+    const deletedAt = Number(relationTombstones?.[rel.id]) || 0;
+    const updatedAt = Number(rel.updatedAt || rel.createdAt) || 0;
+    return deletedAt <= updatedAt;
+  });
 }
 
 function loadLocalGraphRelations(appPaths) {
@@ -550,6 +623,14 @@ function buildSyncedPdfTargetPath(storageDir, paper, attachment) {
   return path.join(syncedRoot, finalName);
 }
 
+function isNonFastForwardConflict(error) {
+  return Boolean(
+    error &&
+    Number(error.status) === 422 &&
+    /fast[- ]?forward|reference.*cannot be updated|not a fast forward/i.test(String(error.message || '')),
+  );
+}
+
 async function runGithubSync(context, client, options = {}) {
   const { store, noteStore, appPaths } = context;
   const mode = options.mode === 'pull' || options.mode === 'push' ? options.mode : 'sync';
@@ -566,6 +647,26 @@ async function runGithubSync(context, client, options = {}) {
     });
   };
 
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await runGithubSyncPass({ store, noteStore, appPaths, client, mode, emit });
+    } catch (error) {
+      if (isNonFastForwardConflict(error)) {
+        if (mode === 'sync' && attempt === 0) {
+          emit('retry', '检测到远端已有新提交，正在自动重新拉取合并后重试…', 0, 0);
+          continue;
+        }
+        if (mode === 'push') {
+          throw new Error('远端仓库已有其他设备的新提交，请改为点击「立即双向同步」先合并远端变更后再提交。');
+        }
+      }
+      throw error;
+    }
+  }
+}
+
+async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emit }) {
+
   const library = store.load();
   const syncConfig = library.githubSync || {};
   const includePdfs = syncConfig.includePdfs !== false;
@@ -580,23 +681,31 @@ async function runGithubSync(context, client, options = {}) {
     await store.save(library);
   }
   const localNotes = noteStore.listNotes({ includeDeleted: true, limit: 5000 });
+  const localNoteFolders = typeof noteStore.listFolders === 'function'
+    ? noteStore.listFolders({ includeDeleted: true })
+    : [];
   const localGraphRelations = loadLocalGraphRelations(appPaths);
+  const localTombstones = loadLocalTombstones(appPaths);
 
   emit('fetch-tree', '正在读取 GitHub 远程仓库索引…');
   const head = await client.getBranchHead();
   const remoteTree = head?.treeSha ? await client.getTreeMap(head.treeSha) : new Map();
 
   let remoteCategories = [];
+  let remoteNoteFolders = [];
   const remotePapers = [];
   const remoteNotes = [];
   let remoteGraphRelations = [];
+  let remoteTombstones = null;
   let remoteSettingsPayload = null;
   const remoteDerivedEntries = [];
 
   if (mode !== 'push' && remoteTree.size > 0) {
     const localShaByPath = new Map();
     localShaByPath.set(CATEGORIES_PATH, gitBlobSha(stableJson(library.categories)));
+    localShaByPath.set(NOTE_FOLDERS_PATH, gitBlobSha(stableJson(localNoteFolders)));
     localShaByPath.set(GRAPH_RELATIONS_PATH, gitBlobSha(stableJson(localGraphRelations)));
+    localShaByPath.set(TOMBSTONES_PATH, gitBlobSha(stableJson(localTombstones)));
     if (includeSettings) {
       const localPortableSettings = sanitizeSettingsForSync(localReaderConfig, library.settings);
       localShaByPath.set(SETTINGS_PATH, gitBlobSha(stableJson(localPortableSettings)));
@@ -617,10 +726,22 @@ async function runGithubSync(context, client, options = {}) {
         entriesToFetch.push({ kind: 'categories', entry });
       }
     }
+    if (remoteTree.has(NOTE_FOLDERS_PATH)) {
+      const entry = remoteTree.get(NOTE_FOLDERS_PATH);
+      if (localShaByPath.get(NOTE_FOLDERS_PATH) !== entry.sha) {
+        entriesToFetch.push({ kind: 'note-folders', entry });
+      }
+    }
     if (remoteTree.has(GRAPH_RELATIONS_PATH)) {
       const entry = remoteTree.get(GRAPH_RELATIONS_PATH);
       if (localShaByPath.get(GRAPH_RELATIONS_PATH) !== entry.sha) {
         entriesToFetch.push({ kind: 'graph', entry });
+      }
+    }
+    if (remoteTree.has(TOMBSTONES_PATH)) {
+      const entry = remoteTree.get(TOMBSTONES_PATH);
+      if (localShaByPath.get(TOMBSTONES_PATH) !== entry.sha) {
+        entriesToFetch.push({ kind: 'tombstones', entry });
       }
     }
     if (includeSettings && remoteTree.has(SETTINGS_PATH)) {
@@ -653,8 +774,12 @@ async function runGithubSync(context, client, options = {}) {
           const parsed = JSON.parse(text);
           if (item.kind === 'categories' && Array.isArray(parsed)) {
             remoteCategories = parsed;
+          } else if (item.kind === 'note-folders' && Array.isArray(parsed)) {
+            remoteNoteFolders = parsed;
           } else if (item.kind === 'graph' && Array.isArray(parsed)) {
             remoteGraphRelations = parsed;
+          } else if (item.kind === 'tombstones' && parsed && typeof parsed === 'object') {
+            remoteTombstones = normalizeTombstones(parsed);
           } else if (item.kind === 'settings' && parsed && typeof parsed === 'object') {
             remoteSettingsPayload = parsed;
           } else if (item.kind === 'paper' && parsed?.id) {
@@ -675,18 +800,36 @@ async function runGithubSync(context, client, options = {}) {
   }
 
   emit('merge', '正在合并多端文献、笔记与图谱关系…');
+  const mergedTombstones = mode === 'push'
+    ? localTombstones
+    : mergeTombstones(localTombstones, remoteTombstones);
   const mergedCategories = mode === 'push'
     ? library.categories
-    : mergeCategories(library.categories, remoteCategories);
+    : mergeCategories(library.categories, remoteCategories, mergedTombstones.categories);
   const paperMerge = mode === 'push'
-    ? { papers: library.papers, pulledCount: 0, updatedLocalCount: 0 }
-    : mergePapers(library.papers, remotePapers);
+    ? { papers: library.papers, pulledCount: 0, updatedLocalCount: 0, deletedLocalCount: 0 }
+    : mergePapers(library.papers, remotePapers, mergedTombstones.papers);
+  if (mode !== 'push') {
+    const activeCategoryIds = new Set(mergedCategories.map((cat) => cat.id));
+    for (const paper of paperMerge.papers) {
+      if (!Array.isArray(paper.categoryIds) || paper.categoryIds.length === 0) continue;
+      const nextCategoryIds = paper.categoryIds.filter(
+        (catId) => activeCategoryIds.has(catId) || !mergedTombstones.categories[catId],
+      );
+      if (nextCategoryIds.length !== paper.categoryIds.length) {
+        paper.categoryIds = nextCategoryIds;
+      }
+    }
+  }
   const noteMerge = mode === 'push'
     ? { notes: localNotes, pulledCount: 0, updatedLocalCount: 0 }
     : mergeNotes(localNotes, remoteNotes);
+  const mergedNoteFolders = mode === 'push'
+    ? localNoteFolders
+    : mergeNoteFolders(localNoteFolders, remoteNoteFolders);
   const mergedGraphRelations = mode === 'push'
     ? localGraphRelations
-    : mergeGraphRelations(localGraphRelations, remoteGraphRelations);
+    : mergeGraphRelations(localGraphRelations, remoteGraphRelations, mergedTombstones.graphRelations);
 
   let settingsPulled = false;
   if (mode !== 'push' && includeSettings && remoteSettingsPayload) {
@@ -717,8 +860,16 @@ async function runGithubSync(context, client, options = {}) {
       noteStore.upsertSyncedNotes(noteMerge.notes);
     }
 
-    if (mergedGraphRelations.length > 0) {
+    if (remoteNoteFolders.length > 0 && typeof noteStore.upsertSyncedFolders === 'function') {
+      noteStore.upsertSyncedFolders(mergedNoteFolders);
+    }
+
+    if (mergedGraphRelations.length > 0 || localGraphRelations.length > 0) {
       saveLocalGraphRelations(appPaths, mergedGraphRelations);
+    }
+
+    if (appPaths?.dataDir) {
+      saveLocalTombstones(appPaths, mergedTombstones);
     }
   }
 
@@ -916,15 +1067,37 @@ async function runGithubSync(context, client, options = {}) {
     emit('push-tree', '正在计算增量变更并提交到 GitHub…');
     const desiredFiles = new Map();
     desiredFiles.set(CATEGORIES_PATH, stableJson(mergedCategories));
+    if (mergedNoteFolders.length > 0 || remoteTree.has(NOTE_FOLDERS_PATH)) {
+      desiredFiles.set(NOTE_FOLDERS_PATH, stableJson(mergedNoteFolders));
+    }
     desiredFiles.set(GRAPH_RELATIONS_PATH, stableJson(mergedGraphRelations));
     if (includeSettings) {
       const portableSettings = sanitizeSettingsForSync(localReaderConfig, library.settings);
       desiredFiles.set(SETTINGS_PATH, stableJson(portableSettings));
     }
 
+    const hasTombstones =
+      Object.keys(mergedTombstones.papers).length > 0 ||
+      Object.keys(mergedTombstones.categories).length > 0 ||
+      Object.keys(mergedTombstones.graphRelations).length > 0;
+    if (hasTombstones || remoteTree.has(TOMBSTONES_PATH)) {
+      desiredFiles.set(TOMBSTONES_PATH, stableJson(mergedTombstones));
+    }
+
+    const activePaperIds = new Set();
     for (const paper of paperMerge.papers) {
+      activePaperIds.add(paper.id);
       const pPath = `${PAPERS_PREFIX}${sanitizeEntitySegment(paper.id)}.json`;
       desiredFiles.set(pPath, stableJson(toPortablePaper(paper)));
+    }
+
+    const deletes = [];
+    for (const paperId of Object.keys(mergedTombstones.papers)) {
+      if (activePaperIds.has(paperId)) continue;
+      const pPath = `${PAPERS_PREFIX}${sanitizeEntitySegment(paperId)}.json`;
+      if (remoteTree.has(pPath)) {
+        deletes.push(pPath);
+      }
     }
 
     for (const note of noteMerge.notes) {
@@ -948,7 +1121,7 @@ async function runGithubSync(context, client, options = {}) {
       }
     }
 
-    if (upserts.length > 0 || !remoteTree.has(MANIFEST_PATH)) {
+    if (upserts.length > 0 || deletes.length > 0 || !remoteTree.has(MANIFEST_PATH)) {
       const manifest = {
         schemaVersion: SYNC_SCHEMA_VERSION,
         app: 'ReadEx',
@@ -964,11 +1137,11 @@ async function runGithubSync(context, client, options = {}) {
 
       const commitRes = await client.commitFiles({
         upserts,
-        deletes: [],
+        deletes,
         message: `chore(readex-sync): sync ${paperMerge.papers.length} papers & ${noteMerge.notes.length} notes`,
       });
       commitSha = commitRes.commitSha || commitSha;
-      pushedFilesCount = upserts.length;
+      pushedFilesCount = upserts.length + deletes.length;
     }
   }
 
@@ -1017,11 +1190,14 @@ async function runGithubSync(context, client, options = {}) {
 
 module.exports = {
   gitBlobSha,
+  isNonFastForwardConflict,
   mergeCategories,
   mergeGraphRelations,
+  mergeNoteFolders,
   mergeNotes,
   mergePapers,
   mergeSyncedSettings,
+  mergeTombstones,
   pdfAssetName,
   runGithubSync,
   sanitizeSettingsForSync,

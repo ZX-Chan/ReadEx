@@ -214,7 +214,7 @@ export function ReaderPreferencesBuddyPrompts({
               type="button"
               onClick={() => setActiveSurface(surface.key)}
               className={clsx(
-                'inline-flex items-center gap-1.5 rounded-[var(--pq-radius-sm)] border px-2.5 py-1 text-[12px] font-medium transition-colors',
+                'inline-flex items-center gap-1.5 rounded-[var(--pq-radius-sm)] border px-2.5 py-1 text-pq-sm font-medium transition-colors',
                 active
                   ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent-strong)]'
                   : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:bg-[var(--pq-surface-2)] hover:text-[var(--pq-text)]',
@@ -241,7 +241,7 @@ export function ReaderPreferencesBuddyPrompts({
                 type="button"
                 onClick={() => setActiveLens(lens.key)}
                 className={clsx(
-                  'inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 py-0.5 text-[11.5px] font-medium transition-colors',
+                  'inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 py-0.5 text-pq-sm font-medium transition-colors',
                   active
                     ? 'bg-[var(--pq-surface-3)] text-[var(--pq-text)]'
                     : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-surface-2)] hover:text-[var(--pq-text)]',
@@ -257,7 +257,7 @@ export function ReaderPreferencesBuddyPrompts({
         </div>
       ) : null}
 
-      <p className="text-[11.5px] leading-5 text-[var(--pq-text-muted)]">
+      <p className="text-pq-sm leading-5 text-[var(--pq-text-muted)]">
         {currentDescription}
       </p>
 
@@ -265,11 +265,11 @@ export function ReaderPreferencesBuddyPrompts({
         value={currentStoredValue || currentDefault}
         onChange={(event) => handleCurrentChange(event.target.value)}
         rows={activeSurface === 'workspace' ? 9 : 6}
-        className="pq-input w-full resize-y px-2.5 py-2 text-[12.5px] leading-relaxed"
+        className="pq-input w-full resize-y px-2.5 py-2 text-pq-base leading-relaxed"
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] text-[var(--pq-text-faint)]">
+        <span className="text-pq-xs text-[var(--pq-text-faint)]">
           {isCurrentCustom ? l('已自定义', 'Customized') : l('默认', 'Default')}
         </span>
         <div className="flex items-center gap-1.5">
@@ -277,7 +277,7 @@ export function ReaderPreferencesBuddyPrompts({
             type="button"
             onClick={handleResetCurrent}
             disabled={!isCurrentCustom}
-            className="pq-button inline-flex h-7 items-center gap-1 px-2.5 text-[12px] disabled:opacity-40"
+            className="pq-button inline-flex h-7 items-center gap-1 px-2.5 text-pq-sm disabled:opacity-40"
           >
             <RotateCcw className="h-3 w-3" />
             {l('恢复此项默认', 'Reset This')}
@@ -286,7 +286,7 @@ export function ReaderPreferencesBuddyPrompts({
             type="button"
             onClick={onRequestResetAll}
             disabled={totalCustomized === 0}
-            className="pq-button h-7 px-2.5 text-[12px] disabled:opacity-40"
+            className="pq-button h-7 px-2.5 text-pq-sm disabled:opacity-40"
           >
             {l('全部恢复默认', 'Reset All')}
           </button>

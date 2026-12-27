@@ -85,6 +85,16 @@ function createSchema(db) {
       FOREIGN KEY (note_id) REFERENCES notes(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS note_folders (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      parent_id TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER
+    );
+
   `);
 
   ensureColumn(db, 'notes', 'content_json', 'TEXT');
@@ -120,6 +130,8 @@ function createSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_note_tags_tag ON note_tags(tag);
     CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_note_id);
     CREATE INDEX IF NOT EXISTS idx_note_paper_links_paper_id ON note_paper_links(paper_id);
+    CREATE INDEX IF NOT EXISTS idx_note_folders_parent_id ON note_folders(parent_id);
+    CREATE INDEX IF NOT EXISTS idx_note_folders_deleted_at ON note_folders(deleted_at);
   `);
 
   try {
@@ -634,17 +646,15 @@ function findNoteIdByTitle(db, title) {
   return row?.id ?? null;
 }
 
-function findNoteTitleById(db, noteId) {
-  const row = db.prepare('SELECT title FROM notes WHERE id = ?').get(noteId);
-  return row?.title ?? noteId;
-}
-
 function resolveNoteLinks(db, note) {
   const links = new Map();
+  const findRowById = db.prepare('SELECT title FROM notes WHERE id = ?');
 
   for (const targetNoteId of note.linkedNoteIds) {
     if (!targetNoteId || targetNoteId === note.id) continue;
-    links.set(targetNoteId, findNoteTitleById(db, targetNoteId));
+    const row = findRowById.get(targetNoteId);
+    if (!row) continue;
+    links.set(targetNoteId, row.title ?? targetNoteId);
   }
 
   for (const title of note.linkedNoteTitles ?? []) {
@@ -719,7 +729,7 @@ function saveRelations(db, note) {
   }
 }
 
-function upsertNote(db, note) {
+function upsertNote(db, note, options = {}) {
   db.prepare(`
     INSERT INTO notes (
       id,
@@ -806,8 +816,10 @@ function upsertNote(db, note) {
     note.isFavorite ? 1 : 0,
     note.isPinned ? 1 : 0,
   );
-  saveRelations(db, note);
-  syncFtsRow(db, note);
+  if (!options.skipRelations) {
+    saveRelations(db, note);
+    syncFtsRow(db, note);
+  }
 }
 
 function getNoteById(db, noteId, options = {}) {
@@ -932,6 +944,149 @@ function createNoteStore(appPaths) {
     deleteFtsRow(db, noteId);
   }
 
+  function restoreNote(request) {
+    const noteId = cleanString(request?.id);
+    if (!noteId) throw new Error('note id is required');
+
+    return withTransaction(db, () => {
+      const existing = db.prepare('SELECT id FROM notes WHERE id = ?').get(noteId);
+      if (!existing) return null;
+      const timestamp = now();
+      db.prepare('UPDATE notes SET deleted_at = NULL, updated_at = ? WHERE id = ?')
+        .run(timestamp, noteId);
+      const restored = getNoteById(db, noteId);
+      if (restored) {
+        syncFtsRow(db, restored);
+      }
+      return restored;
+    });
+  }
+
+  function rowToFolder(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      name: row.name,
+      parentId: row.parent_id ?? null,
+      sortOrder: Number(row.sort_order) || 0,
+      createdAt: Number(row.created_at) || 0,
+      updatedAt: Number(row.updated_at) || 0,
+      deletedAt: row.deleted_at === null || row.deleted_at === undefined ? null : Number(row.deleted_at),
+    };
+  }
+
+  function listFolders(request = {}) {
+    const includeDeleted = request?.includeDeleted === true;
+    const rows = db.prepare(`
+      SELECT *
+      FROM note_folders
+      ${includeDeleted ? '' : 'WHERE deleted_at IS NULL'}
+      ORDER BY sort_order ASC, created_at ASC, name ASC
+    `).all();
+    return rows.map(rowToFolder);
+  }
+
+  function saveFolders(folders = []) {
+    const rawList = Array.isArray(folders) ? folders : [];
+    const seen = new Set();
+    const cleaned = [];
+    for (const item of rawList) {
+      const folderId = cleanString(item?.id);
+      const name = cleanString(item?.name);
+      if (!folderId || !name || seen.has(folderId)) continue;
+      seen.add(folderId);
+      const parentId = cleanString(item?.parentId) || null;
+      cleaned.push({
+        id: folderId,
+        name,
+        parentId: parentId && parentId !== folderId ? parentId : null,
+        sortOrder: Number.isFinite(Number(item?.sortOrder)) ? Math.trunc(Number(item.sortOrder)) : cleaned.length,
+        createdAt: normalizeTimestamp(item?.createdAt) || null,
+      });
+    }
+    const validIds = new Set(cleaned.map((item) => item.id));
+    const normalized = cleaned.map((item, index) => ({
+      ...item,
+      parentId: item.parentId && validIds.has(item.parentId) ? item.parentId : null,
+      sortOrder: index,
+    }));
+
+    return withTransaction(db, () => {
+      const existingRows = db.prepare('SELECT * FROM note_folders').all();
+      const existingById = new Map(existingRows.map((row) => [row.id, row]));
+      const incomingIds = new Set(normalized.map((item) => item.id));
+      const timestamp = now();
+
+      const upsertStmt = db.prepare(`
+        INSERT INTO note_folders (id, name, parent_id, sort_order, created_at, updated_at, deleted_at)
+        VALUES (?, ?, ?, ?, ?, ?, NULL)
+        ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name,
+          parent_id = excluded.parent_id,
+          sort_order = excluded.sort_order,
+          updated_at = excluded.updated_at,
+          deleted_at = NULL
+      `);
+
+      for (const folder of normalized) {
+        const existing = existingById.get(folder.id);
+        const unchanged =
+          existing &&
+          existing.name === folder.name &&
+          (existing.parent_id ?? null) === folder.parentId &&
+          (Number(existing.sort_order) || 0) === folder.sortOrder &&
+          (existing.deleted_at === null || existing.deleted_at === undefined);
+        const createdAt = existing ? Number(existing.created_at) || timestamp : folder.createdAt || timestamp;
+        const updatedAt = unchanged ? Number(existing.updated_at) || timestamp : timestamp;
+        upsertStmt.run(folder.id, folder.name, folder.parentId, folder.sortOrder, createdAt, updatedAt);
+      }
+
+      const softDeleteStmt = db.prepare(
+        'UPDATE note_folders SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+      );
+      for (const existing of existingRows) {
+        if (!incomingIds.has(existing.id)) {
+          softDeleteStmt.run(timestamp, timestamp, existing.id);
+        }
+      }
+
+      return listFolders({ includeDeleted: false });
+    });
+  }
+
+  function upsertSyncedFolders(folders = []) {
+    const rawList = Array.isArray(folders) ? folders : [];
+    if (rawList.length === 0) return 0;
+
+    return withTransaction(db, () => {
+      const upsertStmt = db.prepare(`
+        INSERT INTO note_folders (id, name, parent_id, sort_order, created_at, updated_at, deleted_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name,
+          parent_id = excluded.parent_id,
+          sort_order = excluded.sort_order,
+          created_at = excluded.created_at,
+          updated_at = excluded.updated_at,
+          deleted_at = excluded.deleted_at
+      `);
+      let count = 0;
+      for (const raw of rawList) {
+        const folderId = cleanString(raw?.id);
+        const name = cleanString(raw?.name);
+        if (!folderId || !name) continue;
+        const parentId = cleanString(raw?.parentId) || null;
+        const sortOrder = Number.isFinite(Number(raw?.sortOrder)) ? Math.trunc(Number(raw.sortOrder)) : count;
+        const createdAt = normalizeTimestamp(raw?.createdAt) || now();
+        const updatedAt = normalizeTimestamp(raw?.updatedAt) || createdAt;
+        const deletedAt = raw?.deletedAt === null || raw?.deletedAt === undefined ? null : normalizeTimestamp(raw.deletedAt);
+        upsertStmt.run(folderId, name, parentId && parentId !== folderId ? parentId : null, sortOrder, createdAt, updatedAt, deletedAt);
+        count += 1;
+      }
+      return count;
+    });
+  }
+
   function close() {
     if (db.isOpen) {
       db.close();
@@ -952,14 +1107,18 @@ function createNoteStore(appPaths) {
       if (!noteId) return [];
       return backlinkRowsByTargetId(db, [noteId]).get(noteId) ?? [];
     },
+    listFolders,
     listNotes,
     listTags,
+    restoreNote,
+    saveFolders,
     updateNote,
+    upsertSyncedFolders,
     upsertSyncedNotes(notes = []) {
       const list = Array.isArray(notes) ? notes : [];
       if (list.length === 0) return 0;
       return withTransaction(db, () => {
-        let count = 0;
+        const prepared = [];
         for (const raw of list) {
           const noteId = cleanString(raw?.id);
           if (!noteId) continue;
@@ -990,10 +1149,14 @@ function createNoteStore(appPaths) {
             linkedNoteIds: Array.isArray(raw.linkedNoteIds) ? raw.linkedNoteIds.map((v) => cleanString(v)).filter(Boolean) : [],
             linkedPaperIds: Array.isArray(raw.linkedPaperIds) ? raw.linkedPaperIds.map((v) => cleanString(v)).filter(Boolean) : [],
           };
-          upsertNote(db, note);
-          count += 1;
+          upsertNote(db, note, { skipRelations: true });
+          prepared.push(note);
         }
-        return count;
+        for (const note of prepared) {
+          saveRelations(db, note);
+          syncFtsRow(db, note);
+        }
+        return prepared.length;
       });
     },
     snapshotTo(targetPath) {

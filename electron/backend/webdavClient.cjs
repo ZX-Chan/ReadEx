@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
+const { resolveAppFetch } = require('./networkFetch.cjs');
 const { cleanString } = require('./utils.cjs');
 
 const DEFAULT_REQUEST_INTERVAL_MS = 200;
@@ -87,7 +88,7 @@ class WebdavClient {
     this.remoteRoot = normalizeRemoteRoot(settings.remoteRoot);
     this.username = cleanString(settings.username);
     this.password = String(settings.password ?? '');
-    this.fetchImpl = options.fetch ?? globalThis.fetch;
+    this.fetchImpl = options.fetch ?? resolveAppFetch();
     this.sleep = options.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
     this.now = options.now ?? Date.now;
     this.random = options.random ?? Math.random;

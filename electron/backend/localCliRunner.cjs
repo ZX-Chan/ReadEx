@@ -175,12 +175,47 @@ function messagesToCliPrompt(messages) {
   return parts.join('\n\n').trim();
 }
 
+function isWindowsCmdShim(executable, platform = process.platform) {
+  return platform === 'win32' && /\.(cmd|bat)$/i.test(String(executable || ''));
+}
+
+function shouldUseAgyPromptFile(prompt, executable, platform = process.platform) {
+  const text = String(prompt || '');
+  return (
+    text.length > AGY_INLINE_PROMPT_LIMIT ||
+    isWindowsCmdShim(executable, platform) ||
+    /[\r\n]/.test(text)
+  );
+}
+
+function escapeWindowsCmdArg(raw) {
+  let s = String(raw ?? '');
+  if (/[\0\r\n"]/.test(s)) {
+    throw new Error('CLI argument contains disallowed characters for Windows batch shim.');
+  }
+  s = s.replace(/(\\+)$/, '$1$1');
+  s = `"${s}"`;
+  s = s.replace(/([()!%^&"<>\n|])/g, '^$1');
+  return s;
+}
+
+function buildWindowsCmdCommandLine(executable, args = []) {
+  const exec = String(executable ?? '').trim();
+  if (!exec || /[\0\r\n"%!&|<>^]/.test(exec)) {
+    throw new Error('CLI executable path contains disallowed characters for Windows batch shim.');
+  }
+  const quotedExec = `"${exec}"`;
+  const escapedArgs = (Array.isArray(args) ? args : []).map((arg) => escapeWindowsCmdArg(arg));
+  return `"${[quotedExec, ...escapedArgs].join(' ')}"`;
+}
+
 function spawnCli(executable, args, options = {}) {
-  const isCmdShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(executable);
-  if (isCmdShim) {
-    return spawn(process.env.COMSPEC || 'cmd.exe', ['/d', '/s', '/c', executable, ...args], {
+  if (isWindowsCmdShim(executable)) {
+    const commandLine = buildWindowsCmdCommandLine(executable, args);
+    return spawn(process.env.COMSPEC || 'cmd.exe', ['/d', '/s', '/c', commandLine], {
       ...options,
       windowsHide: true,
+      windowsVerbatimArguments: true,
     });
   }
   return spawn(executable, args, {
@@ -1180,7 +1215,7 @@ async function runLocalCliChat(options, messages, extra = {}) {
       if (model) args.push('--model', model);
       if (effort) args.push('--effort', effort);
 
-      if (prompt.length > AGY_INLINE_PROMPT_LIMIT) {
+      if (shouldUseAgyPromptFile(prompt, executable)) {
         tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'readex-cli-'));
         const promptFile = path.join(tempDir, 'prompt.txt');
         await fsp.writeFile(promptFile, prompt, 'utf8');
@@ -1545,9 +1580,12 @@ async function listLocalCliModels(options) {
 
 module.exports = {
   buildCodexExecArgs,
+  buildWindowsCmdCommandLine,
   detectLocalCliTools,
   disposeStandbyWorkers,
+  escapeWindowsCmdArg,
   isLocalCliOptions,
+  isWindowsCmdShim,
   listLocalCliModels,
   messagesToCliPrompt,
   modelHasBuiltInEffort,
@@ -1555,4 +1593,5 @@ module.exports = {
   prewarmLocalCli,
   resolveCliExecutable,
   runLocalCliChat,
+  shouldUseAgyPromptFile,
 };

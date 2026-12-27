@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { computeFloatingMenuPosition } from './floatingMenuPosition';
 
 const VIEWPORT_MARGIN = 8;
 
@@ -7,6 +8,7 @@ interface FloatingMenuSurfaceProps {
   x: number;
   y: number;
   placement?: 'down' | 'up';
+  lockDirection?: boolean;
   onClose: () => void;
   className?: string;
   style?: CSSProperties;
@@ -21,13 +23,17 @@ export function FloatingMenuSurface({
   x,
   y,
   placement = 'down',
+  lockDirection = false,
   onClose,
   className = '',
   style,
   children,
 }: FloatingMenuSurfaceProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [coords, setCoords] = useState<{ left: number; top: number }>({ left: x, top: y });
+  const [coords, setCoords] = useState<{ left: number; top: number; maxHeight?: number }>({
+    left: x,
+    top: y,
+  });
 
   useLayoutEffect(() => {
     const update = () => {
@@ -36,28 +42,25 @@ export function FloatingMenuSurface({
       const rect = el.getBoundingClientRect();
       const vw = window.innerWidth;
       const vh = window.innerHeight;
+      const naturalHeight = Math.max(rect.height, Math.min(el.scrollHeight, vh - VIEWPORT_MARGIN * 2));
 
-      let left = x;
-      if (left + rect.width > vw - VIEWPORT_MARGIN) {
-        left = Math.max(VIEWPORT_MARGIN, vw - rect.width - VIEWPORT_MARGIN);
-      }
-      left = Math.max(VIEWPORT_MARGIN, left);
+      const next = computeFloatingMenuPosition({
+        x,
+        y,
+        width: rect.width,
+        height: naturalHeight,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        placement,
+        margin: VIEWPORT_MARGIN,
+        lockDirection,
+      });
 
-      let top = placement === 'up' ? y - rect.height : y;
-      if (placement === 'up') {
-        if (top < VIEWPORT_MARGIN) {
-          top = Math.max(VIEWPORT_MARGIN, Math.min(y + 12, vh - rect.height - VIEWPORT_MARGIN));
-        }
-      } else if (top + rect.height > vh - VIEWPORT_MARGIN) {
-        const above = y - rect.height;
-        top =
-          above >= VIEWPORT_MARGIN
-            ? above
-            : Math.max(VIEWPORT_MARGIN, vh - rect.height - VIEWPORT_MARGIN);
-      }
-      top = Math.max(VIEWPORT_MARGIN, top);
-
-      setCoords((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
+      setCoords((prev) =>
+        prev.left === next.left && prev.top === next.top && prev.maxHeight === next.maxHeight
+          ? prev
+          : next,
+      );
     };
 
     update();
@@ -75,7 +78,7 @@ export function FloatingMenuSurface({
       window.removeEventListener('resize', update);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [onClose, placement, x, y]);
+  }, [lockDirection, onClose, placement, x, y]);
 
   const node = (
     <div
@@ -93,6 +96,7 @@ export function FloatingMenuSurface({
           ...style,
           left: coords.left,
           top: coords.top,
+          maxHeight: coords.maxHeight ?? style?.maxHeight,
         }}
         onClick={(event) => event.stopPropagation()}
       >

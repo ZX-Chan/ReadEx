@@ -627,10 +627,10 @@ export function HeyBuddyModal({
           ? { left: pos.x, top: pos.y }
           : { left: '50%', top: 76, transform: 'translateX(-50%)' }
       }
-      className="pq-popover-in fixed z-[10000] flex max-h-[min(560px,calc(100vh-110px))] w-[min(540px,calc(100vw-32px))] flex-col overflow-hidden rounded-[10px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
+      className="pq-popover-in fixed z-[10000] flex max-h-[min(560px,calc(100vh-110px))] w-[min(540px,calc(100vw-32px))] flex-col overflow-hidden rounded-[var(--pq-radius-lg)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
     >
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--pq-border-subtle)] bg-[var(--pq-sidebar)] px-3 select-none">
-        <div className="flex min-w-0 items-center gap-2 text-[12.5px] font-medium text-[var(--pq-text)]">
+        <div className="flex min-w-0 items-center gap-2 text-pq-base font-medium text-[var(--pq-text)]">
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--pq-accent)]" strokeWidth={1.9} />
           <span>Buddy</span>
           <ModelPresetPicker
@@ -645,7 +645,7 @@ export function HeyBuddyModal({
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--pq-text-faint)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
           aria-label={l('关闭', 'Close')}
         >
           <X className="h-3.5 w-3.5" strokeWidth={2} />
@@ -661,7 +661,7 @@ export function HeyBuddyModal({
           if (turn.role === 'user') {
             return (
               <div key={turn.id} className="flex justify-end">
-                <div className="max-w-[85%] rounded-[8px] bg-[var(--pq-surface-2)] px-2.5 py-1.5 text-[12.5px] leading-[1.45] text-[var(--pq-text)]">
+                <div className="max-w-[85%] rounded-[var(--pq-radius-md)] bg-[var(--pq-surface-2)] px-2.5 py-1.5 text-pq-base leading-[1.45] text-[var(--pq-text)]">
                   {turn.content}
                 </div>
               </div>
@@ -673,10 +673,10 @@ export function HeyBuddyModal({
             .filter((p): p is LiteraturePaper => Boolean(p));
 
           return (
-            <div key={turn.id} className="space-y-2 text-[13px] leading-[1.55] text-[var(--pq-text)]">
+            <div key={turn.id} className="space-y-2 text-pq-base leading-[1.55] text-[var(--pq-text)]">
               <div>{turn.content}</div>
               {turn.followUpQuestion ? (
-                <div className="border-l-2 border-[var(--pq-accent-border)] pl-2.5 text-[12.5px] text-[var(--pq-text-muted)]">
+                <div className="border-l-2 border-[var(--pq-accent-border)] pl-2.5 text-pq-base text-[var(--pq-text-muted)]">
                   {turn.followUpQuestion}
                 </div>
               ) : null}
@@ -688,16 +688,16 @@ export function HeyBuddyModal({
                     return (
                       <div
                         key={paper.id}
-                        className="rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-2.5"
+                        className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-2.5"
                       >
-                        <div className="text-[12.5px] font-semibold leading-[1.38] text-[var(--pq-text)]">
+                        <div className="text-pq-base font-semibold leading-[1.38] text-[var(--pq-text)]">
                           {paper.title}
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--pq-text-muted)]">
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-pq-xs text-[var(--pq-text-muted)]">
                           {ccf ? (
                             <span
                               className={cn(
-                                'inline-flex h-4 items-center rounded-[3px] border px-1 text-[10px] font-semibold',
+                                'inline-flex h-4 items-center rounded-[var(--pq-radius-sm)] border px-1 text-pq-xs font-semibold',
                                 ccfBadgeClassName(ccf.tier),
                               )}
                             >
@@ -711,7 +711,7 @@ export function HeyBuddyModal({
                           {paper.year ? <span className="tabular-nums">{paper.year}</span> : null}
                         </div>
                         {reason ? (
-                          <div className="mt-1 text-[11.5px] text-[var(--pq-text-muted)]">
+                          <div className="mt-1 text-pq-sm text-[var(--pq-text-muted)]">
                             {reason}
                           </div>
                         ) : null}
@@ -721,7 +721,7 @@ export function HeyBuddyModal({
                             onClick={() => {
                               onLocatePaper(paper);
                             }}
-                            className="inline-flex h-6 items-center gap-1 rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-[11px] font-medium text-[var(--pq-text)] hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)]"
+                            className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-xs font-medium text-[var(--pq-text)] hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)]"
                           >
                             <LocateFixed className="h-3 w-3" />
                             {l('定位', 'Locate')}
@@ -732,7 +732,7 @@ export function HeyBuddyModal({
                               onOpenPaper(paper);
                               onClose();
                             }}
-                            className="inline-flex h-6 items-center gap-1 rounded-[5px] bg-[var(--pq-accent)] px-2 text-[11px] font-medium text-[var(--pq-accent-text)] hover:opacity-90"
+                            className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] px-2 text-pq-xs font-medium text-[var(--pq-accent-text)] hover:opacity-90"
                           >
                             <BookOpenText className="h-3 w-3" />
                             {l('打开阅读', 'Open')}
@@ -748,7 +748,7 @@ export function HeyBuddyModal({
         })}
 
         {busyPhase !== 'idle' ? (
-          <div className="inline-flex items-center gap-2 py-1 text-[12.5px]">
+          <div className="inline-flex items-center gap-2 py-1 text-pq-base">
             <span className="pq-status-dot shrink-0" />
             <span className="pq-shimmer-text">
               {busyPhase === 'reading-pdf'
@@ -759,7 +759,7 @@ export function HeyBuddyModal({
         ) : null}
 
         {missingConfig ? (
-          <div className="flex items-center justify-between gap-2 rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3 py-2 text-[12px] text-[var(--pq-text-muted)]">
+          <div className="flex items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3 py-2 text-pq-sm text-[var(--pq-text-muted)]">
             <span>{l('请先配置 AI 模型。', 'Configure an AI model first.')}</span>
             <button
               type="button"
@@ -775,7 +775,7 @@ export function HeyBuddyModal({
         ) : null}
 
         {error ? (
-          <div className="rounded-[6px] bg-[var(--pq-error-bg)] px-2.5 py-2 text-[12px] text-[var(--pq-error)]">
+          <div className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2.5 py-2 text-pq-sm text-[var(--pq-error)]">
             {error}
           </div>
         ) : null}
@@ -800,7 +800,7 @@ export function HeyBuddyModal({
               ? l('问 Buddy 找哪篇论文，Enter 发送…', 'Ask Buddy to find a paper…')
               : l('继续补充线索，Enter 发送…', 'Add a clue, press Enter…')
           }
-          className="h-8 w-full rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 text-[12.5px] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)] focus:border-[var(--pq-accent)] disabled:opacity-60"
+          className="h-8 w-full rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 text-pq-base text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)] focus:border-[var(--pq-accent)] disabled:opacity-60"
         />
       </form>
     </div>

@@ -12,7 +12,7 @@ function getInitialFloatingAssistantPosition() {
   }
 
   return {
-    x: Math.max(12, window.innerWidth - Math.min(1180, window.innerWidth - 24)),
+    x: Math.max(12, window.innerWidth - Math.min(540, window.innerWidth - 24) - 20),
     y: 72,
   };
 }
@@ -106,7 +106,7 @@ export function FloatingAssistantPanel({
   return (
     <div
       ref={panelRef}
-      className="fixed z-40 flex h-[min(900px,calc(100vh-20px))] min-h-[320px] w-[min(1320px,calc(100vw-20px))] min-w-[320px] max-h-[calc(100vh-20px)] max-w-[calc(100vw-20px)] resize flex-col overflow-hidden rounded-[var(--pq-radius-lg)] border border-[var(--pq-border)] bg-[var(--pq-bg-elevated)] shadow-[var(--pq-shadow-dialog)] backdrop-blur-xl"
+      className="fixed z-40 flex h-[min(700px,calc(100vh-88px))] min-h-[320px] w-[min(540px,calc(100vw-24px))] min-w-[320px] max-h-[calc(100vh-20px)] max-w-[calc(100vw-20px)] resize flex-col overflow-hidden rounded-[var(--pq-radius-lg)] border border-[var(--pq-border)] bg-[var(--pq-bg-elevated)] shadow-[var(--pq-shadow-dialog)]"
       style={{
         left: panelPosition.x,
         top: panelPosition.y,
@@ -130,7 +130,7 @@ export function FloatingAssistantPanel({
         }}
       >
         <div className="min-w-0">
-          <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--pq-text-faint)]">
+          <div className="text-xs font-semibold text-[var(--pq-text-faint)]">
             {l('独立文档问答', 'Detached Document Chat')}
           </div>
           <div className="mt-1 truncate text-sm font-semibold text-[var(--pq-text)]">{title}</div>

@@ -49,8 +49,15 @@ export default {
           'info-bg': 'var(--pq-info-bg)',
         },
       },
+      fontSize: {
+        'pq-xs': ['0.6875rem', { lineHeight: '1.45' }],
+        'pq-sm': ['0.75rem', { lineHeight: '1.5' }],
+        'pq-base': ['0.8125rem', { lineHeight: '1.6' }],
+        'pq-md': ['0.9375rem', { lineHeight: '1.55' }],
+      },
       boxShadow: {
         panel: 'var(--pq-shadow-soft)',
+        popover: 'var(--pq-shadow-popover)',
         float: 'var(--pq-shadow-float)',
         dialog: 'var(--pq-shadow-dialog)',
       },

@@ -1,7 +1,7 @@
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { BrowserWindow, clipboard, dialog, session, shell } = require('electron');
+const { BrowserWindow, clipboard, dialog, shell } = require('electron');
 const {
   cleanString,
   ensureFile,
@@ -10,16 +10,8 @@ const {
   safeFileName,
   now,
 } = require('./utils.cjs');
+const { appFetch, applyAppProxySettings } = require('./networkFetch.cjs');
 const { disposeStandbyWorkers } = require('./localCliRunner.cjs');
-
-const INITIAL_PROXY_ENV = {
-  HTTP_PROXY: process.env.HTTP_PROXY,
-  HTTPS_PROXY: process.env.HTTPS_PROXY,
-  ALL_PROXY: process.env.ALL_PROXY,
-  http_proxy: process.env.http_proxy,
-  https_proxy: process.env.https_proxy,
-  all_proxy: process.env.all_proxy,
-};
 
 const MINERU_CACHE_MARKER_FILE = '.paperquay-mineru-cache.json';
 const MINERU_OUTPUT_FILE_NAMES = new Set([
@@ -485,34 +477,9 @@ function createFileCommands(context) {
     },
 
     async apply_network_proxy({ proxyUrl }) {
-      const raw = cleanString(proxyUrl);
-      let normalized = raw;
-      if (/^:?\d{1,5}$/.test(raw)) {
-        const port = Number(raw.replace(/^:/, ''));
-        normalized = port >= 1 && port <= 65535 ? `http://127.0.0.1:${port}` : '';
-      } else if (raw && !/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) && /^[\w.-]+:\d{1,5}$/.test(raw)) {
-        normalized = `http://${raw}`;
-      }
-      if (normalized) {
-        await session.defaultSession.setProxy({
-          proxyRules: normalized,
-          proxyBypassRules: 'localhost,127.0.0.1,<local>',
-        });
-        for (const key of Object.keys(INITIAL_PROXY_ENV)) {
-          process.env[key] = normalized;
-        }
-        if (!process.env.NO_PROXY) {
-          process.env.NO_PROXY = 'localhost,127.0.0.1';
-        }
-      } else {
-        await session.defaultSession.setProxy({ mode: 'system' });
-        for (const [key, originalValue] of Object.entries(INITIAL_PROXY_ENV)) {
-          if (originalValue === undefined) delete process.env[key];
-          else process.env[key] = originalValue;
-        }
-      }
+      const result = await applyAppProxySettings(proxyUrl);
       disposeStandbyWorkers();
-      return { ok: true, proxyUrl: normalized };
+      return result;
     },
 
     async write_text_file({ path: filePath, content }) {
@@ -533,7 +500,7 @@ function createFileCommands(context) {
 
     async download_remote_file_to_path({ url, path: filePath, headers }) {
       assertWriteAllowed(filePath);
-      const response = await fetch(url, { headers: headers ?? undefined });
+      const response = await appFetch(url, { headers: headers ?? undefined }, { timeoutMs: 60_000 });
       if (!response.ok) throw new Error(`Remote download returned HTTP ${response.status}`);
 
       await fsp.mkdir(path.dirname(filePath), { recursive: true });

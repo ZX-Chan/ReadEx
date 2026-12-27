@@ -52,10 +52,10 @@ export function ReaderWorkspaceOverview({
         <header className="border-b border-[var(--pq-border)] pb-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0 flex-1">
-              <h2 className="text-[21px] font-semibold leading-[1.35] tracking-tight text-[var(--pq-text)] sm:text-[24px]">
+              <h2 className="text-xl font-semibold leading-[1.35] tracking-tight text-[var(--pq-text)] sm:text-2xl">
                 {currentDocument.title}
               </h2>
-              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-[var(--pq-text-muted)]">
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-pq-base text-[var(--pq-text-muted)]">
                 <span>{currentDocument.creators || l('未知作者', 'Unknown Author')}</span>
                 {currentDocument.year ? <span>· {currentDocument.year}</span> : null}
                 <span>· {sourceLabel}</span>
@@ -76,7 +76,7 @@ export function ReaderWorkspaceOverview({
             <button
               type="button"
               onClick={onEnterReading}
-              className="pq-button-primary h-8 shrink-0 gap-1.5 px-3.5 text-[12.5px]"
+              className="pq-button-primary h-8 shrink-0 gap-1.5 px-3.5 text-pq-base"
             >
               <span>{l('进入阅读', 'Read PDF')}</span>
               <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.9} />

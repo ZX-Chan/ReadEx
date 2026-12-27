@@ -362,11 +362,11 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
           );
         }}
         className={cn(
-          'pq-note-toolbar-button relative flex h-7 w-7 flex-col items-center justify-center rounded-[5px]',
-          colorMenu?.kind === 'text' && 'is-active',
+          'pq-icon-button relative flex h-7 w-7 flex-col items-center justify-center rounded-[var(--pq-radius-sm)]',
+          colorMenu?.kind === 'text' && 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]',
         )}
       >
-        <span className="text-[12.5px] font-semibold leading-none text-[var(--pq-text)]">A</span>
+        <span className="text-pq-base font-semibold leading-none text-[var(--pq-text)]">A</span>
         <span
           className="mt-[2px] h-[2.5px] w-3.5 rounded-full"
           style={{ backgroundColor: editorState.textColor || 'var(--pq-accent)' }}
@@ -387,8 +387,8 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
           );
         }}
         className={cn(
-          'pq-note-toolbar-button relative flex h-7 w-7 flex-col items-center justify-center rounded-[5px]',
-          (editorState.isHighlight || colorMenu?.kind === 'highlight') && 'is-active',
+          'pq-icon-button relative flex h-7 w-7 flex-col items-center justify-center rounded-[var(--pq-radius-sm)]',
+          (editorState.isHighlight || colorMenu?.kind === 'highlight') && 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]',
         )}
       >
         <Highlighter className="h-3.5 w-3.5" strokeWidth={1.8} />
@@ -455,7 +455,7 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
                 <FileText className="h-4 w-4" strokeWidth={1.8} />
                 <span className="min-w-0">
                   <span className="block truncate">{template.label}</span>
-                  <span className="block truncate text-[11px] font-normal text-[var(--pq-text-faint)]">
+                  <span className="block truncate text-pq-xs font-normal text-[var(--pq-text-faint)]">
                     {template.description}
                   </span>
                 </span>
@@ -540,9 +540,9 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
           x={colorMenu.x}
           y={colorMenu.y}
           onClose={() => setColorMenu(null)}
-          className="pq-popover-in w-52 rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-2.5 shadow-[var(--pq-shadow-dialog)]"
+          className="pq-popover-in w-52 rounded-[var(--pq-radius-md)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-2.5 shadow-[var(--pq-shadow-dialog)]"
         >
-          <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-[var(--pq-text-faint)]">
+          <div className="mb-2 flex items-center justify-between text-pq-xs font-medium text-[var(--pq-text-faint)]">
             <span>{colorMenu.kind === 'text' ? '文字颜色' : '高亮背景色'}</span>
             <button
               type="button"
@@ -555,7 +555,7 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
                 }
                 setColorMenu(null);
               }}
-              className="bg-transparent text-[11px] text-[var(--pq-accent)] hover:underline"
+              className="bg-transparent text-pq-xs text-[var(--pq-accent)] hover:underline"
             >
               {colorMenu.kind === 'text' ? '恢复默认' : '清除高亮'}
             </button>
@@ -582,7 +582,7 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
                     setColorMenu(null);
                   }}
                   className={cn(
-                    'h-7 w-full rounded-[5px] border transition-transform hover:scale-105',
+                    'h-7 w-full rounded-[var(--pq-radius-sm)] border transition-transform hover:scale-105',
                     active ? 'border-[var(--pq-text)] ring-1 ring-[var(--pq-accent)]' : 'border-[var(--pq-border)]',
                   )}
                   style={{ backgroundColor: swatch.value }}
@@ -591,7 +591,7 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
             })}
             <label
               title="自定义颜色"
-              className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[5px] border border-dashed border-[var(--pq-border-strong)] bg-[var(--pq-surface-2)] text-[10px] font-medium text-[var(--pq-text-muted)] hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
+              className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[var(--pq-radius-sm)] border border-dashed border-[var(--pq-border-strong)] bg-[var(--pq-surface-2)] text-pq-xs font-medium text-[var(--pq-text-muted)] hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
             >
               <input
                 type="color"

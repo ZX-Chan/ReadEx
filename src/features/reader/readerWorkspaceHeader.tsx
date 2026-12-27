@@ -42,7 +42,7 @@ function HeaderStageTabs({
   const l = useLocaleText();
 
   return (
-    <div className="inline-flex shrink-0 whitespace-nowrap rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5">
+    <div className="inline-flex shrink-0 whitespace-nowrap rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5">
       {[
         {
           key: 'overview' as const,
@@ -61,7 +61,7 @@ function HeaderStageTabs({
           onClick={() => onStageChange(tab.key)}
           title={tab.label}
           className={cn(
-            'inline-flex h-6 min-w-7 items-center justify-center gap-1 rounded-[5px] px-2 text-[12px] font-medium transition-colors',
+            'inline-flex h-6 min-w-7 items-center justify-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-pq-sm font-medium transition-colors',
             workspaceStage === tab.key
               ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-sm)]'
               : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
@@ -99,7 +99,7 @@ function HeaderPdfVersionControl({
   if (availablePdfOptions.length > 1) {
     return (
       <label className="pq-input flex h-9 min-w-[120px] max-w-[220px] items-center gap-2 px-2.5 text-xs text-[var(--pq-text-muted)] 2xl:min-w-[200px] 2xl:max-w-[340px]">
-        <span className="hidden shrink-0 text-[11px] font-medium text-[var(--pq-text-faint)] 2xl:inline">
+        <span className="hidden shrink-0 text-pq-xs font-medium text-[var(--pq-text-faint)] 2xl:inline">
           {l('PDF 版本', 'PDF Version')}
         </span>
         <div className="relative min-w-0 flex-1">
@@ -107,7 +107,7 @@ function HeaderPdfVersionControl({
             value={currentPdfPath || availablePdfOptions[0]?.path || ''}
             onChange={(event) => onCurrentPdfPathChange(event.target.value)}
             title={selectedPdfOption?.label || ''}
-            className="block w-full min-w-0 appearance-none truncate bg-transparent pr-6 text-xs leading-5 text-[var(--pq-text)] outline-none sm:text-[13px]"
+            className="block w-full min-w-0 appearance-none truncate bg-transparent pr-6 text-xs leading-5 text-[var(--pq-text)] outline-none sm:text-pq-base"
           >
             {availablePdfOptions.map((option) => (
               <option key={option.path} value={option.path}>
@@ -166,7 +166,7 @@ export function ReaderWorkspaceHeader({
           <div
             className={cn(
               'truncate font-semibold tracking-tight text-[var(--pq-text)] transition-[font-size] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
-              headerCollapsed ? 'text-[13px]' : 'text-[14px] sm:text-[15px]',
+              headerCollapsed ? 'text-pq-base' : 'text-pq-md sm:text-pq-md',
             )}
             title={documentTitle}
           >
@@ -179,7 +179,7 @@ export function ReaderWorkspaceHeader({
             )}
             aria-hidden={headerCollapsed}
           >
-            <div className="flex min-h-0 min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[12px] text-[var(--pq-text-muted)]">
+            <div className="flex min-h-0 min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-pq-sm text-[var(--pq-text-muted)]">
               <span className="truncate">{documentCreators || l('未知作者', 'Unknown Author')}</span>
               {documentYear ? <span className="shrink-0">· {documentYear}</span> : null}
               {currentPdfName ? <span className="hidden truncate md:inline">· {currentPdfName}</span> : null}
@@ -216,7 +216,7 @@ export function ReaderWorkspaceHeader({
               <button
                 type="button"
                 onClick={onEnterImmersive}
-                className="pq-button h-7 min-w-7 px-2 text-[12px]"
+                className="pq-button h-7 min-w-7 px-2 text-pq-sm"
                 title={l('沉浸阅读', 'Immersive Reading')}
                 aria-label={l('沉浸阅读', 'Immersive Reading')}
               >
@@ -228,7 +228,7 @@ export function ReaderWorkspaceHeader({
             <button
               type="button"
               onClick={onToggleHeaderCollapsed}
-              className="pq-button h-7 min-w-7 px-2 text-[12px]"
+              className="pq-button h-7 min-w-7 px-2 text-pq-sm"
               title={headerCollapsed ? l('展开工具栏', 'Expand Toolbar') : l('收起工具栏', 'Collapse Toolbar')}
             >
               {headerCollapsed ? (

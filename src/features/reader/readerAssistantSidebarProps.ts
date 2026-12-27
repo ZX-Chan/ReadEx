@@ -16,6 +16,9 @@ export interface BuildReaderAssistantSidebarInput {
   statusMessage: string;
   hasBlocks: boolean;
   aiConfigured: boolean;
+  summaryConfigured?: boolean;
+  qaConfigured?: boolean;
+  selectionTranslationConfigured?: boolean;
   notes: AssistantSidebarCoreProps['notes'];
   activeNoteId: AssistantSidebarCoreProps['activeNoteId'];
   notePaperCandidates?: AssistantSidebarCoreProps['notePaperCandidates'];
@@ -61,6 +64,13 @@ export interface BuildReaderAssistantSidebarInput {
   onCitationClick: AssistantSidebarCoreProps['onCitationClick'];
   onQaPassageHover?: AssistantSidebarCoreProps['onQaPassageHover'];
   onQaPassageDoubleClick?: AssistantSidebarCoreProps['onQaPassageDoubleClick'];
+  onQaPassagePin?: AssistantSidebarCoreProps['onQaPassagePin'];
+  onQuoteAttachmentClick?: AssistantSidebarCoreProps['onQuoteAttachmentClick'];
+  onClearAiPinnedTarget?: AssistantSidebarCoreProps['onClearAiPinnedTarget'];
+  currentPdfPage?: AssistantSidebarCoreProps['currentPdfPage'];
+  activePinnedAnchorKey?: AssistantSidebarCoreProps['activePinnedAnchorKey'];
+  activePinnedMessageId?: AssistantSidebarCoreProps['activePinnedMessageId'];
+  buddyLocateSignal?: AssistantSidebarCoreProps['buddyLocateSignal'];
   onCreateStandaloneNote: AssistantSidebarCoreProps['onCreateStandaloneNote'];
   onSelectNote: AssistantSidebarCoreProps['onSelectNote'];
   onUpdateNote: AssistantSidebarCoreProps['onUpdateNote'];
@@ -106,6 +116,9 @@ export function buildReaderAssistantSidebarProps(
     statusMessage: input.statusMessage,
     hasBlocks: input.hasBlocks,
     aiConfigured: input.aiConfigured,
+    summaryConfigured: input.summaryConfigured,
+    qaConfigured: input.qaConfigured,
+    selectionTranslationConfigured: input.selectionTranslationConfigured,
     notes: input.notes,
     activeNoteId: input.activeNoteId,
     notePaperCandidates: input.notePaperCandidates,
@@ -151,6 +164,13 @@ export function buildReaderAssistantSidebarProps(
     onCitationClick: input.onCitationClick,
     onQaPassageHover: input.onQaPassageHover,
     onQaPassageDoubleClick: input.onQaPassageDoubleClick,
+    onQaPassagePin: input.onQaPassagePin,
+    onQuoteAttachmentClick: input.onQuoteAttachmentClick,
+    onClearAiPinnedTarget: input.onClearAiPinnedTarget,
+    currentPdfPage: input.currentPdfPage,
+    activePinnedAnchorKey: input.activePinnedAnchorKey,
+    activePinnedMessageId: input.activePinnedMessageId,
+    buddyLocateSignal: input.buddyLocateSignal,
     onCreateStandaloneNote: input.onCreateStandaloneNote,
     onSelectNote: input.onSelectNote,
     onUpdateNote: input.onUpdateNote,

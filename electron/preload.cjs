@@ -1,4 +1,4 @@
-const { clipboard, contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 function toFilePath(file) {
   if (webUtils && typeof webUtils.getPathForFile === 'function') {
@@ -114,10 +114,10 @@ contextBridge.exposeInMainWorld('paperquay', {
   },
   clipboard: {
     readText() {
-      return clipboard.readText();
+      return ipcRenderer.sendSync('paperquay:clipboard-read-text');
     },
     writeText(value) {
-      clipboard.writeText(String(value ?? ''));
+      ipcRenderer.send('paperquay:clipboard-write-text', String(value ?? ''));
     },
   },
   onFileDrop(callback) {

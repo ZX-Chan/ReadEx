@@ -85,7 +85,19 @@ interface ReaderWorkspaceProps {
   hoveredBlockId: string | null;
   aiLinkedBlockIds?: string[];
   aiLinkedHoverTarget?: QaSourceHoverTarget | null;
+  aiLinkMode?: 'hover' | 'pinned' | null;
+  aiPinnedLabel?: string;
+  aiPinnedMessageId?: string;
   aiLinkedJumpSignal?: number;
+  onClearAiPinnedTarget?: () => void;
+  onJumpBackToBuddy?: (messageId?: string, sessionId?: string) => void;
+  currentPdfPage?: number;
+  activePinnedAnchorKey?: string | null;
+  activePinnedMessageId?: string | null;
+  buddyLocateSignal?: { messageId: string; anchorKey?: string; nonce: number } | null;
+  onQaPassagePin?: (payload: QaPassageHoverPayload) => void;
+  onQuoteAttachmentClick?: (attachment: DocumentChatAttachment, messageId?: string) => void;
+  onLocateSelectionInBuddy?: () => void;
   activePdfHighlight: PdfHighlightTarget | null;
   pdfHighlightSignal: number;
   blockScrollSignal: number;
@@ -173,6 +185,9 @@ interface ReaderWorkspaceProps {
   onClearSelectedExcerpt: () => void;
   onPdfAnnotationSaveSuccess: (path: string) => void;
   aiConfigured: boolean;
+  summaryConfigured?: boolean;
+  qaConfigured?: boolean;
+  selectionTranslationConfigured?: boolean;
   assistantDetached: boolean;
   leftSidebarCollapsed: boolean;
   onToggleLeftSidebar: () => void;
@@ -191,7 +206,13 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
     hoveredBlockId,
     aiLinkedBlockIds,
     aiLinkedHoverTarget,
+    aiLinkMode,
+    aiPinnedLabel,
+    aiPinnedMessageId,
     aiLinkedJumpSignal,
+    onClearAiPinnedTarget,
+    onJumpBackToBuddy,
+    onLocateSelectionInBuddy,
     activePdfHighlight,
     pdfHighlightSignal,
     immersiveReading,
@@ -378,7 +399,12 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
                 hoveredBlockId={hoveredBlockId}
                 aiLinkedBlockIds={aiLinkedBlockIds}
                 aiLinkedHoverTarget={aiLinkedHoverTarget}
+                aiLinkMode={aiLinkMode}
+                aiPinnedLabel={aiPinnedLabel}
+                aiPinnedMessageId={aiPinnedMessageId}
                 aiLinkedJumpSignal={aiLinkedJumpSignal}
+                onClearAiPinnedTarget={onClearAiPinnedTarget}
+                onJumpBackToBuddy={onJumpBackToBuddy}
                 activeHighlight={activePdfHighlight}
                 highlightScrollSignal={pdfHighlightSignal}
                 smoothScroll={smoothScroll}
@@ -417,10 +443,10 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
                   event.preventDefault();
                   onStartResize();
                 }}
-                className="group relative z-20 w-2 shrink-0 cursor-col-resize bg-transparent transition-all duration-200"
+                className="group relative z-20 w-2 shrink-0 cursor-col-resize bg-transparent transition-colors duration-200"
               >
-                <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--pq-border)] transition-all duration-200 group-hover:w-[3px] group-hover:bg-[var(--pq-accent)]" />
-                <div className="absolute left-1/2 top-1/2 h-14 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--pq-border-strong)] transition-all duration-200 group-hover:w-1.5 group-hover:bg-[var(--pq-accent)]" />
+                <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--pq-border)] transition-colors duration-200 group-hover:w-[3px] group-hover:bg-[var(--pq-accent)]" />
+                <div className="absolute left-1/2 top-1/2 h-14 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--pq-border-strong)] transition-colors duration-200 group-hover:w-1.5 group-hover:bg-[var(--pq-accent)]" />
               </div>
             )
           ) : null}
@@ -459,12 +485,13 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
         selectedExcerptTranslation={selectedExcerptTranslation}
         selectedExcerptTranslating={selectedExcerptTranslating}
         selectedExcerptError={selectedExcerptError}
-        aiConfigured={aiConfigured}
+        aiConfigured={props.selectionTranslationConfigured ?? aiConfigured}
         autoTranslateSelection={props.autoTranslateSelection}
         onAppendSelectedExcerptToQa={onAppendSelectedExcerptToQa}
         onAddSelectionToNote={onAddSelectionToNote}
         onMarkSelection={onMarkSelection}
         onTranslateSelectedExcerpt={onTranslateSelectedExcerpt}
+        onLocateInBuddy={onLocateSelectionInBuddy}
         onClearSelectedExcerpt={onClearSelectedExcerpt}
       />
     </div>
@@ -547,6 +574,13 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
     onCitationClick: props.onCitationClick,
     onQaPassageHover: props.onQaPassageHover,
     onQaPassageDoubleClick: props.onQaPassageDoubleClick,
+    onQaPassagePin: props.onQaPassagePin,
+    onQuoteAttachmentClick: props.onQuoteAttachmentClick,
+    onClearAiPinnedTarget: props.onClearAiPinnedTarget,
+    currentPdfPage: props.currentPdfPage,
+    activePinnedAnchorKey: props.activePinnedAnchorKey,
+    activePinnedMessageId: props.activePinnedMessageId,
+    buddyLocateSignal: props.buddyLocateSignal,
     onSaveAssistantMessageAsNote: props.onSaveAssistantMessageAsNote,
     onAddAttachment: props.onAddAttachment,
     onJumpToPdfPage: props.onJumpToPdfPage,
@@ -631,7 +665,7 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
           onCloudParse={props.onCloudParse}
           onTranslateDocument={props.onTranslateDocument}
           onCancelTranslateDocument={props.onCancelTranslateDocument}
-          aiConfigured={props.aiConfigured}
+          aiConfigured={props.summaryConfigured ?? props.aiConfigured}
         />
       ) : (
         <ReadingStage
@@ -645,7 +679,7 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
         <button
           type="button"
           onClick={() => setImmersiveReading(false)}
-          className="pq-button fixed bottom-12 right-5 z-[120] h-9 px-3.5 text-xs shadow-[var(--pq-shadow-dialog)] backdrop-blur-xl sm:text-sm"
+          className="pq-button fixed bottom-12 right-5 z-[120] h-9 px-3.5 text-xs shadow-[var(--pq-shadow-dialog)] sm:text-sm"
           title={l('退出沉浸', 'Exit Immersive')}
           aria-label={l('退出沉浸', 'Exit Immersive')}
         >
@@ -662,16 +696,18 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
         />
       ) : null}
 
-      <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-4 py-1.5 text-[11px] text-[var(--pq-text-faint)] sm:px-5">
-        <div className="min-w-0 truncate">
-          {loading || translating ? statusMessage || l('正在处理中...', 'Processing...') : statusMessage}
-        </div>
-        <div className="hidden shrink-0 items-center gap-4 lg:flex text-[var(--pq-text-faint)]">
-          <span>{activeBlockSummary}</span>
-          <span>{l('单击预览，双击进入阅读', 'Single-click to preview, double-click to read')}</span>
-          <span>Ctrl + {l('滚轮缩放', 'Scroll to zoom')}</span>
-        </div>
-      </footer>
+      {!immersiveReading ? (
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-4 py-1.5 text-pq-xs text-[var(--pq-text-faint)] sm:px-5">
+          <div className="min-w-0 truncate">
+            {loading || translating ? statusMessage || l('正在处理中...', 'Processing...') : statusMessage}
+          </div>
+          <div className="hidden shrink-0 items-center gap-4 lg:flex text-[var(--pq-text-faint)]">
+            <span>{activeBlockSummary}</span>
+            <span>{l('点击 [p.N] 双向定位 · Esc 清除', 'Click [p.N] to link · Esc to clear')}</span>
+            <span>Ctrl + {l('滚轮缩放', 'Scroll to zoom')}</span>
+          </div>
+        </footer>
+      ) : null}
     </div>
   );
 }

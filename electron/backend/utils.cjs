@@ -8,6 +8,7 @@ const {
   applyReasoningToResponsesBody,
   extractOpenAiModelReasoningMeta,
 } = require('./reasoningAdapter.cjs');
+const { appFetch, resolveAppFetch } = require('./networkFetch.cjs');
 
 const QA_STREAM_EVENT = 'paperquay://qa-stream';
 const AGENT_STREAM_EVENT = 'paperquay://agent-stream';
@@ -545,53 +546,122 @@ function buildResponsesRequestBody(options, messages, extra = {}) {
   return applyReasoningToResponsesBody(body, options, extra);
 }
 
+function parseRetryAfterMs(headerValue, nowMs = Date.now(), maxDelayMs = 8000) {
+  const trimmed = String(headerValue ?? '').trim();
+  if (!trimmed) return null;
+
+  let ms = NaN;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds)) {
+    ms = seconds * 1000;
+  } else {
+    const parsedDateMs = Date.parse(trimmed);
+    if (Number.isFinite(parsedDateMs)) {
+      ms = parsedDateMs - nowMs;
+    }
+  }
+
+  if (!Number.isFinite(ms)) return null;
+  if (ms < 0) return 0;
+  return Math.min(maxDelayMs, Math.round(ms));
+}
+
+function createAbortError(signal) {
+  if (signal?.reason instanceof Error) {
+    return signal.reason;
+  }
+  const error = new Error('The operation was aborted.');
+  error.name = 'AbortError';
+  return error;
+}
+
+function sleepWithSignal(delayMs, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError(signal));
+  }
+  const safeDelay = Math.max(0, Number(delayMs) || 0);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError(signal));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort);
+      resolve();
+    }, safeDelay);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+  });
+}
+
 async function openAiChat(options, messages, extra = {}) {
   const apiMode = normalizeApiMode(options?.apiMode);
   const body = apiMode === 'responses'
     ? buildResponsesRequestBody(options, messages, extra)
     : buildChatRequestBody(options, messages, extra);
-  const timeoutMs = Number.isFinite(extra.timeoutMs) ? Math.max(1, Math.trunc(extra.timeoutMs)) : 0;
-
-  const timeoutSignal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
-  const combinedSignal =
-    extra.signal && timeoutSignal
-      ? AbortSignal.any([extra.signal, timeoutSignal])
-      : extra.signal || timeoutSignal;
+  const isStream = Boolean(extra.stream);
+  const defaultTimeoutMs = isStream ? 120_000 : 180_000;
+  const timeoutMs = Number.isFinite(extra.timeoutMs) && extra.timeoutMs > 0
+    ? Math.trunc(extra.timeoutMs)
+    : defaultTimeoutMs;
+  const fetchImpl = resolveAppFetch(extra.fetchImpl);
 
   const maxRateLimitRetries = 2;
   let response = null;
   for (let attempt = 0; attempt <= maxRateLimitRetries; attempt += 1) {
-    response = await fetch(completionEndpoint(options), {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${options.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal: combinedSignal,
-    });
+    let connectController = null;
+    let connectTimer = null;
+    let requestSignal = extra.signal;
+    if (isStream) {
+      connectController = new AbortController();
+      connectTimer = setTimeout(() => {
+        const timeoutErr = new Error(`OpenAI-compatible stream connect timed out after ${Math.round(timeoutMs / 1000)}s`);
+        timeoutErr.name = 'TimeoutError';
+        connectController.abort(timeoutErr);
+      }, timeoutMs);
+      requestSignal = extra.signal
+        ? AbortSignal.any([extra.signal, connectController.signal])
+        : connectController.signal;
+    } else {
+      const timeoutSignal = AbortSignal.timeout(timeoutMs);
+      requestSignal = extra.signal
+        ? AbortSignal.any([extra.signal, timeoutSignal])
+        : timeoutSignal;
+    }
 
-    if (response.status !== 429 || attempt === maxRateLimitRetries || combinedSignal?.aborted) {
+    try {
+      response = await fetchImpl(completionEndpoint(options), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${options.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: requestSignal,
+      });
+    } finally {
+      if (connectTimer) {
+        clearTimeout(connectTimer);
+      }
+    }
+
+    if (response.status !== 429 || attempt === maxRateLimitRetries || extra.signal?.aborted || requestSignal?.aborted) {
       break;
     }
 
-    const retryAfterSec = Number(response.headers?.get?.('retry-after'));
-    const delayMs =
-      Number.isFinite(retryAfterSec) && retryAfterSec > 0
-        ? Math.min(8000, Math.round(retryAfterSec * 1000))
-        : 1500 * (attempt + 1);
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
-    if (combinedSignal?.aborted) break;
+    await response.body?.cancel?.().catch(() => {});
+    const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'));
+    const delayMs = retryAfterMs !== null ? retryAfterMs : 1500 * (attempt + 1);
+    await sleepWithSignal(delayMs, isStream ? extra.signal : requestSignal);
   }
 
-  if (extra.stream) return response;
+  if (isStream) return response;
   return readRequestJson(
     response,
     apiMode === 'responses' ? 'OpenAI-compatible responses' : 'OpenAI-compatible chat',
   );
 }
 
-async function listOpenAiModels(options) {
+async function listOpenAiModels(options, extra = {}) {
   const endpoint = modelsEndpoint(options.baseUrl);
   const headers = {};
   const apiKey = cleanString(options.apiKey);
@@ -600,10 +670,17 @@ async function listOpenAiModels(options) {
     headers.Authorization = `Bearer ${apiKey}`;
   }
 
-  const response = await fetch(endpoint, {
-    method: 'GET',
-    headers,
-  });
+  const response = await appFetch(
+    endpoint,
+    {
+      method: 'GET',
+      headers,
+    },
+    {
+      fetchImpl: extra.fetchImpl,
+      timeoutMs: extra.timeoutMs ?? 20_000,
+    },
+  );
   const data = await readRequestJson(response, 'OpenAI-compatible models');
   const models = (Array.isArray(data?.data) ? data.data : [])
     .map((item) => {
@@ -914,9 +991,11 @@ async function readOpenAiStreamResponse(response, options = {}, handlers = {}) {
   }
 
   const apiMode = normalizeApiMode(options?.apiMode);
+  const idleTimeoutMs = handlers.idleTimeoutMs === undefined ? 90_000 : Number(handlers.idleTimeoutMs);
   const chunks = [];
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
+  let streamCompleted = false;
   const parser = createParser({
     onEvent(event) {
       const data = cleanString(event.data);
@@ -925,10 +1004,19 @@ async function readOpenAiStreamResponse(response, options = {}, handlers = {}) {
         return;
       }
 
-      const chunk = JSON.parse(data);
+      let chunk;
+      try {
+        chunk = JSON.parse(data);
+      } catch (parseError) {
+        const err = new Error(`OpenAI-compatible stream returned invalid SSE JSON: ${toError(parseError)}`);
+        err.isStreamParseError = true;
+        throw err;
+      }
 
       if (chunk?.type === 'error' || chunk?.error) {
-        throw new Error(chunk?.error?.message || chunk?.message || 'OpenAI-compatible stream failed');
+        const err = new Error(chunk?.error?.message || chunk?.message || 'OpenAI-compatible stream failed');
+        err.isStreamFatalError = true;
+        throw err;
       }
 
       chunks.push(chunk);
@@ -946,11 +1034,33 @@ async function readOpenAiStreamResponse(response, options = {}, handlers = {}) {
     },
   });
 
+  const readNextChunk = async () => {
+    if (!(Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0)) {
+      return reader.read();
+    }
+    let timer = null;
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`OpenAI-compatible stream timed out after ${Math.round(idleTimeoutMs / 1000)}s without receiving data`);
+        err.name = 'TimeoutError';
+        err.isStreamFatalError = true;
+        reject(err);
+        reader.cancel().catch(() => {});
+      }, idleTimeoutMs);
+    });
+    try {
+      return await Promise.race([reader.read(), timeoutPromise]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readNextChunk();
 
       if (done) {
+        streamCompleted = true;
         break;
       }
 
@@ -964,7 +1074,14 @@ async function readOpenAiStreamResponse(response, options = {}, handlers = {}) {
 
     parser.reset({ consume: true });
   } catch (error) {
-    throw new Error(`OpenAI-compatible stream returned invalid SSE JSON: ${toError(error)}`);
+    if (error?.isStreamFatalError || error?.isStreamParseError || error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw error;
+    }
+    throw new Error(`OpenAI-compatible stream failed: ${toError(error)}`);
+  } finally {
+    if (!streamCompleted) {
+      reader.cancel().catch(() => {});
+    }
   }
 
   if (chunks.length === 0) {
@@ -987,7 +1104,7 @@ function parseJsonObject(text) {
   }
 }
 
-async function embedTexts(texts, embedding) {
+async function embedTexts(texts, embedding, extra = {}) {
   const body = {
     model: embedding.model,
     input: texts,
@@ -997,15 +1114,21 @@ async function embedTexts(texts, embedding) {
     body.dimensions = embedding.dimensions;
   }
 
-  const response = await fetch(embeddingsEndpoint(embedding.baseUrl), {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${embedding.apiKey}`,
-      'Content-Type': 'application/json',
+  const response = await appFetch(
+    embeddingsEndpoint(embedding.baseUrl),
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${embedding.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
     },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(Math.max(10, embedding.timeoutSeconds ?? 180) * 1000),
-  });
+    {
+      fetchImpl: extra.fetchImpl,
+      timeoutMs: Math.max(10, embedding.timeoutSeconds ?? 180) * 1000,
+    },
+  );
   const data = await readRequestJson(response, 'Embedding');
 
   return (data.data ?? [])
@@ -1092,6 +1215,7 @@ module.exports = {
   now,
   openAiChat,
   parseJsonObject,
+  parseRetryAfterMs,
   pathExists,
   pickChatThinking,
   pickChatText,
@@ -1103,6 +1227,7 @@ module.exports = {
   readRequestJson,
   readZipWithAdm,
   safeFileName,
+  sleepWithSignal,
   toError,
   writeJson,
   writeJsonSync,

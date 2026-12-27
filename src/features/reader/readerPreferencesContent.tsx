@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpenText,
   Check,
   ChevronDown,
   ChevronRight,
   Cloud,
-  Database,
+  Cpu,
   FolderOpen,
   GripVertical,
   Languages,
@@ -14,11 +13,13 @@ import {
   Plus,
   RefreshCw,
   Settings2,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import clsx from 'clsx';
 
 import { useThemeStore } from '../../stores/useThemeStore';
+import { Segmented, Switch } from '../../components/ui';
 import { loadPdfBinary, listSystemFonts } from '../../services/desktop';
 import {
   getIndexedLibraryPaperIds,
@@ -169,7 +170,7 @@ export function buildReaderPreferencesSections(
         '标题与划词翻译',
         'Title and selection translation',
       ),
-      icon: <BookOpenText className="h-4 w-4" strokeWidth={1.8} />,
+      icon: <Languages className="h-4 w-4" strokeWidth={1.75} />,
     },
     {
       key: 'models',
@@ -178,7 +179,7 @@ export function buildReaderPreferencesSections(
         '模型预设与功能绑定',
         'Model presets and role bindings',
       ),
-      icon: <Database className="h-4 w-4" strokeWidth={1.8} />,
+      icon: <Cpu className="h-4 w-4" strokeWidth={1.75} />,
     },
     {
       key: 'summaryQa',
@@ -187,7 +188,7 @@ export function buildReaderPreferencesSections(
         '概览语言与批量生成',
         'Overview language and batch generation',
       ),
-      icon: <Database className="h-4 w-4" strokeWidth={1.8} />,
+      icon: <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} />,
     },
     {
       key: 'updates',
@@ -256,13 +257,22 @@ function SystemFontPicker({
             setOpen(true);
           }}
           onChange={(event) => {
-            const next = event.target.value;
-            setQuery(next);
-            onChange(next);
+            setQuery(event.target.value);
             if (!open) setOpen(true);
           }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              onChange(query.trim());
+              setOpen(false);
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              setQuery('');
+              setOpen(false);
+            }
+          }}
           placeholder={value || placeholder}
-          className="pq-input h-8 w-full pl-2.5 pr-12 text-[13px]"
+          className="pq-input h-8 w-full pl-2.5 pr-12 text-pq-base"
         />
         <div className="absolute right-1 flex items-center">
           {value ? (
@@ -302,7 +312,7 @@ function SystemFontPicker({
               setOpen(false);
             }}
             className={clsx(
-              'flex w-full items-center justify-between rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[12.5px] transition-colors',
+              'flex w-full items-center justify-between rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-base transition-colors',
               !value
                 ? 'bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                 : 'text-[var(--pq-text)] hover:bg-[var(--pq-hover)]',
@@ -324,7 +334,7 @@ function SystemFontPicker({
                 }}
                 style={{ fontFamily: `"${fontName}", system-ui, sans-serif` }}
                 className={clsx(
-                  'flex w-full items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-[13px] transition-colors',
+                  'flex w-full items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-base transition-colors',
                   active
                     ? 'bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                     : 'text-[var(--pq-text)] hover:bg-[var(--pq-hover)]',
@@ -336,7 +346,7 @@ function SystemFontPicker({
             );
           })}
           {filteredFonts.length === 0 ? (
-            <div className="px-2.5 py-2 text-[12px] text-[var(--pq-text-faint)]">
+            <div className="px-2.5 py-2 text-pq-sm text-[var(--pq-text-faint)]">
               {fonts.length === 0 ? '...' : query}
             </div>
           ) : null}
@@ -422,7 +432,7 @@ function FulltextIndexPrefsGroup({ l }: { l: (zh: string, en: string) => string 
     <CollapsiblePrefsGroup title={l('PDF 正文离线索引（免 API）', 'Offline PDF Full-Text Index')}>
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[12px] text-[var(--pq-text-muted)]">
+          <span className="text-pq-sm text-[var(--pq-text-muted)]">
             {l(`已索引 ${indexed} / ${total} 篇 PDF`, `${indexed} / ${total} PDFs indexed`)}
           </span>
           <div className="flex items-center gap-2">
@@ -432,7 +442,7 @@ function FulltextIndexPrefsGroup({ l }: { l: (zh: string, en: string) => string 
                 onClick={() => {
                   cancelRef.current = true;
                 }}
-                className="pq-button h-7 px-2.5 text-[12px]"
+                className="pq-button h-7 px-2.5 text-pq-sm"
               >
                 {l('停止', 'Stop')}
               </button>
@@ -440,7 +450,7 @@ function FulltextIndexPrefsGroup({ l }: { l: (zh: string, en: string) => string 
               <button
                 type="button"
                 onClick={() => void handleBuildIndex()}
-                className="pq-button h-7 px-2.5 text-[12px]"
+                className="pq-button h-7 px-2.5 text-pq-sm"
               >
                 {l('建立缺失索引', 'Index Unindexed PDFs')}
               </button>
@@ -448,13 +458,13 @@ function FulltextIndexPrefsGroup({ l }: { l: (zh: string, en: string) => string 
           </div>
         </div>
         {progress ? (
-          <div className="text-[11.5px] text-[var(--pq-text-faint)]">
+          <div className="text-pq-sm text-[var(--pq-text-faint)]">
             {l(`索引中 ${progress.done} / ${progress.total}…`, `Indexing ${progress.done} / ${progress.total}…`)}
           </div>
         ) : statusText ? (
-          <div className="text-[11.5px] text-[var(--pq-success)]">{statusText}</div>
+          <div className="text-pq-sm text-[var(--pq-success)]">{statusText}</div>
         ) : null}
-        <div className="text-[11px] text-[var(--pq-text-faint)]">
+        <div className="text-pq-xs text-[var(--pq-text-faint)]">
           {l(
             '打开 PDF 时也会自动后台写入本地 SQLite FTS5，搜索栏 / 可直接检索正文片段。',
             'Opened PDFs are also indexed automatically into local SQLite FTS5 for instant / body search.',
@@ -483,9 +493,9 @@ function CollapsiblePrefsGroup({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex h-9 w-full items-center justify-between gap-2 rounded-[6px] px-1.5 text-left transition-colors hover:bg-[var(--pq-hover)]"
+        className="flex h-9 w-full items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] px-1.5 text-left transition-colors hover:bg-[var(--pq-hover)]"
       >
-        <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-[var(--pq-text)]">
+        <span className="flex min-w-0 items-center gap-1.5 text-pq-base font-medium text-[var(--pq-text)]">
           <ChevronRight
             className={clsx(
               'h-3.5 w-3.5 shrink-0 text-[var(--pq-text-faint)] transition-transform duration-150',
@@ -496,7 +506,7 @@ function CollapsiblePrefsGroup({
           <span className="truncate">{title}</span>
         </span>
         {summary ? (
-          <span className="shrink-0 truncate text-[11.5px] text-[var(--pq-text-faint)]">{summary}</span>
+          <span className="shrink-0 truncate text-pq-sm text-[var(--pq-text-faint)]">{summary}</span>
         ) : null}
       </button>
       {open ? <div className="pq-fade-in mt-2 space-y-3 pl-5 pr-1 pb-2">{children}</div> : null}
@@ -635,8 +645,8 @@ function LibraryColumnsEditor({
 
   return (
     <div className="space-y-3">
-      <div className="divide-y divide-[var(--pq-border-subtle)] overflow-hidden rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
-        <div className="flex h-8 items-center px-2.5 text-[12px] text-[var(--pq-text-muted)]">
+      <div className="divide-y divide-[var(--pq-border-subtle)] overflow-hidden rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)]">
+        <div className="flex h-8 items-center px-2.5 text-pq-sm text-[var(--pq-text-muted)]">
           <span className="font-medium text-[var(--pq-text)]">{l('标题（固定首列）', 'Title (fixed)')}</span>
         </div>
         {activeTableCols.map((key) => {
@@ -678,7 +688,7 @@ function LibraryColumnsEditor({
                   setDropState(null);
                 }}
                 className={clsx(
-                  'relative flex h-8 items-center justify-between gap-2 px-2.5 text-[12px] transition-opacity select-none hover:bg-[var(--pq-hover)]',
+                  'relative flex h-8 items-center justify-between gap-2 px-2.5 text-pq-sm transition-opacity select-none hover:bg-[var(--pq-hover)]',
                   isDragging && 'opacity-40',
                 )}
               >
@@ -691,7 +701,7 @@ function LibraryColumnsEditor({
                     {labelByKey.get(key)}
                   </span>
                   {customCol ? (
-                    <span className="shrink-0 rounded-[3px] bg-[var(--pq-surface-2)] px-1 text-[10px] text-[var(--pq-text-faint)]">
+                    <span className="shrink-0 rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] px-1 text-pq-xs text-[var(--pq-text-faint)]">
                       {typeLabel(customCol.type)}
                     </span>
                   ) : null}
@@ -708,7 +718,7 @@ function LibraryColumnsEditor({
                           setEditingOptionsText((customCol.options ?? []).join(', '));
                         }
                       }}
-                      className="rounded-[4px] bg-transparent px-1.5 py-0.5 text-[10.5px] text-[var(--pq-text-muted)] hover:bg-[var(--pq-surface-2)] hover:text-[var(--pq-text)]"
+                      className="rounded-[var(--pq-radius-sm)] bg-transparent px-1.5 py-0.5 text-pq-xs text-[var(--pq-text-muted)] hover:bg-[var(--pq-surface-2)] hover:text-[var(--pq-text)]"
                     >
                       {l('选项', 'Opts')}
                     </button>
@@ -725,7 +735,7 @@ function LibraryColumnsEditor({
                         )
                       }
                       className={clsx(
-                        'rounded-[4px] border px-1.5 py-0.5 text-[10.5px] transition-colors',
+                        'rounded-[var(--pq-radius-sm)] border px-1.5 py-0.5 text-pq-xs transition-colors',
                         customCol.filterable
                           ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                           : 'border-[var(--pq-border)] bg-transparent text-[var(--pq-text-faint)] hover:text-[var(--pq-text)]',
@@ -741,7 +751,7 @@ function LibraryColumnsEditor({
                         ? handleDeleteCustomColumn(customCol.id)
                         : commitOrder(activeTableCols.filter((k) => k !== key))
                     }
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-transparent text-[var(--pq-text-faint)] hover:bg-[var(--pq-surface-2)] hover:text-[var(--pq-danger)]"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] bg-transparent text-[var(--pq-text-faint)] hover:bg-[var(--pq-surface-2)] hover:text-[var(--pq-danger)]"
                     title={customCol ? l('删除自定义列', 'Delete column') : l('隐藏列', 'Remove')}
                   >
                     <X className="h-3 w-3" />
@@ -758,7 +768,7 @@ function LibraryColumnsEditor({
                     value={editingOptionsText}
                     onChange={(event) => setEditingOptionsText(event.target.value)}
                     placeholder={l('预设选项，逗号分隔', 'Options, comma-separated')}
-                    className="h-6 min-w-0 flex-1 rounded-[4px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-[11.5px] text-[var(--pq-text)] outline-none"
+                    className="h-6 min-w-0 flex-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm text-[var(--pq-text)] outline-none"
                   />
                   <button
                     type="button"
@@ -778,7 +788,7 @@ function LibraryColumnsEditor({
                       );
                       setEditingOptionsId(null);
                     }}
-                    className="h-6 rounded-[4px] bg-[var(--pq-accent)] px-2 text-[11px] font-medium text-[var(--pq-accent-text)]"
+                    className="h-6 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] px-2 text-pq-xs font-medium text-[var(--pq-accent-text)]"
                   >
                     {l('保存', 'Save')}
                   </button>
@@ -795,7 +805,7 @@ function LibraryColumnsEditor({
             key={col.key}
             type="button"
             onClick={() => commitOrder([...activeTableCols, col.key])}
-            className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-dashed border-[var(--pq-border-strong)] bg-transparent px-2 text-[11.5px] text-[var(--pq-text-muted)] hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
+            className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] border border-dashed border-[var(--pq-border-strong)] bg-transparent px-2 text-pq-sm text-[var(--pq-text-muted)] hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)]"
           >
             <Plus className="h-3 w-3" />
             <span>{col.label}</span>
@@ -804,7 +814,7 @@ function LibraryColumnsEditor({
         <button
           type="button"
           onClick={() => setCreating((v) => !v)}
-          className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-2.5 text-[11.5px] font-medium text-[var(--pq-accent)] hover:opacity-90"
+          className="inline-flex h-7 items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-2.5 text-pq-sm font-medium text-[var(--pq-accent)] hover:opacity-90"
         >
           <Plus className="h-3 w-3" />
           <span>{l('自定义字段', 'Custom Field')}</span>
@@ -812,18 +822,18 @@ function LibraryColumnsEditor({
       </div>
 
       {creating ? (
-        <div className="space-y-2 rounded-[6px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-2)] p-2.5">
+        <div className="space-y-2 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-2)] p-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <input
               value={newName}
               onChange={(event) => setNewName(event.target.value)}
               placeholder={l('字段名，如：复现状态', 'Field name')}
-              className="h-7 min-w-[140px] flex-1 rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-[12px] text-[var(--pq-text)] outline-none"
+              className="h-7 min-w-[140px] flex-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm text-[var(--pq-text)] outline-none"
             />
             <select
               value={newType}
               onChange={(event) => setNewType(event.target.value as typeof newType)}
-              className="h-7 rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-[12px] text-[var(--pq-text)] outline-none"
+              className="h-7 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm text-[var(--pq-text)] outline-none"
             >
               <option value="select">{l('单选分类', 'Select')}</option>
               <option value="tags">{l('多选标签', 'Tags')}</option>
@@ -841,12 +851,12 @@ function LibraryColumnsEditor({
                   ? l('可选分类（逗号分隔），如：未复现, 复现中, 已复现', 'Options, comma-separated')
                   : l('预设标签（可留空，后续慢慢添加）', 'Optional preset tags, comma-separated')
               }
-              className="h-7 w-full rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-[12px] text-[var(--pq-text)] outline-none"
+              className="h-7 w-full rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm text-[var(--pq-text)] outline-none"
             />
           ) : null}
           <div className="flex items-center justify-between gap-2">
             {newType === 'select' || newType === 'tags' || newType === 'checkbox' ? (
-              <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--pq-text-muted)]">
+              <label className="flex items-center gap-1.5 text-pq-sm text-[var(--pq-text-muted)]">
                 <input
                   type="checkbox"
                   checked={newFilterable}
@@ -862,7 +872,7 @@ function LibraryColumnsEditor({
               <button
                 type="button"
                 onClick={() => setCreating(false)}
-                className="h-7 rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2.5 text-[11.5px] text-[var(--pq-text-muted)]"
+                className="h-7 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2.5 text-pq-sm text-[var(--pq-text-muted)]"
               >
                 {l('取消', 'Cancel')}
               </button>
@@ -870,7 +880,7 @@ function LibraryColumnsEditor({
                 type="button"
                 disabled={!newName.trim()}
                 onClick={handleCreateCustomColumn}
-                className="h-7 rounded-[5px] bg-[var(--pq-accent)] px-2.5 text-[11.5px] font-medium text-[var(--pq-accent-text)] disabled:opacity-40"
+                className="h-7 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] px-2.5 text-pq-sm font-medium text-[var(--pq-accent-text)] disabled:opacity-40"
               >
                 {l('添加', 'Add')}
               </button>
@@ -894,7 +904,7 @@ function LibraryColumnsEditor({
                 commitOrder(activeTableCols, nextFlags);
               }}
               className={clsx(
-                'rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors',
+                'rounded-[var(--pq-radius-sm)] border px-2.5 py-1 text-pq-sm transition-colors',
                 active
                   ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                   : 'border-[var(--pq-border)] bg-transparent text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -1059,8 +1069,27 @@ export function ReaderPreferencesContent({
   };
 
   const themeMode = useThemeStore((state) => state.mode);
+  const resolved = useThemeStore((state) => state.resolved);
   const setThemeMode = useThemeStore((state) => state.setMode);
   const [confirmResetPromptOpen, setConfirmResetPromptOpen] = useState(false);
+  const [fontSizeDraft, setFontSizeDraft] = useState(String(settings.uiFontSize));
+  const [customOverviewLangOpen, setCustomOverviewLangOpen] = useState(false);
+  const [customOverviewLangDraft, setCustomOverviewLangDraft] = useState('');
+
+  useEffect(() => {
+    setFontSizeDraft(String(settings.uiFontSize));
+  }, [settings.uiFontSize]);
+
+  const commitFontSizeDraft = () => {
+    const parsed = Math.round(Number(fontSizeDraft));
+    const clamped = Number.isFinite(parsed) && fontSizeDraft.trim() !== ''
+      ? Math.min(24, Math.max(11, parsed))
+      : 14;
+    setFontSizeDraft(String(clamped));
+    if (clamped !== settings.uiFontSize) {
+      onSettingChange('uiFontSize', clamped);
+    }
+  };
 
   const resetAllBuddyPrompts = () => {
     onSettingChange('buddySystemPrompt', '');
@@ -1104,7 +1133,7 @@ export function ReaderPreferencesContent({
       {activeSection === 'general' ? (
         <div className="space-y-5">
           <div>
-            <div className="mb-2 text-[12px] font-medium text-[var(--pq-text-muted)]">
+            <div className="mb-2 text-pq-sm font-medium text-[var(--pq-text-muted)]">
               {l('界面风格预设', 'Interface Preset')}
             </div>
             <div className="grid grid-cols-3 gap-2.5">
@@ -1113,52 +1142,55 @@ export function ReaderPreferencesContent({
                   id: 'current' as const,
                   title: l('默认', 'Default'),
                   desc: l('纸灰 · 墨蓝', 'Gray · Blue'),
-                  shell: '#efefec',
-                  canvas: '#ffffff',
-                  accent: '#275780',
+                  shell: resolved === 'dark' ? '#181817' : '#efefec',
+                  canvas: resolved === 'dark' ? '#1d1d1b' : '#ffffff',
+                  accent: resolved === 'dark' ? '#6ea1ce' : '#275780',
                 },
                 {
                   id: 'precision' as const,
                   title: l('黑白', 'Mono'),
                   desc: l('冷灰 · 炭黑', 'Cool · Black'),
-                  shell: '#f0f0f3',
-                  canvas: '#ffffff',
-                  accent: '#18181b',
+                  shell: resolved === 'dark' ? '#101114' : '#f0f0f3',
+                  canvas: resolved === 'dark' ? '#14161a' : '#ffffff',
+                  accent: resolved === 'dark' ? '#f0f2f5' : '#18181b',
                 },
                 {
                   id: 'editorial' as const,
                   title: l('暖纸', 'Warm'),
                   desc: l('米白 · 砖红', 'Ivory · Red'),
-                  shell: '#efeae0',
-                  canvas: '#fdfbf7',
-                  accent: '#9e472d',
+                  shell: resolved === 'dark' ? '#1a1714' : '#efeae0',
+                  canvas: resolved === 'dark' ? '#211d18' : '#fdfbf7',
+                  accent: resolved === 'dark' ? '#d47c60' : '#9e472d',
                 },
                 {
                   id: 'forest' as const,
                   title: l('墨绿', 'Green'),
                   desc: l('白底 · 松绿', 'Paper · Green'),
-                  shell: '#f0f0ed',
-                  canvas: '#ffffff',
-                  accent: '#2f6b53',
+                  shell: resolved === 'dark' ? '#141816' : '#f0f0ed',
+                  canvas: resolved === 'dark' ? '#191f1c' : '#ffffff',
+                  accent: resolved === 'dark' ? '#6db392' : '#2f6b53',
                 },
                 {
                   id: 'nord' as const,
                   title: l('雾蓝', 'Slate'),
                   desc: l('浅灰 · 钢蓝', 'Gray · Slate'),
-                  shell: '#edeff2',
-                  canvas: '#ffffff',
-                  accent: '#3b6790',
+                  shell: resolved === 'dark' ? '#181c24' : '#edeff2',
+                  canvas: resolved === 'dark' ? '#1f2530' : '#ffffff',
+                  accent: resolved === 'dark' ? '#7aa4d4' : '#3b6790',
                 },
                 {
                   id: 'plum' as const,
                   title: l('琥珀', 'Amber'),
                   desc: l('暖灰 · 琥珀', 'Stone · Amber'),
-                  shell: '#efece6',
-                  canvas: '#ffffff',
-                  accent: '#9c651c',
+                  shell: resolved === 'dark' ? '#191612' : '#efece6',
+                  canvas: resolved === 'dark' ? '#211d17' : '#ffffff',
+                  accent: resolved === 'dark' ? '#d4a054' : '#9c651c',
                 },
               ]).map((styleOpt) => {
                 const active = settings.uiStyle === styleOpt.id;
+                const lineTone = resolved === 'dark' ? 'bg-white/20' : 'bg-black/15';
+                const headingTone = resolved === 'dark' ? 'bg-white/25' : 'bg-black/20';
+                const faintTone = resolved === 'dark' ? 'bg-white/10' : 'bg-black/10';
                 return (
                   <button
                     key={styleOpt.id}
@@ -1166,7 +1198,7 @@ export function ReaderPreferencesContent({
                     aria-pressed={active}
                     onClick={() => onSettingChange('uiStyle', styleOpt.id)}
                     className={clsx(
-                      'group flex flex-col overflow-hidden rounded-[8px] border text-left transition-colors',
+                      'group flex flex-col overflow-hidden rounded-[var(--pq-radius-md)] border text-left transition-colors',
                       active
                         ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
                         : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] hover:border-[var(--pq-border-strong)]',
@@ -1177,22 +1209,22 @@ export function ReaderPreferencesContent({
                       style={{ backgroundColor: styleOpt.shell }}
                     >
                       <div className="flex w-5 flex-col gap-1 pr-1">
-                        <span className="h-1.5 w-full rounded-[2px]" style={{ backgroundColor: styleOpt.accent }} />
-                        <span className="h-1 w-3 rounded-[2px] bg-black/15" />
-                        <span className="h-1 w-4 rounded-[2px] bg-black/15" />
+                        <span className="h-1.5 w-full rounded-[var(--pq-radius-sm)]" style={{ backgroundColor: styleOpt.accent }} />
+                        <span className={clsx('h-1 w-3 rounded-[var(--pq-radius-sm)]', lineTone)} />
+                        <span className={clsx('h-1 w-4 rounded-[var(--pq-radius-sm)]', lineTone)} />
                       </div>
                       <div
-                        className="flex-1 rounded-[3px] border border-black/10 p-1"
+                        className="flex-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] p-1"
                         style={{ backgroundColor: styleOpt.canvas }}
                       >
-                        <div className="h-1.5 w-8 rounded-[2px] bg-black/20" />
-                        <div className="mt-1 h-1 w-12 rounded-[2px] bg-black/10" />
-                        <div className="mt-1.5 h-2 w-6 rounded-[2px]" style={{ backgroundColor: styleOpt.accent }} />
+                        <div className={clsx('h-1.5 w-8 rounded-[var(--pq-radius-sm)]', headingTone)} />
+                        <div className={clsx('mt-1 h-1 w-12 rounded-[var(--pq-radius-sm)]', faintTone)} />
+                        <div className="mt-1.5 h-2 w-6 rounded-[var(--pq-radius-sm)]" style={{ backgroundColor: styleOpt.accent }} />
                       </div>
                     </div>
                     <div className="px-2.5 py-2">
-                      <div className="text-[12px] font-medium text-[var(--pq-text)]">{styleOpt.title}</div>
-                      <div className="mt-0.5 text-[10.5px] text-[var(--pq-text-faint)]">{styleOpt.desc}</div>
+                      <div className="text-pq-sm font-medium text-[var(--pq-text)]">{styleOpt.title}</div>
+                      <div className="mt-0.5 text-pq-xs text-[var(--pq-text-faint)]">{styleOpt.desc}</div>
                     </div>
                   </button>
                 );
@@ -1202,37 +1234,21 @@ export function ReaderPreferencesContent({
 
           <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
             <div className="flex items-center justify-between gap-6 py-3">
-              <span className="text-[13px] font-medium text-[var(--pq-text)]">
+              <span className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('导航位置', 'Navigation Layout')}
               </span>
-              <div className="inline-flex h-8 w-44 items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5">
-                {([
-                  { id: 'top' as const, label: l('顶部', 'Top') },
-                  { id: 'left' as const, label: l('左侧', 'Left') },
-                ]).map((opt) => {
-                  const active = settings.navLayout === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => onSettingChange('navLayout', opt.id)}
-                      className={clsx(
-                        'h-full flex-1 rounded-[calc(var(--pq-radius-sm)-2px)] text-[12px] font-medium transition-colors',
-                        active
-                          ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-sm)]'
-                          : 'bg-transparent text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <Segmented
+                value={settings.navLayout}
+                onChange={(next) => onSettingChange('navLayout', next)}
+                options={[
+                  { value: 'top', label: l('顶部', 'Top') },
+                  { value: 'left', label: l('左侧', 'Left') },
+                ]}
+              />
             </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-theme-mode" className="text-[13px] font-medium text-[var(--pq-text)]">
+              <label htmlFor="pref-theme-mode" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('明暗模式', 'Theme')}
               </label>
               <select
@@ -1241,7 +1257,7 @@ export function ReaderPreferencesContent({
                 onChange={(event) =>
                   setThemeMode(event.target.value as 'light' | 'dark' | 'system')
                 }
-                className="pq-input h-8 w-44 px-2.5 text-[12.5px]"
+                className="pq-input h-8 w-44 px-2.5 text-pq-base"
               >
                 <option value="system">{l('跟随系统', 'System')}</option>
                 <option value="light">{l('浅色', 'Light')}</option>
@@ -1250,7 +1266,7 @@ export function ReaderPreferencesContent({
             </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-font-family" className="text-[13px] font-medium text-[var(--pq-text)]">
+              <label htmlFor="pref-font-family" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('字体', 'Font Family')}
               </label>
               <SystemFontPicker
@@ -1262,7 +1278,7 @@ export function ReaderPreferencesContent({
             </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-font-size" className="text-[13px] font-medium text-[var(--pq-text)]">
+              <label htmlFor="pref-font-size" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('字号 (px)', 'Font Size (px)')}
               </label>
               <input
@@ -1271,19 +1287,28 @@ export function ReaderPreferencesContent({
                 min={11}
                 max={24}
                 step={1}
-                value={settings.uiFontSize}
-                onChange={(event) =>
-                  onSettingChange(
-                    'uiFontSize',
-                    Math.min(24, Math.max(11, Number(event.target.value) || 14)),
-                  )
-                }
-                className="pq-input h-8 w-24 px-2.5 text-[12.5px] tabular-nums"
+                value={fontSizeDraft}
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  setFontSizeDraft(raw);
+                  if (raw.trim() === '') return;
+                  const parsed = Math.round(Number(raw));
+                  if (Number.isFinite(parsed) && parsed >= 11 && parsed <= 24) {
+                    onSettingChange('uiFontSize', parsed);
+                  }
+                }}
+                onBlur={commitFontSizeDraft}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.currentTarget.blur();
+                  }
+                }}
+                className="pq-input h-8 w-24 px-2.5 text-pq-base tabular-nums"
               />
             </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-ui-language" className="text-[13px] font-medium text-[var(--pq-text)]">
+              <label htmlFor="pref-ui-language" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('语言', 'Language')}
               </label>
               <select
@@ -1292,7 +1317,7 @@ export function ReaderPreferencesContent({
                 onChange={(event) =>
                   onSettingChange('uiLanguage', event.target.value as ReaderSettings['uiLanguage'])
                 }
-                className="pq-input h-8 w-44 px-2.5 text-[12.5px]"
+                className="pq-input h-8 w-44 px-2.5 text-pq-base"
               >
                 <option value="zh-CN">简体中文</option>
                 <option value="en-US">English</option>
@@ -1300,7 +1325,7 @@ export function ReaderPreferencesContent({
             </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-pdf-shadow" className="text-[13px] font-medium text-[var(--pq-text)]">
+              <label htmlFor="pref-pdf-shadow" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('PDF 页面阴影', 'PDF Page Shadow')}
               </label>
               <PrefSwitch
@@ -1311,7 +1336,7 @@ export function ReaderPreferencesContent({
             </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-pdf-dark-invert" className="text-[13px] font-medium text-[var(--pq-text)]">
+              <label htmlFor="pref-pdf-dark-invert" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('黑夜模式反色 PDF', 'Invert PDF in Dark Mode')}
               </label>
               <PrefSwitch
@@ -1322,7 +1347,7 @@ export function ReaderPreferencesContent({
             </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-enable-animations" className="text-[13px] font-medium text-[var(--pq-text)]">
+              <label htmlFor="pref-enable-animations" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('界面动画', 'Interface Animations')}
               </label>
               <PrefSwitch
@@ -1333,12 +1358,12 @@ export function ReaderPreferencesContent({
             </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-http-proxy" className="shrink-0 text-[13px] font-medium text-[var(--pq-text)]">
+              <label htmlFor="pref-http-proxy" className="shrink-0 text-pq-base font-medium text-[var(--pq-text)]">
                 {l('网络代理', 'HTTP Proxy')}
               </label>
               <div className="flex items-center gap-2">
                 {/^:?\d{1,5}$/.test(settings.httpProxyUrl.trim()) ? (
-                  <span className="font-mono text-[11px] text-[var(--pq-text-faint)]">
+                  <span className="font-mono text-pq-xs text-[var(--pq-text-faint)]">
                     http://127.0.0.1:{settings.httpProxyUrl.trim().replace(/^:/, '')}
                   </span>
                 ) : null}
@@ -1351,7 +1376,7 @@ export function ReaderPreferencesContent({
                     '支持只填端口（如 7897）、host:port 或完整 URL（http:// / socks5://）',
                     'Accepts a port (7897), host:port, or full URL (http:// / socks5://)',
                   )}
-                  className="pq-input h-8 w-56 px-2.5 font-mono text-[12px]"
+                  className="pq-input h-8 w-56 px-2.5 font-mono text-pq-sm"
                 />
               </div>
             </div>
@@ -1365,7 +1390,7 @@ export function ReaderPreferencesContent({
         <>
           <div className="border-b border-[var(--pq-border-subtle)] pb-4">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-[13px] font-medium text-[var(--pq-text)]">
+              <span className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('文献列表显示项', 'Library List Columns')}
               </span>
               <button
@@ -1383,7 +1408,7 @@ export function ReaderPreferencesContent({
                     'readStatus',
                   ])
                 }
-                className="text-[11.5px] text-[var(--pq-text-faint)] hover:text-[var(--pq-text)]"
+                className="text-pq-sm text-[var(--pq-text-faint)] hover:text-[var(--pq-text)]"
               >
                 {l('恢复默认', 'Reset')}
               </button>
@@ -1397,7 +1422,7 @@ export function ReaderPreferencesContent({
             />
 
             <div className="mt-3 flex items-center justify-between gap-4 pt-1">
-              <label htmlFor="pref-lib-hscroll" className="text-[12.5px] text-[var(--pq-text)]">
+              <label htmlFor="pref-lib-hscroll" className="text-pq-base text-[var(--pq-text)]">
                 {l('列表允许横向滚动', 'Allow horizontal scroll')}
               </label>
               <PrefSwitch
@@ -1410,7 +1435,7 @@ export function ReaderPreferencesContent({
 
           <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
             <div className="space-y-2 py-3">
-              <div className="text-[13px] font-medium text-[var(--pq-text)]">
+              <div className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('默认文献存储目录', 'Storage Folder')}
               </div>
               <div className="flex items-center gap-2">
@@ -1423,7 +1448,7 @@ export function ReaderPreferencesContent({
                   type="button"
                   onClick={onSelectLibraryStorageDir}
                   disabled={libraryLoading}
-                  className="pq-button h-8 shrink-0 gap-1 px-2.5 text-[12px] disabled:opacity-50"
+                  className="pq-button h-8 shrink-0 gap-1 px-2.5 text-pq-sm disabled:opacity-50"
                 >
                   <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.8} />
                   {l('选择', 'Browse')}
@@ -1432,7 +1457,7 @@ export function ReaderPreferencesContent({
                   type="button"
                   onClick={onEnrichAllLibraryMetadata}
                   disabled={libraryLoading}
-                  className="pq-button-primary h-8 shrink-0 px-2.5 text-[12px] disabled:opacity-50"
+                  className="pq-button-primary h-8 shrink-0 px-2.5 text-pq-sm disabled:opacity-50"
                 >
                   {l('补全元数据', 'Enrich All')}
                 </button>
@@ -1440,7 +1465,7 @@ export function ReaderPreferencesContent({
             </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
-              <span className="text-[13px] font-medium text-[var(--pq-text)]">
+              <span className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('导入方式', 'Import Mode')}
               </span>
               <SettingsSelect
@@ -1455,55 +1480,22 @@ export function ReaderPreferencesContent({
             </div>
           </div>
 
-          <CollapsiblePrefsGroup title={l('导入选项', 'Import Options')}>
-            <div className="space-y-2.5">
-              <label className="block space-y-1">
-                <div className="text-[11.5px] text-[var(--pq-text-muted)]">{l('文件命名规则', 'Filename Template')}</div>
-                <SettingsInput
-                  value={activeLibrarySettings.fileNamingRule}
-                  onChange={(event) => updateLibrarySetting('fileNamingRule', event.target.value)}
-                  placeholder="{author}_{year}_{title}"
-                  className="font-mono"
-                />
-              </label>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {([
-                  { key: 'autoRenameFiles' as const, label: l('自动重命名 PDF', 'Auto-rename PDFs') },
-                  { key: 'preserveOriginalPath' as const, label: l('保留原路径记录', 'Keep original path') },
-                  { key: 'createCategoryFolders' as const, label: l('按分类建目录', 'Create folder per category') },
-                  { key: 'folderWatchEnabled' as const, label: l('监听目录导入', 'Watch folder') },
-                ]).map((item) => (
-                  <label key={item.key} className="flex items-center justify-between gap-3 rounded-[6px] border border-[var(--pq-border-subtle)] px-2.5 py-2 text-[12.5px]">
-                    <span className="text-[var(--pq-text)]">{item.label}</span>
-                    <input
-                      type="checkbox"
-                      checked={activeLibrarySettings[item.key]}
-                      onChange={(event) => updateLibrarySetting(item.key, event.target.checked)}
-                      className="h-3.5 w-3.5 accent-[var(--pq-accent)]"
-                    />
-                  </label>
-                ))}
-              </div>
-            </div>
-          </CollapsiblePrefsGroup>
-
           <CollapsiblePrefsGroup
             title={l('OpenAlex 元数据源', 'OpenAlex')}
             summary={activeLibrarySettings.openAlexEnabled ? l('已启用', 'On') : l('已关闭', 'Off')}
           >
             <div className="space-y-2.5">
-              <label className="flex items-center justify-between text-[12.5px]">
+              <div className="flex items-center justify-between text-pq-base">
                 <span className="text-[var(--pq-text)]">{l('启用 OpenAlex', 'Enable OpenAlex')}</span>
-                <input
-                  type="checkbox"
+                <Switch
                   checked={activeLibrarySettings.openAlexEnabled}
-                  onChange={(event) => updateLibrarySetting('openAlexEnabled', event.target.checked)}
-                  className="h-3.5 w-3.5 accent-[var(--pq-accent)]"
+                  ariaLabel={l('启用 OpenAlex', 'Enable OpenAlex')}
+                  onChange={(next) => updateLibrarySetting('openAlexEnabled', next)}
                 />
-              </label>
+              </div>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <label className="space-y-1">
-                  <div className="text-[11px] text-[var(--pq-text-muted)]">API Key</div>
+                  <div className="text-pq-xs text-[var(--pq-text-muted)]">API Key</div>
                   <SettingsInput
                     value={activeLibrarySettings.openAlexApiKey}
                     onChange={(event) => updateLibrarySetting('openAlexApiKey', event.target.value)}
@@ -1512,7 +1504,7 @@ export function ReaderPreferencesContent({
                   />
                 </label>
                 <label className="space-y-1">
-                  <div className="text-[11px] text-[var(--pq-text-muted)]">mailto</div>
+                  <div className="text-pq-xs text-[var(--pq-text-muted)]">mailto</div>
                   <SettingsInput
                     value={activeLibrarySettings.openAlexMailto}
                     onChange={(event) => updateLibrarySetting('openAlexMailto', event.target.value)}
@@ -1529,7 +1521,7 @@ export function ReaderPreferencesContent({
           >
             <div data-tour="zotero-settings" className="space-y-3">
               <label className="block space-y-1">
-                <div className="text-[11.5px] text-[var(--pq-text-muted)]">{l('本地数据目录', 'Local Data Dir')}</div>
+                <div className="text-pq-sm text-[var(--pq-text-muted)]">{l('本地数据目录', 'Local Data Dir')}</div>
                 <SettingsInput
                   value={zoteroLocalDataDir}
                   onChange={(event) => onZoteroLocalDataDirChange(event.target.value)}
@@ -1537,22 +1529,22 @@ export function ReaderPreferencesContent({
                 />
               </label>
               <div className="flex flex-wrap gap-1.5">
-                <button type="button" onClick={onDetectLocalZotero} disabled={libraryLoading} className="pq-button h-7 px-2.5 text-[12px] disabled:opacity-50">
+                <button type="button" onClick={onDetectLocalZotero} disabled={libraryLoading} className="pq-button h-7 px-2.5 text-pq-sm disabled:opacity-50">
                   {l('自动查找', 'Detect')}
                 </button>
-                <button type="button" onClick={onSelectLocalZoteroDir} disabled={libraryLoading} className="pq-button h-7 px-2.5 text-[12px] disabled:opacity-50">
+                <button type="button" onClick={onSelectLocalZoteroDir} disabled={libraryLoading} className="pq-button h-7 px-2.5 text-pq-sm disabled:opacity-50">
                   {l('选择目录', 'Browse')}
                 </button>
-                <button type="button" onClick={onReloadLocalZotero} disabled={libraryLoading} className="pq-button h-7 px-2.5 text-[12px] disabled:opacity-50">
+                <button type="button" onClick={onReloadLocalZotero} disabled={libraryLoading} className="pq-button h-7 px-2.5 text-pq-sm disabled:opacity-50">
                   {l('重载', 'Reload')}
                 </button>
-                <button type="button" onClick={onImportLocalZotero} disabled={libraryLoading} className="pq-button-primary h-7 px-2.5 text-[12px] disabled:opacity-50">
+                <button type="button" onClick={onImportLocalZotero} disabled={libraryLoading} className="pq-button-primary h-7 px-2.5 text-pq-sm disabled:opacity-50">
                   {l('导入文库', 'Import')}
                 </button>
               </div>
               <div className="grid gap-2.5 pt-1 sm:grid-cols-2">
                 <label className="space-y-1">
-                  <div className="text-[11px] text-[var(--pq-text-muted)]">Web API Key</div>
+                  <div className="text-pq-xs text-[var(--pq-text-muted)]">Web API Key</div>
                   <SettingsInput
                     value={zoteroApiKey}
                     onChange={(event) => onZoteroApiKeyChange(event.target.value)}
@@ -1561,7 +1553,7 @@ export function ReaderPreferencesContent({
                   />
                 </label>
                 <label className="space-y-1">
-                  <div className="text-[11px] text-[var(--pq-text-muted)]">User ID</div>
+                  <div className="text-pq-xs text-[var(--pq-text-muted)]">User ID</div>
                   <SettingsInput
                     value={zoteroUserId}
                     onChange={(event) => onZoteroUserIdChange(event.target.value)}
@@ -1570,14 +1562,14 @@ export function ReaderPreferencesContent({
                 </label>
               </div>
               <label className="block space-y-1">
-                <div className="text-[11.5px] text-[var(--pq-text-muted)]">{l('远程 PDF 下载目录', 'Remote PDF Dir')}</div>
+                <div className="text-pq-sm text-[var(--pq-text-muted)]">{l('远程 PDF 下载目录', 'Remote PDF Dir')}</div>
                 <div className="flex items-center gap-1.5">
                   <SettingsInput
                     value={settings.remotePdfDownloadDir}
                     onChange={(event) => onSettingChange('remotePdfDownloadDir', event.target.value)}
                     placeholder={l('可选', 'Optional')}
                   />
-                  <button type="button" onClick={onSelectRemotePdfDownloadDir} className="pq-button h-8 shrink-0 px-2.5 text-[12px]">
+                  <button type="button" onClick={onSelectRemotePdfDownloadDir} className="pq-button h-8 shrink-0 px-2.5 text-pq-sm">
                     {l('选择', 'Browse')}
                   </button>
                 </div>
@@ -1600,11 +1592,11 @@ export function ReaderPreferencesContent({
                     });
                     downloadPortableLibraryMetaBackup(backup);
                   }}
-                  className="pq-button h-7 px-2.5 text-[12px]"
+                  className="pq-button h-7 px-2.5 text-pq-sm"
                 >
                   {l('导出 JSON 备份', 'Export Backup JSON')}
                 </button>
-                <label className="pq-button inline-flex h-7 cursor-pointer items-center px-2.5 text-[12px]">
+                <label className="pq-button inline-flex h-7 cursor-pointer items-center px-2.5 text-pq-sm">
                   <input
                     type="file"
                     accept="application/json,.json"
@@ -1645,11 +1637,11 @@ export function ReaderPreferencesContent({
                 </label>
               </div>
               {backupStatus ? (
-                <div className={clsx('text-[11.5px]', backupStatus.ok ? 'text-[var(--pq-success)]' : 'text-[var(--pq-danger)]')}>
+                <div className={clsx('text-pq-sm', backupStatus.ok ? 'text-[var(--pq-success)]' : 'text-[var(--pq-danger)]')}>
                   {backupStatus.text}
                 </div>
               ) : null}
-              <div className="text-[11px] text-[var(--pq-text-faint)]">
+              <div className="text-pq-xs text-[var(--pq-text-faint)]">
                 {l(
                   '用于换机或备份自定义列定义/值、智能视图和引用数缓存。',
                   'Backs up custom column schemas/values, saved views, and citation cache.',
@@ -1684,7 +1676,7 @@ export function ReaderPreferencesContent({
       {activeSection === 'translation' ? (
         <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
           <div className="flex items-center justify-between gap-6 py-3">
-            <span className="text-[13px] font-medium text-[var(--pq-text)]">{l('标题翻译引擎', 'Title Engine')}</span>
+            <span className="text-pq-base font-medium text-[var(--pq-text)]">{l('标题翻译引擎', 'Title Engine')}</span>
             <SettingsSelect
               value={settings.translationProvider}
               onChange={(event) => onSettingChange('translationProvider', event.target.value as TranslationProvider)}
@@ -1695,7 +1687,7 @@ export function ReaderPreferencesContent({
             </SettingsSelect>
           </div>
           <div className="flex items-center justify-between gap-6 py-3">
-            <span className="text-[13px] font-medium text-[var(--pq-text)]">{l('划词翻译引擎', 'Selection Engine')}</span>
+            <span className="text-pq-base font-medium text-[var(--pq-text)]">{l('划词翻译引擎', 'Selection Engine')}</span>
             <div className="flex items-center gap-2">
               <SettingsSelect
                 value={settings.selectionTranslationProvider}
@@ -1705,24 +1697,30 @@ export function ReaderPreferencesContent({
                 <option value="microsoft-free">{l('微软免费翻译', 'Microsoft Free')}</option>
                 <option value="openai">{l('AI 模型', 'AI Model')}</option>
               </SettingsSelect>
-              <button
-                type="button"
-                onClick={() => void handleTestMicrosoftTranslate()}
-                disabled={msTestBusy}
-                className="pq-button h-8 shrink-0 gap-1 px-2.5 text-[12px] disabled:opacity-50"
-              >
-                {msTestBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Languages className="h-3 w-3" />}
-                {l('测试', 'Test')}
-              </button>
+              {settings.translationProvider === 'microsoft-free' || settings.selectionTranslationProvider === 'microsoft-free' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleTestMicrosoftTranslate()}
+                  disabled={msTestBusy}
+                  className="pq-button h-8 shrink-0 gap-1 px-2.5 text-pq-sm disabled:opacity-50"
+                >
+                  {msTestBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Languages className="h-3 w-3" />}
+                  {l('测试微软翻译', 'Test Microsoft')}
+                </button>
+              ) : (
+                <span className="shrink-0 text-pq-xs text-[var(--pq-text-faint)]">
+                  {l('AI 翻译连接请在「模型与平台」中测试', 'Test AI connection under Models')}
+                </span>
+              )}
             </div>
           </div>
           {msTestResult ? (
-            <div className={clsx('py-2 text-[12px]', msTestResult.ok ? 'text-[var(--pq-success)]' : 'text-[var(--pq-error)]')}>
+            <div className={clsx('py-2 text-pq-sm', msTestResult.ok ? 'text-[var(--pq-success)]' : 'text-[var(--pq-error)]')}>
               {msTestResult.text}
             </div>
           ) : null}
           <div className="flex items-center justify-between gap-6 py-3">
-            <span className="text-[13px] font-medium text-[var(--pq-text)]">{l('源语言 / 目标语言', 'Languages')}</span>
+            <span className="text-pq-base font-medium text-[var(--pq-text)]">{l('源语言 / 目标语言', 'Languages')}</span>
             <div className="flex items-center gap-2">
               <SettingsSelect
                 value={settings.translationSourceLanguage}
@@ -1751,7 +1749,7 @@ export function ReaderPreferencesContent({
             { key: 'autoTranslateSelection' as const, label: l('选中即自动翻译', 'Auto-translate on select') },
           ]).map((item) => (
             <div key={item.key} className="flex items-center justify-between gap-6 py-3">
-              <span className="text-[13px] font-medium text-[var(--pq-text)]">{item.label}</span>
+              <span className="text-pq-base font-medium text-[var(--pq-text)]">{item.label}</span>
               <PrefSwitch
                 checked={settings[item.key]}
                 onChange={(next) => onSettingChange(item.key, next)}
@@ -1765,7 +1763,7 @@ export function ReaderPreferencesContent({
         <div className="space-y-4">
           <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
             <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-agent-reasoning-display" className="text-[13px] font-medium text-[var(--pq-text)]">
+              <label htmlFor="pref-agent-reasoning-display" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('Buddy 思考过程', 'Buddy Reasoning')}
               </label>
               <SettingsSelect
@@ -1782,15 +1780,31 @@ export function ReaderPreferencesContent({
               </SettingsSelect>
             </div>
 
-            <div className="flex items-center justify-between gap-6 py-3">
-              <span className="text-[13px] font-medium text-[var(--pq-text)]">
+            <div className="flex flex-wrap items-center justify-between gap-4 py-3">
+              <span className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('概览输出语言', 'Overview Language')}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <SettingsSelect
-                  value={summaryLanguageOptions.some((o) => o.value === settings.summaryOutputLanguage) ? settings.summaryOutputLanguage : 'custom'}
+                  value={
+                    !customOverviewLangOpen && summaryLanguageOptions.some((o) => o.value === settings.summaryOutputLanguage)
+                      ? settings.summaryOutputLanguage
+                      : 'custom'
+                  }
                   onChange={(event) => {
-                    if (event.target.value !== 'custom') onSettingChange('summaryOutputLanguage', event.target.value);
+                    const next = event.target.value;
+                    if (next === 'custom') {
+                      setCustomOverviewLangOpen(true);
+                      setCustomOverviewLangDraft(
+                        summaryLanguageOptions.some((o) => o.value === settings.summaryOutputLanguage)
+                          ? ''
+                          : settings.summaryOutputLanguage,
+                      );
+                    } else {
+                      setCustomOverviewLangOpen(false);
+                      setCustomOverviewLangDraft('');
+                      onSettingChange('summaryOutputLanguage', next);
+                    }
                   }}
                   className="w-44"
                 >
@@ -1799,11 +1813,35 @@ export function ReaderPreferencesContent({
                   ))}
                   <option value="custom">{l('自定义', 'Custom')}</option>
                 </SettingsSelect>
+                {customOverviewLangOpen || !summaryLanguageOptions.some((o) => o.value === settings.summaryOutputLanguage) ? (
+                  <SettingsInput
+                    value={customOverviewLangOpen ? customOverviewLangDraft : settings.summaryOutputLanguage}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setCustomOverviewLangOpen(true);
+                      setCustomOverviewLangDraft(next);
+                      const trimmed = next.trim();
+                      if (trimmed) {
+                        onSettingChange('summaryOutputLanguage', trimmed);
+                      }
+                    }}
+                    onBlur={() => {
+                      const trimmed = customOverviewLangDraft.trim();
+                      if (trimmed) {
+                        onSettingChange('summaryOutputLanguage', trimmed);
+                      } else if (summaryLanguageOptions.some((o) => o.value === settings.summaryOutputLanguage)) {
+                        setCustomOverviewLangOpen(false);
+                      }
+                    }}
+                    placeholder={l('如：日本語 / Français', 'e.g. Japanese / French')}
+                    className="w-44"
+                  />
+                ) : null}
               </div>
             </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
-              <span className="text-[13px] font-medium text-[var(--pq-text)]">
+              <span className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('自动生成概览', 'Auto-generate overview')}
               </span>
               <PrefSwitch
@@ -1813,7 +1851,7 @@ export function ReaderPreferencesContent({
             </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
-              <span className="text-[13px] font-medium text-[var(--pq-text)]">
+              <span className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('批量生成概览', 'Batch Overviews')}
               </span>
               <div className="flex items-center gap-2">
@@ -1825,7 +1863,7 @@ export function ReaderPreferencesContent({
                   disabled={batchSummaryRunning}
                   aria-label={l('并发数', 'Concurrency')}
                   title={l('并发数（1–8）', 'Concurrency (1–8)')}
-                  className="pq-input h-8 w-[84px] px-2 text-[12px] disabled:opacity-50"
+                  className="pq-input h-8 w-[84px] px-2 text-pq-sm disabled:opacity-50"
                 >
                   {[1, 2, 3, 4, 5, 6, 7, 8].map((level) => (
                     <option key={level} value={level}>
@@ -1837,7 +1875,7 @@ export function ReaderPreferencesContent({
                   type="button"
                   onClick={onBatchGenerateSummaries}
                   disabled={batchSummaryRunning}
-                  className="pq-button inline-flex h-8 items-center gap-1.5 px-3 text-[12px] disabled:opacity-70"
+                  className="pq-button inline-flex h-8 items-center gap-1.5 px-3 text-pq-sm disabled:opacity-70"
                 >
                   {batchSummaryRunning ? (
                     <>
@@ -1857,10 +1895,10 @@ export function ReaderPreferencesContent({
                 </button>
                 {batchSummaryRunning ? (
                   <>
-                    <button type="button" onClick={onToggleBatchSummaryPause} className="pq-button h-8 px-2.5 text-[12px]">
+                    <button type="button" onClick={onToggleBatchSummaryPause} className="pq-button h-8 px-2.5 text-pq-sm">
                       {batchSummaryPaused ? l('继续', 'Resume') : l('暂停', 'Pause')}
                     </button>
-                    <button type="button" onClick={onCancelBatchSummary} className="pq-button h-8 px-2.5 text-[12px] text-[var(--pq-danger)]">
+                    <button type="button" onClick={onCancelBatchSummary} className="pq-button h-8 px-2.5 text-pq-sm text-[var(--pq-danger)]">
                       {l('取消', 'Cancel')}
                     </button>
                   </>

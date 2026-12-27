@@ -163,6 +163,29 @@ jobs:
           path: electron-build.log
           if-no-files-found: ignore
 
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          node -e "
+            const crypto = require('node:crypto');
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const releaseDir = path.join(process.cwd(), 'release');
+            const patterns = [/\.exe$/i, /\.msi$/i, /\.dmg$/i, /\.zip$/i, /\.AppImage$/i, /\.deb$/i, /\.tar\.gz$/i];
+            const files = fs.existsSync(releaseDir)
+              ? fs.readdirSync(releaseDir)
+                  .filter((name) => patterns.some((p) => p.test(name)))
+                  .filter((name) => fs.statSync(path.join(releaseDir, name)).isFile())
+                  .sort((a, b) => a.localeCompare(b))
+              : [];
+            const lines = files.map((name) => {
+              const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(releaseDir, name))).digest('hex');
+              return hash + '  ' + name;
+            });
+            fs.writeFileSync(path.join(releaseDir, 'SHA256SUMS.txt'), lines.join('\n') + (lines.length ? '\n' : ''), 'utf8');
+            console.log('Wrote SHA256SUMS.txt with ' + lines.length + ' entries');
+          "
+
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
@@ -174,6 +197,7 @@ jobs:
             release/*.zip
             release/*.blockmap
             release/stable*.yml
+            release/SHA256SUMS.txt
           if-no-files-found: error
 
       - name: Upload release assets
@@ -192,6 +216,7 @@ jobs:
               /\.zip$/i,
               /\.blockmap$/i,
               /^stable.*\.yml$/i,
+              /^SHA256SUMS\.txt$/i,
             ];
 
             const assets = fs.existsSync(releaseDir)

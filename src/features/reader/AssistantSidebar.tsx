@@ -52,6 +52,9 @@ export interface AssistantSidebarCoreProps {
   statusMessage?: string;
   hasBlocks: boolean;
   aiConfigured: boolean;
+  summaryConfigured?: boolean;
+  qaConfigured?: boolean;
+  selectionTranslationConfigured?: boolean;
   notes: Note[];
   activeNoteId: string | null;
   notePaperCandidates?: LiteraturePaper[];
@@ -98,6 +101,13 @@ export interface AssistantSidebarCoreProps {
   onCitationClick: (citation: DocumentChatCitation) => void;
   onQaPassageHover?: (payload: QaPassageHoverPayload | null) => void;
   onQaPassageDoubleClick?: (payload: QaPassageHoverPayload) => void;
+  onQaPassagePin?: (payload: QaPassageHoverPayload) => void;
+  onQuoteAttachmentClick?: (attachment: DocumentChatAttachment, messageId?: string) => void;
+  onClearAiPinnedTarget?: () => void;
+  currentPdfPage?: number;
+  activePinnedAnchorKey?: string | null;
+  activePinnedMessageId?: string | null;
+  buddyLocateSignal?: { messageId: string; anchorKey?: string; nonce: number } | null;
   onCreateStandaloneNote: () => void;
   onSelectNote: (note: Note) => void;
   onUpdateNote: (noteId: string, patch: UpdateNoteRequest, options?: { sourceId?: string }) => Note | void | Promise<Note | void>;
@@ -172,6 +182,9 @@ function AssistantSidebar({
   statusMessage,
   hasBlocks,
   aiConfigured,
+  summaryConfigured,
+  qaConfigured,
+  selectionTranslationConfigured,
   notes,
   activeNoteId,
   notePaperCandidates = [],
@@ -218,6 +231,13 @@ function AssistantSidebar({
   onCitationClick,
   onQaPassageHover,
   onQaPassageDoubleClick,
+  onQaPassagePin,
+  onQuoteAttachmentClick,
+  onClearAiPinnedTarget,
+  currentPdfPage,
+  activePinnedAnchorKey,
+  activePinnedMessageId,
+  buddyLocateSignal,
   onCreateStandaloneNote,
   onSelectNote,
   onUpdateNote,
@@ -320,7 +340,7 @@ function AssistantSidebar({
 
   return (
     <div
-      className="pq-saas-scope pq-reader-assistant paperquay-assistant flex h-full min-h-0 overflow-hidden"
+      className="pq-reader-assistant paperquay-assistant flex h-full min-h-0 overflow-hidden"
       ref={sidebarRef}
     >
       <div
@@ -383,6 +403,13 @@ function AssistantSidebar({
                 onCitationClick={onCitationClick}
                 onQaPassageHover={onQaPassageHover}
                 onQaPassageDoubleClick={onQaPassageDoubleClick}
+                onQaPassagePin={onQaPassagePin}
+                onQuoteAttachmentClick={onQuoteAttachmentClick}
+                onClearAiPinnedTarget={onClearAiPinnedTarget}
+                currentPdfPage={currentPdfPage}
+                activePinnedAnchorKey={activePinnedAnchorKey}
+                activePinnedMessageId={activePinnedMessageId}
+                buddyLocateSignal={buddyLocateSignal}
                 onSaveAssistantMessageAsNote={onSaveAssistantMessageAsNote}
                 onPinAssistantMessageToPdf={onPinAssistantMessageToPdf}
                 pinningMessageId={pinningMessageId}
@@ -406,7 +433,7 @@ function AssistantSidebar({
                 selectedExcerptTranslation={selectedExcerptTranslation}
                 selectedExcerptTranslating={selectedExcerptTranslating}
                 selectedExcerptError={selectedExcerptError}
-                aiConfigured={aiConfigured}
+                aiConfigured={selectionTranslationConfigured ?? aiConfigured}
                 onAppendSelectedExcerptToQa={onAppendSelectedExcerptToQa}
                 onTranslateSelectedExcerpt={onTranslateSelectedExcerpt}
                 onClearSelectedExcerpt={onClearSelectedExcerpt}
@@ -425,7 +452,7 @@ function AssistantSidebar({
                 translatedCount={translatedCount}
                 statusMessage={statusMessage}
                 hasBlocks={hasBlocks}
-                aiConfigured={aiConfigured}
+                aiConfigured={summaryConfigured ?? qaConfigured ?? aiConfigured}
                 onCollapse={() => onActivePanelChange(null)}
               />
             ) : null}
@@ -474,7 +501,7 @@ function AssistantSidebar({
                 onClick={item.onClick}
                 title={item.label}
                 className={cn(
-                  'relative flex h-8 w-8 items-center justify-center rounded-[6px] transition-colors',
+                  'relative flex h-8 w-8 items-center justify-center rounded-[var(--pq-radius-sm)] transition-colors',
                   active
                     ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                     : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
@@ -509,7 +536,7 @@ function AssistantSidebar({
               `重置侧栏缩放，当前 ${sidebarZoomPercent}%`,
               `Reset sidebar zoom, currently ${sidebarZoomPercent}%`,
             )}
-            className="pq-icon-button h-7 w-8 text-[10px] font-medium tabular-nums"
+            className="pq-icon-button h-7 w-8 text-[10.5px] font-medium tabular-nums"
           >
             {sidebarZoomPercent}%
           </button>
@@ -532,7 +559,7 @@ function AssistantSidebar({
               title={l('弹出文档问答窗口', 'Open document chat window')}
               className="pq-icon-button h-10 w-10"
             >
-              <ExternalLink className="h-4.5 w-4.5" strokeWidth={1.9} />
+              <ExternalLink className="h-4 w-4" strokeWidth={1.75} />
             </button>
           ) : null}
 
@@ -543,7 +570,7 @@ function AssistantSidebar({
               title={l('停靠回侧边栏', 'Dock Back to Sidebar')}
               className="pq-icon-button h-10 w-10"
             >
-              <PanelRightOpen className="h-4.5 w-4.5" strokeWidth={1.9} />
+              <PanelRightOpen className="h-4 w-4" strokeWidth={1.75} />
             </button>
           ) : null}
 
@@ -554,7 +581,7 @@ function AssistantSidebar({
               title={l('设置', 'Settings')}
               className="pq-icon-button h-10 w-10"
             >
-              <Settings2 className="h-4.5 w-4.5" strokeWidth={1.9} />
+              <Settings2 className="h-4 w-4" strokeWidth={1.75} />
             </button>
           ) : null}
         </div>

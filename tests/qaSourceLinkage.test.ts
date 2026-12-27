@@ -302,6 +302,7 @@ test('parses [[p.N|quote]] anchors and maps Chinese Introduction summary to exac
   assert.deepEqual(parsed, {
     pageNumber: 1,
     quote: 'existing verification tools frequently time out',
+    anchorKey: '1:existing verification tools frequently time out',
   });
 
   const target = resolveQaPassageToSourceTarget({

@@ -1,4 +1,5 @@
 const { spawn } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -7,7 +8,71 @@ const REPO_OWNER = 'ZX-Chan';
 const REPO_NAME = 'ReadEx';
 const GITHUB_API_HOST = 'api.github.com';
 const GITHUB_WEB_HOST = 'github.com';
+const TRUSTED_RELEASE_DOWNLOAD_HOSTS = new Set([
+  'github.com',
+  'api.github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+]);
 const UPDATE_PROGRESS_EVENT = 'paperquay://app-update-progress';
+
+function isTrustedReleaseDownloadUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    return parsed.protocol === 'https:' && TRUSTED_RELEASE_DOWNLOAD_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedReleasePageUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    return parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === GITHUB_WEB_HOST;
+  } catch {
+    return false;
+  }
+}
+
+function parseSha256Digest(raw) {
+  const value = String(raw || '').trim().replace(/^sha256:/i, '').trim();
+  return /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : '';
+}
+
+function parseSha256SumsText(text, targetAssetName) {
+  const target = String(targetAssetName || '').trim();
+  if (!target || !text) return '';
+  const targetLower = target.toLowerCase();
+  let caseInsensitiveMatch = '';
+
+  for (const rawLine of String(text).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = line.match(/^([0-9a-f]{64})\s+\*?(.+?)\s*$/i);
+    if (!match) continue;
+    const digest = match[1].toLowerCase();
+    const listedName = path.basename(match[2].trim());
+    if (match[2].trim() === target || listedName === target) {
+      return digest;
+    }
+    if (!caseInsensitiveMatch && (match[2].trim().toLowerCase() === targetLower || listedName.toLowerCase() === targetLower)) {
+      caseInsensitiveMatch = digest;
+    }
+  }
+
+  return caseInsensitiveMatch;
+}
+
+function hashFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hasher = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hasher.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hasher.digest('hex')));
+  });
+}
 
 function latestReleaseApiUrl() {
   return `https://${GITHUB_API_HOST}/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
@@ -47,11 +112,25 @@ function compareVersions(leftValue, rightValue) {
   );
 }
 
-function getAutoUpdateSupport() {
+function getAutoUpdateSupport(app, platform = process.platform) {
+  if (platform === 'win32' && Boolean(app?.isPackaged)) {
+    return {
+      supported: true,
+      channel: 'github-releases',
+      reason: 'supported',
+    };
+  }
+  if (!app?.isPackaged) {
+    return {
+      supported: false,
+      channel: 'github-releases',
+      reason: 'unpackaged',
+    };
+  }
   return {
     supported: false,
-    channel: 'disabled',
-    reason: 'disabled',
+    channel: 'github-releases',
+    reason: 'manual-installer',
   };
 }
 
@@ -235,6 +314,7 @@ function createUpdateCommands(context) {
     }
   };
 
+  const support = getAutoUpdateSupport(app);
   let state = {
     currentVersion: cleanVersion(app?.getVersion?.() || '0.0.0'),
     latestVersion: '',
@@ -246,6 +326,7 @@ function createUpdateCommands(context) {
     publishedAt: '',
     assetName: '',
     assetDownloadUrl: '',
+    assetSha256: '',
     assetSize: 0,
     downloadedPath: '',
     checkedAtMs: 0,
@@ -255,9 +336,9 @@ function createUpdateCommands(context) {
     installing: false,
     downloadProgress: null,
     error: '',
-    autoUpdateSupported: false,
-    autoUpdateChannel: 'github-releases',
-    autoUpdateUnsupportedReason: 'manual-installer',
+    autoUpdateSupported: support.supported,
+    autoUpdateChannel: support.channel,
+    autoUpdateUnsupportedReason: support.reason,
     canDownload: false,
     canInstall: false,
   };
@@ -312,7 +393,44 @@ function createUpdateCommands(context) {
           throw new Error('未能解析 GitHub 最新版本号，请点击「发布页」手动确认。');
         }
         const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
-        const matchedAsset = selectPlatformReleaseAsset(data?.assets || []);
+        const releaseAssets = Array.isArray(data?.assets) ? data.assets : [];
+        const matchedAsset = selectPlatformReleaseAsset(releaseAssets);
+        const rawDownloadUrl = matchedAsset?.browser_download_url || '';
+        const trustedDownloadUrl = rawDownloadUrl && isTrustedReleaseDownloadUrl(rawDownloadUrl)
+          ? rawDownloadUrl
+          : '';
+        let assetSha256 = matchedAsset ? parseSha256Digest(matchedAsset.digest) : '';
+        if (!assetSha256 && matchedAsset && trustedDownloadUrl) {
+          const checksumAsset = releaseAssets.find(
+            (item) =>
+              item &&
+              typeof item.name === 'string' &&
+              item.name.toLowerCase() === 'sha256sums.txt' &&
+              isTrustedReleaseDownloadUrl(item.browser_download_url),
+          );
+          if (checksumAsset) {
+            try {
+              const sumRes = await fetchImpl(checksumAsset.browser_download_url, {
+                method: 'GET',
+                headers: {
+                  Accept: 'text/plain',
+                  'User-Agent': `ReadEx/${currentVersion}`,
+                },
+                redirect: 'follow',
+                signal: controller.signal,
+              });
+              if (sumRes.ok) {
+                const sumText = await sumRes.text();
+                assetSha256 = parseSha256SumsText(sumText, matchedAsset.name);
+              }
+            } catch {
+              // Keep assetSha256 empty so download stays safely blocked.
+            }
+          }
+        }
+        const safeReleaseUrl = isTrustedReleasePageUrl(data?.html_url)
+          ? String(data.html_url)
+          : defaultReleasesPageUrl();
 
         state = {
           ...state,
@@ -320,14 +438,15 @@ function createUpdateCommands(context) {
           latestVersion,
           hasUpdate,
           checkStatus: hasUpdate ? 'update-available' : 'up-to-date',
-          releaseUrl: String(data?.html_url || defaultReleasesPageUrl()),
+          releaseUrl: safeReleaseUrl,
           releaseName: String(data?.name || `ReadEx v${latestVersion}`),
           releaseNotes: String(data?.body || ''),
           publishedAt: String(data?.published_at || ''),
           assetName: matchedAsset?.name || '',
-          assetDownloadUrl: matchedAsset?.browser_download_url || '',
+          assetDownloadUrl: trustedDownloadUrl,
+          assetSha256,
           assetSize: Number(matchedAsset?.size) || 0,
-          canDownload: Boolean(hasUpdate && matchedAsset?.browser_download_url),
+          canDownload: Boolean(hasUpdate && trustedDownloadUrl && assetSha256),
           checkedAtMs: Date.now(),
           checking: false,
           error: '',
@@ -357,6 +476,12 @@ function createUpdateCommands(context) {
     async app_update_download(_args, event) {
       if (!state.assetDownloadUrl) {
         throw new Error('未找到适用于当前系统的安装包链接，请前往 Release 页面手动下载。');
+      }
+      if (!isTrustedReleaseDownloadUrl(state.assetDownloadUrl)) {
+        throw new Error('安装包下载域名不受信任，已中止自动下载，请前往 GitHub 发布页手动下载。');
+      }
+      if (!state.assetSha256) {
+        throw new Error('该版本安装包缺少 SHA-256 校验信息，为安全起见已取消自动下载与安装，请前往 GitHub 发布页手动核验下载。');
       }
       if (state.downloading) {
         return { ...state };
@@ -414,6 +539,7 @@ function createUpdateCommands(context) {
 
             const reader = response.body.getReader();
             const fileStream = fs.createWriteStream(tmpPath);
+            const hasher = crypto.createHash('sha256');
 
             try {
               while (true) {
@@ -421,9 +547,11 @@ function createUpdateCommands(context) {
                 const { done, value } = await reader.read();
                 if (done) break;
                 if (value) {
-                  transferred += value.byteLength;
-                  speedWindowBytes += value.byteLength;
-                  if (!fileStream.write(Buffer.from(value))) {
+                  const chunkBuf = Buffer.from(value);
+                  hasher.update(chunkBuf);
+                  transferred += chunkBuf.byteLength;
+                  speedWindowBytes += chunkBuf.byteLength;
+                  if (!fileStream.write(chunkBuf)) {
                     await new Promise((resolve) => fileStream.once('drain', resolve));
                   }
                   const nowMs = Date.now();
@@ -451,9 +579,25 @@ function createUpdateCommands(context) {
               throw err;
             }
 
+            if (state.assetSize > 0 && transferred !== state.assetSize) {
+              await fsp.rm(tmpPath, { force: true }).catch(() => {});
+              throw new Error(`安装包大小校验失败（期望 ${state.assetSize} 字节，实际 ${transferred} 字节），已删除临时文件。`);
+            }
+            const actualSha256 = hasher.digest('hex');
+            if (actualSha256 !== state.assetSha256) {
+              await fsp.rm(tmpPath, { force: true }).catch(() => {});
+              const hashError = new Error('安装包 SHA-256 校验失败，文件可能已损坏或被篡改，已删除临时文件并中止安装。');
+              hashError.nonRetryable = true;
+              throw hashError;
+            }
+
             lastDownloadErr = null;
             break;
           } catch (err) {
+            if (err?.nonRetryable) {
+              lastDownloadErr = err;
+              break;
+            }
             lastDownloadErr = err?.name === 'AbortError'
               ? new Error('下载安装包超时卡顿（25 秒无响应），请检查网络或代理后重试。')
               : err;
@@ -524,6 +668,15 @@ function createUpdateCommands(context) {
       if (!state.downloadedPath) {
         throw new Error('安装包尚未下载。');
       }
+      if (!state.assetSha256) {
+        throw new Error('缺少安装包 SHA-256 校验信息，已中止安装。');
+      }
+      const actualSha256 = await hashFileSha256(state.downloadedPath);
+      if (actualSha256 !== state.assetSha256) {
+        await fsp.rm(state.downloadedPath, { force: true }).catch(() => {});
+        state = { ...state, downloaded: false, downloadedPath: '', canInstall: false };
+        throw new Error('安装包 SHA-256 校验失败，文件可能已被修改或损坏，已中止安装。');
+      }
       const isWindowsPackagedExe = process.platform === 'win32'
         && Boolean(app?.isPackaged)
         && state.downloadedPath.toLowerCase().endsWith('.exe');
@@ -552,7 +705,9 @@ function createUpdateCommands(context) {
 
     async app_update_open_release_page() {
       const electronShell = getShell();
-      const targetUrl = state.releaseUrl || defaultReleasesPageUrl();
+      const targetUrl = isTrustedReleasePageUrl(state.releaseUrl)
+        ? state.releaseUrl
+        : defaultReleasesPageUrl();
       if (electronShell?.openExternal) {
         await electronShell.openExternal(targetUrl);
       }
@@ -562,13 +717,19 @@ function createUpdateCommands(context) {
 }
 
 module.exports = {
+  TRUSTED_RELEASE_DOWNLOAD_HOSTS,
   buildWindowsNsisUpgradeArgs,
   cleanVersion,
   cleanupPendingInstaller,
   compareVersions,
   createUpdateCommands,
   getAutoUpdateSupport,
+  hashFileSha256,
+  isTrustedReleaseDownloadUrl,
+  isTrustedReleasePageUrl,
   launchWindowsNsisInstaller,
+  parseSha256Digest,
+  parseSha256SumsText,
   recordPendingInstallerCleanup,
   selectPlatformReleaseAsset,
 };

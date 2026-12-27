@@ -62,6 +62,7 @@ import {
   type SendToAgentEventDetail,
 } from '../../app/appEvents';
 import AgentWorkspaceView from './AgentWorkspaceView';
+import LibraryConfirmDialog from '../literature/components/LibraryConfirmDialog';
 import { buildAttachmentFromPath, buildScreenshotAttachmentFromPath } from '../reader/documentReaderShared';
 import { captureSystemScreenshot, selectChatAttachmentPaths } from '../../services/desktop';
 import { mergeUniqueAgentAttachments } from './agentAttachmentUtils';
@@ -209,8 +210,15 @@ function AgentWorkspace() {
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
   const runningSessionIdsRef = useRef(runningSessionIds);
   const activeSessionIdRef = useRef(activeSessionId);
+  const activeRunTokenBySessionRef = useRef<Map<string, { token: string; messageId: string }>>(new Map());
+  const cancelledRunTokensRef = useRef<Set<string>>(new Set());
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
+  const [confirmClearHistoryOpen, setConfirmClearHistoryOpen] = useState(false);
+  const [pendingDeleteApply, setPendingDeleteApply] = useState<{
+    options?: { applyCategories?: boolean; applyTags?: boolean };
+    deleteCount: number;
+  } | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const historySidebarRef = useRef<HTMLElement | null>(null);
   const conversationPanelRef = useRef<HTMLElement | null>(null);
@@ -615,9 +623,14 @@ function AgentWorkspace() {
     );
   };
 
+  const isPlanDeleteItem = (item: LibraryAgentPlan['items'][number]) =>
+    item.tool === 'delete-category' || Boolean(item.deleteCategoryId || item.deleteCategoryName);
+
   const setNextPlan = (nextPlan: LibraryAgentPlan) => {
     setPlan(nextPlan);
-    setApprovedItemIds(new Set(nextPlan.items.map((item) => item.id)));
+    setApprovedItemIds(
+      new Set(nextPlan.items.filter((item) => !isPlanDeleteItem(item)).map((item) => item.id)),
+    );
     setStatusMessage(nextPlan.description);
   };
 
@@ -777,6 +790,9 @@ function AgentWorkspace() {
       : selectedPapersSnapshot;
     const startedAt = performance.now();
     const assistantMessageId = newMessageId();
+    const runToken = `${sessionId}:${Date.now()}:${Math.random().toString(16).slice(2, 6)}`;
+    activeRunTokenBySessionRef.current.set(sessionId, { token: runToken, messageId: assistantMessageId });
+    const isCancelled = () => cancelledRunTokensRef.current.has(runToken);
     const paperCount = selectedPapersSnapshot.length;
     const historyMessages = buildConversationHistory();
     const attachmentsSnapshot = [...agentAttachments];
@@ -848,14 +864,17 @@ function AgentWorkspace() {
     };
     const agentStreamHandlers: LibraryAgentStreamHandlers = {
       onDelta: (_delta, fullText) => {
+        if (isCancelled()) return;
         streamedAgentAnswer = fullText;
         scheduleStreamedAgentMessageCommit();
       },
       onThinkingDelta: (_delta, fullText) => {
+        if (isCancelled()) return;
         streamedAgentThinking = fullText;
         scheduleStreamedAgentMessageCommit();
       },
       onError: (message) => {
+        if (isCancelled()) return;
         if (isTargetSessionActive()) {
           setStatusMessage(message);
         }
@@ -921,6 +940,7 @@ function AgentWorkspace() {
         ragEnabled: agentRagEnabled,
       });
       const durationMs = Math.round(performance.now() - startedAt);
+      if (isCancelled()) return;
 
       if (result.kind === 'answer') {
         updateSessionMessage(sessionId, assistantMessageId, (message) => ({
@@ -1033,8 +1053,10 @@ function AgentWorkspace() {
         setStatusMessage(nextPlan.description);
       }
     } catch (nextError) {
+      if (isCancelled()) return;
       const message = nextError instanceof Error ? nextError.message : l('生成 Agent 计划失败', 'Failed to generate Agent plan');
       const durationMs = Math.round(performance.now() - startedAt);
+      if (isCancelled()) return;
 
       updateSessionMessage(sessionId, assistantMessageId, (chatMessage) => ({
         ...chatMessage,
@@ -1062,16 +1084,38 @@ function AgentWorkspace() {
         window.clearTimeout(streamCommitTimer);
       }
 
-      commitStreamedAgentMessage();
-      setAgentSessionRunning(sessionId, false);
+      if (activeRunTokenBySessionRef.current.get(sessionId)?.token === runToken) {
+        activeRunTokenBySessionRef.current.delete(sessionId);
+      }
+      if (!isCancelled()) {
+        commitStreamedAgentMessage();
+        setAgentSessionRunning(sessionId, false);
+      }
     }
+  };
+
+  const handleStopAgent = () => {
+    const activeRun = activeRunTokenBySessionRef.current.get(activeSessionId);
+    if (!activeRun) return;
+    cancelledRunTokensRef.current.add(activeRun.token);
+    activeRunTokenBySessionRef.current.delete(activeSessionId);
+    setAgentSessionRunning(activeSessionId, false);
+    updateSessionMessage(activeSessionId, activeRun.messageId, (message) => ({
+      ...message,
+      content:
+        message.content === l('Agent 正在回复...', 'Agent is replying...')
+          ? l('已停止生成。', 'Generation stopped.')
+          : message.content,
+      meta: l('已停止生成', 'Stopped'),
+    }));
+    setStatusMessage(l('已停止 Buddy 生成。', 'Stopped Buddy generation.'));
   };
 
   const submitPrompt = (value: string) => {
     void runAgent(value);
   };
 
-  const applyPlan = async (options?: { applyCategories?: boolean; applyTags?: boolean }) => {
+  const executeApplyPlan = async (options?: { applyCategories?: boolean; applyTags?: boolean }) => {
     if (applyingPlan) {
       return;
     }
@@ -1402,7 +1446,29 @@ function AgentWorkspace() {
     setStatusMessage(l('已删除 Agent 历史对话。', 'Deleted the Agent chat history item.'));
   };
 
+  const applyPlan = async (options?: { applyCategories?: boolean; applyTags?: boolean }) => {
+    if (applyingPlan) {
+      return;
+    }
+    if (!plan || approvedItemIds.size === 0) {
+      setError(l('没有可执行的计划项。', 'There are no executable plan items.'));
+      return;
+    }
+    const deleteCount = plan.items.filter(
+      (item) => approvedItemIds.has(item.id) && isPlanDeleteItem(item),
+    ).length;
+    if (deleteCount > 0) {
+      setPendingDeleteApply({ options, deleteCount });
+      return;
+    }
+    await executeApplyPlan(options);
+  };
+
   const handleClearAgentHistory = () => {
+    setConfirmClearHistoryOpen(true);
+  };
+
+  const clearAgentHistoryAfterConfirm = () => {
     const nextSessionId = newAgentSessionId();
     const nextMessages = [createLocalizedWelcomeMessage()];
 
@@ -1416,6 +1482,7 @@ function AgentWorkspace() {
     setAgentRagEnabled(true);
     setSelectedAgentPresetId((current) => current ?? agentModelPresets[0]?.id ?? null);
     setHistorySessions([]);
+    setConfirmClearHistoryOpen(false);
     setStatusMessage(l('已清空 Agent 历史记录。', 'Cleared Agent history.'));
   };
 
@@ -1428,6 +1495,7 @@ function AgentWorkspace() {
     }).format(timestamp);
 
   return (
+    <>
     <AgentWorkspaceView
       activeSessionId={activeSessionId}
       activeSessionRunning={activeSessionRunning}
@@ -1499,6 +1567,7 @@ function AgentWorkspace() {
         void handleSelectAgentAttachments('image');
       }}
       onSubmitPrompt={submitPrompt}
+      onStopAgent={handleStopAgent}
       onToggleAgentRag={handleToggleAgentRag}
       onTogglePaper={togglePaper}
       onUseFullLibraryRag={handleUseFullLibraryRag}
@@ -1516,9 +1585,41 @@ function AgentWorkspace() {
       selectedPapers={selectedPapers}
       selectedTags={selectedTags}
       screenshotLoading={capturingScreenshot}
+      statusMessage={statusMessage}
+      onDismissStatusMessage={() => setStatusMessage('')}
       setStatusMessage={setStatusMessage}
       sortedHistorySessions={sortedHistorySessions}
     />
+    <LibraryConfirmDialog
+      open={confirmClearHistoryOpen}
+      title={l('清空全部 Buddy 对话历史？', 'Clear all Buddy chat history?')}
+      description={l('此操作只清空对话历史，不会删除文库文献。', 'This clears chat history only and keeps your library papers.')}
+      confirmLabel={l('清空', 'Clear')}
+      cancelLabel={l('取消', 'Cancel')}
+      danger
+      allowDontAskAgain={false}
+      onClose={() => setConfirmClearHistoryOpen(false)}
+      onConfirm={() => clearAgentHistoryAfterConfirm()}
+    />
+    <LibraryConfirmDialog
+      open={pendingDeleteApply !== null}
+      title={l(
+        `确认执行包含 ${pendingDeleteApply?.deleteCount ?? 0} 项删除分类的计划？`,
+        `Apply plan with ${pendingDeleteApply?.deleteCount ?? 0} category deletion(s)?`,
+      )}
+      description={l('将同时执行已勾选的删除分类操作。不会删除本地 PDF 文件。', 'Checked category deletions will run now. Local PDF files are kept.')}
+      confirmLabel={l('确认应用', 'Apply Plan')}
+      cancelLabel={l('取消', 'Cancel')}
+      danger
+      allowDontAskAgain={false}
+      onClose={() => setPendingDeleteApply(null)}
+      onConfirm={() => {
+        const pending = pendingDeleteApply;
+        setPendingDeleteApply(null);
+        void executeApplyPlan(pending?.options);
+      }}
+    />
+    </>
   );
 }
 

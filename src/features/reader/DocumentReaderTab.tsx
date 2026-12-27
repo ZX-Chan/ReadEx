@@ -205,9 +205,11 @@ import { buildReaderAssistantSidebarProps } from './readerAssistantSidebarProps'
 import { formatReaderDocumentSource } from './readerWorkspaceShared';
 import {
   buildQaSourceBlockIndex,
+  findBuddyMatchesForPdfSelection,
   matchPdfTextSpansForQaTarget,
   resolveQaPassageToSourceTarget,
   type QaPassageHoverPayload,
+  type QaPinnedLinkTarget,
   type QaSourceHoverTarget,
 } from './qaSourceLinkage';
 
@@ -397,6 +399,7 @@ function DocumentReaderTab({
   const pdfScrollPositionsRef = useRef<Record<string, PdfScrollPosition>>({});
   const pdfReadingHeatmapsRef = useRef<Record<string, PdfReadingHeatmap>>({});
   const currentPdfPageRef = useRef<number>(1);
+  const [currentPdfPage, setCurrentPdfPage] = useState(1);
   const [jumpToPageSignal, setJumpToPageSignal] = useState<{ pageIndex: number; nonce: number } | null>(null);
   const [pinningMessageId, setPinningMessageId] = useState<string | null>(null);
   const [readerLens, setReaderLens] = useState<ReaderLensKey>('default');
@@ -406,7 +409,13 @@ function DocumentReaderTab({
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
   const [hoveredBlockId, setHoveredBlockId] = useState<string | null>(null);
   const [aiHoveredTarget, setAiHoveredTarget] = useState<QaSourceHoverTarget | null>(null);
+  const [aiPinnedTarget, setAiPinnedTarget] = useState<QaPinnedLinkTarget | null>(null);
   const [aiLinkedJumpSignal, setAiLinkedJumpSignal] = useState(0);
+  const [buddyLocateSignal, setBuddyLocateSignal] = useState<{
+    messageId: string;
+    anchorKey?: string;
+    nonce: number;
+  } | null>(null);
   const [activePdfHighlight, setActivePdfHighlight] = useState<PdfHighlightTarget | null>(null);
   const [pdfHighlightSignal, setPdfHighlightSignal] = useState(0);
   const [blockScrollSignal, setBlockScrollSignal] = useState(0);
@@ -501,7 +510,7 @@ function DocumentReaderTab({
     isModelPresetConfigured(translationModelPreset);
   const summaryConfigured = isModelPresetConfigured(summaryModelPreset);
   const qaConfigured = isModelPresetConfigured(activeQaPreset);
-  const aiConfigured = translationConfigured || summaryConfigured || qaConfigured;
+  const aiConfigured = summaryConfigured || qaConfigured;
   const screenshotBusy = capturingScreenshot;
   const {
     applySelectedExcerptTranslation,
@@ -638,7 +647,9 @@ function DocumentReaderTab({
     }
 
     pdfScrollPositionsRef.current = next;
-    currentPdfPageRef.current = Math.max(1, position.page || 1);
+    const nextPage = Math.max(1, position.page || 1);
+    currentPdfPageRef.current = nextPage;
+    setCurrentPdfPage((prev) => (prev === nextPage ? prev : nextPage));
     saveCurrentPaperHistory(next, pdfReadingHeatmapsRef.current);
   }, [saveCurrentPaperHistory]);
   const handlePdfReadingHeatmapChange = useCallback((heatmap: PdfReadingHeatmap) => {
@@ -744,11 +755,11 @@ function DocumentReaderTab({
 
   const activeBlockSummary = useMemo(() => {
     if (!activeBlock) {
-      return l('尚未选中结构块', 'No block selected yet');
+      return l(`第 ${currentPdfPage} 页`, `p.${currentPdfPage}`);
     }
 
-    return `P${activeBlock.pageIndex + 1} · ${activeBlock.type} · ${activeBlock.blockId}`;
-  }, [activeBlock, l]);
+    return `P${activeBlock.pageIndex + 1} · ${activeBlock.type}`;
+  }, [activeBlock, currentPdfPage, l]);
 
   const summaryBlockInputs = useMemo<SummaryBlockInput[]>(
     () => buildSummaryBlockInputs(flatBlocks),
@@ -3297,6 +3308,8 @@ function DocumentReaderTab({
           : 'normalized-1000',
         bboxPageSize: hasExactBbox ? resolvedPinPageSize : undefined,
         note: distilledNote,
+        sourceMessageId: message.id,
+        sourceSessionId: session?.id,
         quote:
           quoteWithBbox?.textContent?.slice(0, 320) ||
           quoteWithBbox?.summary ||
@@ -3465,11 +3478,22 @@ function DocumentReaderTab({
 
       if (!targetBlock) {
         if (citation.pageIndex !== null && citation.pageIndex !== undefined) {
-          handleJumpToPdfPage(citation.pageIndex + 1);
+          const pageNumber = citation.pageIndex + 1;
+          setAiHoveredTarget(null);
+          setAiPinnedTarget({
+            blockIds: [],
+            pageNumber,
+            excerptText: citation.previewText?.trim() || undefined,
+            matchKind: 'citation',
+            label: `[${citation.label}]`,
+          });
+          setWorkspaceStage('reading');
+          handleJumpToPdfPage(pageNumber);
+          setAiLinkedJumpSignal((current) => current + 1);
           setStatusMessage(
             lRef.current(
-              `已跳转到第 ${citation.pageIndex + 1} 页`,
-              `Jumped to p.${citation.pageIndex + 1}`,
+              `已定位到引用 [${citation.label}] · 第 ${pageNumber} 页`,
+              `Focused citation [${citation.label}] · p.${pageNumber}`,
             ),
           );
           return;
@@ -3483,6 +3507,14 @@ function DocumentReaderTab({
         return;
       }
 
+      setAiHoveredTarget(null);
+      setAiPinnedTarget({
+        blockIds: [targetBlock.blockId],
+        pageNumber: targetBlock.pageIndex + 1,
+        excerptText: citation.previewText?.trim() || undefined,
+        matchKind: 'citation',
+        label: `[${citation.label}]`,
+      });
       setWorkspaceStage('reading');
       setAssistantActivePanel('chat');
       activateBlock(
@@ -3501,9 +3533,16 @@ function DocumentReaderTab({
     [blockTranslations, flatBlocks],
   );
 
+  const activeAiLinkTarget = aiHoveredTarget ?? aiPinnedTarget;
+  const activeAiLinkMode: 'hover' | 'pinned' | null = aiHoveredTarget
+    ? 'hover'
+    : aiPinnedTarget
+      ? 'pinned'
+      : null;
+
   const aiLinkedBlockIds = useMemo(
-    () => aiHoveredTarget?.blockIds ?? [],
-    [aiHoveredTarget],
+    () => activeAiLinkTarget?.blockIds ?? [],
+    [activeAiLinkTarget],
   );
 
   const handleQaPassageHover = useCallback(
@@ -3539,7 +3578,7 @@ function DocumentReaderTab({
     [flatBlocks, qaSourceBlockIndex],
   );
 
-  const handleQaPassageDoubleClick = useCallback(
+  const handleQaPassagePin = useCallback(
     (payload: QaPassageHoverPayload) => {
       const resolved = resolveQaPassageToSourceTarget({
         payload,
@@ -3551,7 +3590,14 @@ function DocumentReaderTab({
         return;
       }
 
-      setAiHoveredTarget(resolved);
+      const pinned: QaPinnedLinkTarget = {
+        ...resolved,
+        messageId: payload.messageId,
+        anchorKey: payload.anchorKey ?? payload.sourceAnchors?.[0]?.anchorKey,
+        label: payload.label ?? (resolved.pageNumber ? `p.${resolved.pageNumber}` : undefined),
+      };
+      setAiHoveredTarget(null);
+      setAiPinnedTarget(pinned);
 
       if (resolved.blockIds.length > 0) {
         const targetBlock = flatBlocks.find((block) => block.blockId === resolved.blockIds[0]);
@@ -3560,8 +3606,8 @@ function DocumentReaderTab({
           activateBlock(
             targetBlock,
             lRef.current(
-              `已定位到对应原文 · 第 ${targetBlock.pageIndex + 1} 页`,
-              `Jumped to source · p.${targetBlock.pageIndex + 1}`,
+              `已锁定到对应原文 · 第 ${targetBlock.pageIndex + 1} 页`,
+              `Pinned to source · p.${targetBlock.pageIndex + 1}`,
             ),
           );
           return;
@@ -3573,8 +3619,8 @@ function DocumentReaderTab({
         handleJumpToPdfPage(resolved.pageNumber);
         setStatusMessage(
           lRef.current(
-            `已跳转到第 ${resolved.pageNumber} 页对应位置`,
-            `Jumped to p.${resolved.pageNumber}`,
+            `已锁定到第 ${resolved.pageNumber} 页对应位置`,
+            `Pinned to p.${resolved.pageNumber}`,
           ),
         );
       }
@@ -3583,9 +3629,106 @@ function DocumentReaderTab({
     [activateBlock, flatBlocks, handleJumpToPdfPage, qaSourceBlockIndex],
   );
 
+  const handleQaPassageDoubleClick = handleQaPassagePin;
+
+  const handleQuoteAttachmentClick = useCallback(
+    (attachment: DocumentChatAttachment, messageId?: string) => {
+      const pageNumber = attachment.pdfLocation?.pageNumber;
+      if (!pageNumber || pageNumber < 1) return;
+      const excerpt = (attachment.textContent || attachment.summary || '').trim();
+      setAiHoveredTarget(null);
+      setAiPinnedTarget({
+        blockIds: [],
+        pageNumber,
+        excerptText: excerpt || undefined,
+        matchKind: 'quote',
+        messageId,
+        label: attachment.name || `p.${pageNumber}`,
+      });
+      if (attachment.pdfLocation?.bbox) {
+        setActivePdfHighlight({
+          blockId: `quote:${attachment.id}`,
+          pageIndex: Math.max(0, pageNumber - 1),
+          bbox: attachment.pdfLocation.bbox,
+          bboxCoordinateSystem: attachment.pdfLocation.bboxCoordinateSystem,
+          bboxPageSize: attachment.pdfLocation.bboxPageSize,
+        });
+        setPdfHighlightSignal((current) => current + 1);
+      }
+      setWorkspaceStage('reading');
+      handleJumpToPdfPage(pageNumber);
+      setAiLinkedJumpSignal((current) => current + 1);
+    },
+    [handleJumpToPdfPage],
+  );
+
+  const handleLocateBuddyMessage = useCallback(
+    (messageId?: string, sessionId?: string, anchorKey?: string) => {
+      if (sessionId && sessionId !== selectedQaSessionId && qaSessions.some((s) => s.id === sessionId)) {
+        setSelectedQaSessionId(sessionId);
+      }
+      const targetMessageId =
+        messageId ??
+        aiPinnedTarget?.messageId ??
+        [...qaMessages].reverse().find((m) => m.role === 'assistant')?.id;
+      if (!targetMessageId) return;
+      setAssistantActivePanel('chat');
+      setBuddyLocateSignal({
+        messageId: targetMessageId,
+        anchorKey: anchorKey ?? (messageId ? undefined : aiPinnedTarget?.anchorKey),
+        nonce: Date.now(),
+      });
+    },
+    [aiPinnedTarget, qaMessages, qaSessions, selectedQaSessionId],
+  );
+
+  const handleClearAiPinnedTarget = useCallback(() => {
+    setAiPinnedTarget(null);
+    setAiHoveredTarget(null);
+  }, []);
+
+  const selectedExcerptBuddyMatch = useMemo(
+    () =>
+      selectedExcerpt
+        ? findBuddyMatchesForPdfSelection(
+            qaMessages,
+            selectedExcerpt.pdfLocation?.pageNumber,
+            selectedExcerpt.text,
+          )
+        : null,
+    [qaMessages, selectedExcerpt],
+  );
+
   useEffect(() => {
     setAiHoveredTarget(null);
+    setAiPinnedTarget(null);
   }, [mineruPath, pdfPath, selectedQaSessionId]);
+
+  useEffect(() => {
+    setCurrentPdfPage(1);
+  }, [pdfPath]);
+
+  useEffect(() => {
+    if (!aiPinnedTarget || !isActive) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable ||
+          target.closest('[role="dialog"]'))
+      ) {
+        return;
+      }
+      setAiPinnedTarget(null);
+      setAiHoveredTarget(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isActive, aiPinnedTarget]);
 
   const handleSelectQaAttachments = useCallback(
     async (kind: 'image' | 'file') => {
@@ -4348,6 +4491,9 @@ function DocumentReaderTab({
         statusMessage,
         hasBlocks: Boolean(pdfSource) || flatBlocks.length > 0,
         aiConfigured,
+        summaryConfigured,
+        qaConfigured,
+        selectionTranslationConfigured,
         notes,
         activeNoteId,
         notePaperCandidates,
@@ -4405,6 +4551,13 @@ function DocumentReaderTab({
         onCitationClick: handleSelectQaCitation,
         onQaPassageHover: handleQaPassageHover,
         onQaPassageDoubleClick: handleQaPassageDoubleClick,
+        onQaPassagePin: handleQaPassagePin,
+        onQuoteAttachmentClick: handleQuoteAttachmentClick,
+        onClearAiPinnedTarget: handleClearAiPinnedTarget,
+        currentPdfPage,
+        activePinnedAnchorKey: aiPinnedTarget?.anchorKey ?? null,
+        activePinnedMessageId: aiPinnedTarget?.messageId ?? null,
+        buddyLocateSignal,
         onCreateStandaloneNote: handleCreateStandaloneNote,
         onSelectNote: handleSelectNote,
         onUpdateNote: (noteId, patch, options) => {
@@ -4446,6 +4599,9 @@ function DocumentReaderTab({
     [
       activeNoteId,
       aiConfigured,
+      summaryConfigured,
+      qaConfigured,
+      selectionTranslationConfigured,
       assistantActivePanel,
       currentDocument,
       currentJsonName,
@@ -4481,6 +4637,13 @@ function DocumentReaderTab({
       handleSelectQaCitation,
       handleQaPassageHover,
       handleQaPassageDoubleClick,
+      handleQaPassagePin,
+      handleQuoteAttachmentClick,
+      handleClearAiPinnedTarget,
+      currentPdfPage,
+      aiPinnedTarget?.anchorKey,
+      aiPinnedTarget?.messageId,
+      buddyLocateSignal,
       handleSelectQaSession,
       handleSubmitQa,
       handleEditUserMessage,
@@ -4752,8 +4915,29 @@ function DocumentReaderTab({
         activeBlockId={activeBlockId}
         hoveredBlockId={hoveredBlockId}
         aiLinkedBlockIds={aiLinkedBlockIds}
-        aiLinkedHoverTarget={aiHoveredTarget}
+        aiLinkedHoverTarget={activeAiLinkTarget}
+        aiLinkMode={activeAiLinkMode}
+        aiPinnedLabel={aiPinnedTarget?.label}
+        aiPinnedMessageId={aiPinnedTarget?.messageId}
         aiLinkedJumpSignal={aiLinkedJumpSignal}
+        onClearAiPinnedTarget={handleClearAiPinnedTarget}
+        onJumpBackToBuddy={handleLocateBuddyMessage}
+        currentPdfPage={currentPdfPage}
+        activePinnedAnchorKey={aiPinnedTarget?.anchorKey ?? null}
+        activePinnedMessageId={aiPinnedTarget?.messageId ?? null}
+        buddyLocateSignal={buddyLocateSignal}
+        onQaPassagePin={handleQaPassagePin}
+        onQuoteAttachmentClick={handleQuoteAttachmentClick}
+        onLocateSelectionInBuddy={
+          selectedExcerptBuddyMatch
+            ? () =>
+                handleLocateBuddyMessage(
+                  selectedExcerptBuddyMatch.messageId,
+                  undefined,
+                  selectedExcerptBuddyMatch.anchorKey,
+                )
+            : undefined
+        }
         activePdfHighlight={activePdfHighlight}
         pdfHighlightSignal={pdfHighlightSignal}
         blockScrollSignal={blockScrollSignal}
@@ -4841,6 +5025,9 @@ function DocumentReaderTab({
         onClearSelectedExcerpt={handleClearSelectedExcerpt}
         onPdfAnnotationSaveSuccess={handlePdfAnnotationSaveSuccess}
         aiConfigured={aiConfigured}
+        summaryConfigured={summaryConfigured}
+        qaConfigured={qaConfigured}
+        selectionTranslationConfigured={selectionTranslationConfigured}
         assistantDetached={assistantDetached}
         leftSidebarCollapsed={false}
         onToggleLeftSidebar={() => undefined}

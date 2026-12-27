@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Pencil, Trash2, X } from 'lucide-react';
+import { MessageSquareText, Pencil, Trash2, X } from 'lucide-react';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import type { PaperAnnotation } from '../../types/reader';
 import { MarkdownPreview } from '../reader/assistantSidebarPrimitives';
@@ -11,6 +11,7 @@ interface PdfAnnotationPopoverProps {
   onSave: (annotationId: string, nextNote: string) => void;
   onDelete: (annotationId: string) => void;
   onClose: () => void;
+  onJumpToBuddyMessage?: (messageId: string, sessionId?: string) => void;
 }
 
 function computeInitialPopoverPosition(
@@ -53,6 +54,7 @@ export function PdfAnnotationPopover({
   onSave,
   onDelete,
   onClose,
+  onJumpToBuddyMessage,
 }: PdfAnnotationPopoverProps) {
   const l = useLocaleText();
   const isSimpleMark =
@@ -176,21 +178,32 @@ export function PdfAnnotationPopover({
       ref={cardRef}
       onPointerDown={handleCardPointerDown}
       style={{ left: pos.x, top: pos.y }}
-      className="pq-popover-in fixed z-[10000] w-[min(460px,calc(100vw-24px))] select-none rounded-[10px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-3 text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
+      className="pq-popover-in fixed z-[10000] w-[min(460px,calc(100vw-24px))] select-none rounded-[var(--pq-radius-lg)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-3 text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-[var(--pq-text)]">
-          <span className="inline-flex h-4 items-center rounded-[4px] bg-[var(--pq-accent-soft)] px-1.5 text-[10.5px] font-semibold text-[var(--pq-accent)]">
+        <div className="flex min-w-0 items-center gap-1.5 text-pq-sm font-medium text-[var(--pq-text)]">
+          <span className="inline-flex h-4 items-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-1.5 text-pq-xs font-semibold text-[var(--pq-accent)]">
             p.{pageNumber}
           </span>
           <span className="truncate">{headerLabel}</span>
         </div>
         <div className="flex items-center gap-1">
+          {annotation.sourceMessageId && onJumpToBuddyMessage ? (
+            <button
+              type="button"
+              onClick={() => onJumpToBuddyMessage(annotation.sourceMessageId!, annotation.sourceSessionId)}
+              className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-1.5 text-pq-xs font-medium text-[var(--pq-accent)] transition-colors hover:bg-[var(--pq-accent-bg)]"
+              title={l('回到生成此批注的原对话', 'Jump to source Buddy reply')}
+            >
+              <MessageSquareText className="h-3 w-3" strokeWidth={1.8} />
+              <span>{l('原对话', 'Reply')}</span>
+            </button>
+          ) : null}
           {!editing ? (
             <button
               type="button"
               onClick={() => setEditing(true)}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
               title={l('编辑', 'Edit')}
               aria-label={l('编辑', 'Edit')}
             >
@@ -203,7 +216,7 @@ export function PdfAnnotationPopover({
               onDelete(annotation.id);
               onClose();
             }}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-danger)]"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-danger)]"
             title={l('删除批注', 'Delete annotation')}
             aria-label={l('删除批注', 'Delete annotation')}
           >
@@ -215,7 +228,7 @@ export function PdfAnnotationPopover({
               commitIfChanged();
               onClose();
             }}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
             aria-label={l('关闭', 'Close')}
           >
             <X className="h-3.5 w-3.5" strokeWidth={2} />
@@ -224,7 +237,7 @@ export function PdfAnnotationPopover({
       </div>
 
       {quotePreview ? (
-        <div className="mt-2 line-clamp-2 border-l-2 border-[var(--pq-accent-border)] pl-2 text-[11.5px] leading-[1.5] text-[var(--pq-text-muted)]">
+        <div className="mt-2 line-clamp-2 border-l-2 border-[var(--pq-accent-border)] pl-2 text-pq-sm leading-[1.5] text-[var(--pq-text-muted)]">
           {quotePreview}
         </div>
       ) : null}
@@ -247,8 +260,8 @@ export function PdfAnnotationPopover({
             placeholder={isSimpleMark ? l('添加短注…', 'Add a short note…') : l('写下疑惑与要点…', 'Write your doubts & takeaways…')}
             className={
               isSimpleMark
-                ? 'mt-2 min-h-[88px] w-full resize-y select-text rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3 py-2 text-[13px] leading-[1.6] text-[var(--pq-text)] outline-none focus:border-[var(--pq-border-strong)]'
-                : 'mt-2 min-h-[168px] w-full resize-y select-text rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3 py-2 text-[13px] leading-[1.6] text-[var(--pq-text)] outline-none focus:border-[var(--pq-border-strong)]'
+                ? 'mt-2 min-h-[88px] w-full resize-y select-text rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3 py-2 text-pq-base leading-[1.6] text-[var(--pq-text)] outline-none focus:border-[var(--pq-border-strong)]'
+                : 'mt-2 min-h-[168px] w-full resize-y select-text rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-3 py-2 text-pq-base leading-[1.6] text-[var(--pq-text)] outline-none focus:border-[var(--pq-border-strong)]'
             }
           />
 
@@ -259,7 +272,7 @@ export function PdfAnnotationPopover({
                 commitIfChanged();
                 setEditing(false);
               }}
-              className="inline-flex h-6 items-center rounded-[5px] bg-[var(--pq-accent)] px-2.5 text-[11.5px] font-medium text-[var(--pq-accent-text)] transition-opacity hover:opacity-90"
+              className="inline-flex h-6 items-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] px-2.5 text-pq-sm font-medium text-[var(--pq-accent-text)] transition-opacity hover:opacity-90"
             >
               {l('完成', 'Done')}
             </button>
@@ -269,18 +282,18 @@ export function PdfAnnotationPopover({
         <div
           data-annotation-preview="true"
           onDoubleClick={() => setEditing(true)}
-          className="mt-2 max-h-[320px] min-h-[64px] overflow-y-auto select-text rounded-[6px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-3 py-2.5"
+          className="mt-2 max-h-[320px] min-h-[64px] overflow-y-auto select-text rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-3 py-2.5"
         >
           <MarkdownPreview
             content={draft}
-            className="space-y-1.5 text-[13px] leading-[1.6] text-[var(--pq-text)] [&_p]:my-1 [&_p]:leading-[1.6] [&_.katex-display]:my-2"
+            className="space-y-1.5 text-pq-base leading-[1.6] text-[var(--pq-text)] [&_p]:my-1 [&_p]:leading-[1.6] [&_.katex-display]:my-2"
           />
         </div>
       ) : (
         <button
           type="button"
           onClick={() => setEditing(true)}
-          className="mt-2 flex w-full items-center justify-start rounded-[6px] border border-dashed border-[var(--pq-border)] bg-transparent px-3 py-2 text-[12px] text-[var(--pq-text-faint)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text-muted)]"
+          className="mt-2 flex w-full items-center justify-start rounded-[var(--pq-radius-sm)] border border-dashed border-[var(--pq-border)] bg-transparent px-3 py-2 text-pq-sm text-[var(--pq-text-faint)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text-muted)]"
         >
           {l('添加短注…', 'Add a short note…')}
         </button>

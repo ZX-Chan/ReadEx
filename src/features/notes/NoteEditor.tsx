@@ -740,6 +740,8 @@ export function NoteEditor({
   const loadedNoteIdRef = useRef<string | null>(null);
   const appliedUpdatedAtRef = useRef<number | null>(note?.updatedAt ?? null);
   const dirtyRef = useRef(false);
+  const selfSavingNoteIdRef = useRef<string | null>(null);
+  const dirtySeqRef = useRef(0);
   const externalUpdateAvailableRef = useRef(false);
   const forceApplyIncomingRef = useRef(false);
   const lastSelectionRef = useRef<{ from: number; to: number } | null>(null);
@@ -830,7 +832,7 @@ export function NoteEditor({
       codeBlock: false,
       link: false,
       dropcursor: {
-        color: 'rgba(13, 148, 136, 0.72)',
+        color: 'var(--pq-accent)',
         width: 2,
       },
     }),
@@ -1450,6 +1452,7 @@ export function NoteEditor({
     const incomingHasUnappliedChanges =
       sameNote &&
       !forceApplyIncoming &&
+      selfSavingNoteIdRef.current !== noteId &&
       incomingUpdatedAt > appliedUpdatedAt &&
       localSignature !== incomingSignature;
 
@@ -1585,80 +1588,250 @@ export function NoteEditor({
   const save = useCallback(async () => {
     if (!note || saving) return;
 
+    const targetNoteId = note.id;
+    const startedSeq = dirtySeqRef.current;
     const tags = normalizeTagInput(tagText);
-    if (viewMode !== 'rich') {
-      const nextTitle = title.trim() || titleFromNoteContent(markdownDraft);
-      const wordCount = countMarkdownWords(markdownDraft);
+    const sourceId = editorSourceIdRef.current;
+    selfSavingNoteIdRef.current = targetNoteId;
+    try {
+      if (viewMode !== 'rich') {
+        const nextTitle = title.trim() || titleFromNoteContent(markdownDraft);
+        const wordCount = countMarkdownWords(markdownDraft);
+        const updatedNote = await onUpdate(
+          targetNoteId,
+          {
+            title: nextTitle,
+            color,
+            tags,
+            content: markdownDraft,
+            contentJson: null,
+            contentHtml: null,
+            contentText: markdownDraft,
+            wordCount,
+            linkedNoteTitles: extractWikiTitles(markdownDraft),
+            linkedPaperIds: [...new Set([...linkedPaperIds, ...extractPaperRefs(markdownDraft)])],
+            linkedPaperId: linkedPaperIds[0] ?? note.linkedPaperId ?? null,
+          },
+          { sourceId },
+        );
+        if (
+          lastDirtyPayloadRef.current?.noteId === targetNoteId &&
+          lastDirtyPayloadRef.current.seq === startedSeq
+        ) {
+          lastDirtyPayloadRef.current = null;
+          clearNoteEditorDraft(sourceId, targetNoteId);
+        }
+        if (loadedNoteIdRef.current === targetNoteId) {
+          appliedUpdatedAtRef.current = updatedNote?.updatedAt ?? note.updatedAt ?? Date.now();
+          savedMarkdownRef.current = markdownDraft;
+          savedMetaRef.current = { title: nextTitle, tagText, color };
+          setExternalUpdateState(false, targetNoteId);
+          setTitle(nextTitle);
+          setRevision((value) => value + 1);
+        }
+        return;
+      }
+
+      const snapshot = editor ? snapshotFromEditor(editor) : snapshotRef.current;
+      snapshotRef.current = snapshot;
+      const contentText = snapshot.contentText || collectText(snapshot.contentJson);
+      const nextTitle = title.trim() || titleFromNoteContent(contentText);
+      const contentAnchorIds = extractNoteAnchorIds(snapshot.contentJson);
+      const pendingAnchors = Array.from(pendingAnchorsRef.current.values()).filter((anchor) =>
+        contentAnchorIds.has(anchor.id),
+      );
+      const nextAnchors = mergeAnchors(note.anchors, pendingAnchors).filter((anchor) =>
+        contentAnchorIds.has(anchor.id),
+      );
+
       const updatedNote = await onUpdate(
-        note.id,
+        targetNoteId,
         {
           title: nextTitle,
+          color,
+          tags,
+          content: getEditorMarkdownSafe(editor) || contentText,
+          contentJson: snapshot.contentJson,
+          contentHtml: snapshot.contentHtml,
+          contentText,
+          wordCount: snapshot.wordCount,
+          anchors: nextAnchors,
+          pdfLocation: nextAnchors[0]?.pdfLocation ?? null,
+          linkedNoteTitles: extractWikiTitles(contentText),
+          linkedPaperIds: [...new Set([...linkedPaperIds, ...extractPaperRefs(contentText)])],
+          linkedPaperId: linkedPaperIds[0] ?? note.linkedPaperId ?? null,
+        },
+        { sourceId },
+      );
+
+      if (
+        lastDirtyPayloadRef.current?.noteId === targetNoteId &&
+        lastDirtyPayloadRef.current.seq === startedSeq
+      ) {
+        lastDirtyPayloadRef.current = null;
+        clearNoteEditorDraft(sourceId, targetNoteId);
+      }
+      if (loadedNoteIdRef.current === targetNoteId) {
+        for (const anchorId of Array.from(pendingAnchorsRef.current.keys())) {
+          if (!contentAnchorIds.has(anchorId)) pendingAnchorsRef.current.delete(anchorId);
+        }
+        appliedUpdatedAtRef.current = updatedNote?.updatedAt ?? note.updatedAt ?? Date.now();
+        savedMetaRef.current = { title: nextTitle, tagText, color };
+        setExternalUpdateState(false, targetNoteId);
+        lastSavedSignatureRef.current = signature({ title: nextTitle, tagText, color, snapshot });
+        setTitle(nextTitle);
+        setRevision((value) => value + 1);
+      }
+    } finally {
+      if (selfSavingNoteIdRef.current === targetNoteId) {
+        selfSavingNoteIdRef.current = null;
+      }
+    }
+  }, [color, editor, markdownDraft, note, onUpdate, saving, setExternalUpdateState, tagText, title, viewMode]);
+
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const saveRef = useRef(save);
+  const onUpdateRef = useRef(onUpdate);
+  const savingRef = useRef(saving);
+  const lastDirtyPayloadRef = useRef<{
+    noteId: string;
+    seq: number;
+    patch: Parameters<typeof onUpdate>[1];
+    sourceId: string;
+  } | null>(null);
+
+  saveRef.current = save;
+  onUpdateRef.current = onUpdate;
+  savingRef.current = saving;
+
+  const flushPendingAutoSave = useCallback((onlyIfNoteIdMismatch?: string | null) => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const pending = lastDirtyPayloadRef.current;
+    if (!pending) return;
+    if (onlyIfNoteIdMismatch !== undefined && pending.noteId === onlyIfNoteIdMismatch) {
+      return;
+    }
+    if (selfSavingNoteIdRef.current === pending.noteId) {
+      return;
+    }
+    lastDirtyPayloadRef.current = null;
+    void Promise.resolve(
+      onUpdateRef.current(pending.noteId, pending.patch, { sourceId: pending.sourceId }),
+    )
+      .then(() => {
+        clearNoteEditorDraft(pending.sourceId, pending.noteId);
+      })
+      .catch(() => {
+        // Leave local draft recovery intact on error
+      });
+  }, []);
+
+  useEffect(() => {
+    const activeId = note?.id ?? null;
+    if (lastDirtyPayloadRef.current && lastDirtyPayloadRef.current.noteId !== activeId) {
+      flushPendingAutoSave(activeId);
+    }
+  }, [flushPendingAutoSave, note?.id]);
+
+  useEffect(() => {
+    if (!note || !dirty) {
+      if (lastDirtyPayloadRef.current && lastDirtyPayloadRef.current.noteId === (note?.id ?? null)) {
+        lastDirtyPayloadRef.current = null;
+      }
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      return;
+    }
+    if (loadedNoteIdRef.current !== note.id) {
+      return;
+    }
+
+    const tags = normalizeTagInput(tagText);
+    const patch: Parameters<typeof onUpdate>[1] = viewMode !== 'rich'
+      ? {
+          title: title.trim() || titleFromNoteContent(markdownDraft),
           color,
           tags,
           content: markdownDraft,
           contentJson: null,
           contentHtml: null,
           contentText: markdownDraft,
-          wordCount,
+          wordCount: countMarkdownWords(markdownDraft),
           linkedNoteTitles: extractWikiTitles(markdownDraft),
           linkedPaperIds: [...new Set([...linkedPaperIds, ...extractPaperRefs(markdownDraft)])],
           linkedPaperId: linkedPaperIds[0] ?? note.linkedPaperId ?? null,
-        },
-        { sourceId: editorSourceIdRef.current },
-      );
-      appliedUpdatedAtRef.current = updatedNote?.updatedAt ?? note.updatedAt ?? Date.now();
-      savedMarkdownRef.current = markdownDraft;
-      savedMetaRef.current = { title: nextTitle, tagText, color };
-      setExternalUpdateState(false, note.id);
-      clearNoteEditorDraft(editorSourceIdRef.current, note.id);
-      setTitle(nextTitle);
-      setRevision((value) => value + 1);
+        }
+      : (() => {
+          const snapshot = snapshotRef.current;
+          const contentText = snapshot.contentText || collectText(snapshot.contentJson);
+          const contentAnchorIds = extractNoteAnchorIds(snapshot.contentJson);
+          const pendingAnchors = Array.from(pendingAnchorsRef.current.values()).filter((anchor) =>
+            contentAnchorIds.has(anchor.id),
+          );
+          const nextAnchors = mergeAnchors(note.anchors, pendingAnchors).filter((anchor) =>
+            contentAnchorIds.has(anchor.id),
+          );
+          return {
+            title: title.trim() || titleFromNoteContent(contentText),
+            color,
+            tags,
+            content: getEditorMarkdownSafe(editor) || contentText,
+            contentJson: snapshot.contentJson,
+            contentHtml: snapshot.contentHtml,
+            contentText,
+            wordCount: snapshot.wordCount,
+            anchors: nextAnchors,
+            pdfLocation: nextAnchors[0]?.pdfLocation ?? null,
+            linkedNoteTitles: extractWikiTitles(contentText),
+            linkedPaperIds: [...new Set([...linkedPaperIds, ...extractPaperRefs(contentText)])],
+            linkedPaperId: linkedPaperIds[0] ?? note.linkedPaperId ?? null,
+          };
+        })();
+
+    dirtySeqRef.current += 1;
+    lastDirtyPayloadRef.current = {
+      noteId: note.id,
+      seq: dirtySeqRef.current,
+      patch,
+      sourceId: editorSourceIdRef.current,
+    };
+
+    if (saving) {
       return;
     }
-
-    const snapshot = editor ? snapshotFromEditor(editor) : snapshotRef.current;
-    snapshotRef.current = snapshot;
-    const contentText = snapshot.contentText || collectText(snapshot.contentJson);
-    const nextTitle = title.trim() || titleFromNoteContent(contentText);
-    const contentAnchorIds = extractNoteAnchorIds(snapshot.contentJson);
-    const pendingAnchors = Array.from(pendingAnchorsRef.current.values()).filter((anchor) =>
-      contentAnchorIds.has(anchor.id),
-    );
-    const nextAnchors = mergeAnchors(note.anchors, pendingAnchors).filter((anchor) =>
-      contentAnchorIds.has(anchor.id),
-    );
-
-    const updatedNote = await onUpdate(
-      note.id,
-      {
-        title: nextTitle,
-        color,
-        tags,
-        content: getEditorMarkdownSafe(editor) || contentText,
-        contentJson: snapshot.contentJson,
-        contentHtml: snapshot.contentHtml,
-        contentText,
-        wordCount: snapshot.wordCount,
-        anchors: nextAnchors,
-        pdfLocation: nextAnchors[0]?.pdfLocation ?? null,
-        linkedNoteTitles: extractWikiTitles(contentText),
-        linkedPaperIds: [...new Set([...linkedPaperIds, ...extractPaperRefs(contentText)])],
-        linkedPaperId: linkedPaperIds[0] ?? note.linkedPaperId ?? null,
-      },
-      { sourceId: editorSourceIdRef.current },
-    );
-
-    for (const anchorId of Array.from(pendingAnchorsRef.current.keys())) {
-      if (!contentAnchorIds.has(anchorId)) pendingAnchorsRef.current.delete(anchorId);
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
     }
-    appliedUpdatedAtRef.current = updatedNote?.updatedAt ?? note.updatedAt ?? Date.now();
-    savedMetaRef.current = { title: nextTitle, tagText, color };
-    setExternalUpdateState(false, note.id);
-    lastSavedSignatureRef.current = signature({ title: nextTitle, tagText, color, snapshot });
-    clearNoteEditorDraft(editorSourceIdRef.current, note.id);
-    setTitle(nextTitle);
-    setRevision((value) => value + 1);
-  }, [color, editor, markdownDraft, note, onUpdate, saving, setExternalUpdateState, tagText, title, viewMode]);
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      if (dirtyRef.current && !savingRef.current) {
+        void saveRef.current();
+      }
+    }, 800);
+  }, [color, dirty, editor, linkedPaperIds, markdownDraft, note, revision, saving, tagText, title, viewMode]);
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      flushPendingAutoSave();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingAutoSave();
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      flushPendingAutoSave();
+    };
+  }, [flushPendingAutoSave]);
 
   const refreshFromExternalUpdate = useCallback(() => {
     const incomingNote =
@@ -1703,6 +1876,10 @@ export function NoteEditor({
     if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === 's') {
       event.preventDefault();
       if (!dirty || saving) return;
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
       void save();
     }
   }, [dirty, save, saving]);
@@ -1764,14 +1941,14 @@ export function NoteEditor({
 
   if (!note) {
     return (
-      <div className="flex h-full min-h-[280px] flex-col items-center justify-center rounded-2xl border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-6 text-center shadow-[var(--pq-shadow-soft)]">
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--pq-accent-soft)] text-[var(--pq-accent)] ring-1 ring-[var(--pq-accent-border)]">
-          <FileText className="h-5 w-5" strokeWidth={1.8} />
+      <div className="flex h-full min-h-[280px] flex-col items-center justify-center bg-[var(--pq-surface-1)] px-6 text-center">
+        <div className="flex h-11 w-11 items-center justify-center rounded-[var(--pq-radius-lg)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]">
+          <FileText className="h-5 w-5" strokeWidth={1.75} />
         </div>
-        <div className="mt-4 text-base font-semibold text-[var(--pq-text)]">
+        <div className="mt-4 text-pq-md font-semibold text-[var(--pq-text)]">
           尚未选择笔记
         </div>
-        <p className="mt-1.5 max-w-xs text-xs leading-5 text-[var(--pq-text-muted)]">
+        <p className="mt-1.5 max-w-xs text-pq-sm leading-5 text-[var(--pq-text-muted)]">
           从左侧目录选择一篇笔记，或点击左上角 + 按钮开始记录你的阅读灵感与论文摘录。
         </p>
       </div>
@@ -1781,7 +1958,7 @@ export function NoteEditor({
   return (
     <div
       className={cn(
-        'flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)]',
+        'flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--pq-surface-1)]',
         compact ? 'pq-note-editor-compact' : '',
       )}
       onKeyDown={handleEditorKeyDown}
@@ -1804,7 +1981,7 @@ export function NoteEditor({
           />
 
           <div className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--pq-text-faint)]">
-            <div className="hidden items-center rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5 sm:inline-flex">
+            <div className="hidden items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5 sm:inline-flex">
               {([
                 { id: 'rich' as const, label: '文档' },
                 { id: 'md-edit' as const, label: '源码' },
@@ -1830,7 +2007,7 @@ export function NoteEditor({
                     setViewMode(mode.id);
                   }}
                   className={cn(
-                    'rounded-[4px] px-2 py-0.5 text-[11px] font-medium transition-colors',
+                    'rounded-[var(--pq-radius-sm)] px-2 py-0.5 text-pq-xs font-medium transition-colors',
                     viewMode === mode.id
                       ? 'bg-[var(--pq-surface-1)] text-[var(--pq-accent)]'
                       : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
@@ -1868,7 +2045,7 @@ export function NoteEditor({
               >
                 <Link2 className="h-3.5 w-3.5" strokeWidth={1.8} />
                 {linkedPaperIds.length > 0 ? (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--pq-accent)] px-1 text-[10px] font-semibold leading-none text-white">
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--pq-accent-button-bg)] px-1 text-pq-xs font-semibold tabular-nums leading-none text-[var(--pq-accent-button-text)]">
                     {linkedPaperIds.length > 9 ? '9+' : linkedPaperIds.length}
                   </span>
                 ) : null}
@@ -1879,15 +2056,15 @@ export function NoteEditor({
                   x={paperLinkAnchor.x}
                   y={paperLinkAnchor.y}
                   onClose={() => setPaperLinkOpen(false)}
-                  className="pq-popover-in w-72 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2.5 shadow-[var(--pq-shadow-dialog)]"
+                  className="pq-popover-in w-72 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2.5 shadow-[var(--pq-shadow-popover)]"
                 >
-                  <div className="mb-1.5 text-[11px] font-medium text-[var(--pq-text-muted)]">关联文献</div>
+                  <div className="mb-1.5 text-pq-xs font-medium text-[var(--pq-text-muted)]">关联文献</div>
                   <input
                     autoFocus
                     value={paperLinkQuery}
                     onChange={(event) => setPaperLinkQuery(event.target.value)}
                     placeholder="搜索标题..."
-                    className="pq-input mb-2 h-7 w-full px-2 text-[12px]"
+                    className="pq-input mb-2 h-7 w-full px-2 text-pq-sm"
                   />
                   <div className="max-h-48 space-y-0.5 overflow-y-auto">
                     {papers
@@ -1904,14 +2081,14 @@ export function NoteEditor({
                             type="button"
                             onClick={() => void toggleLinkedPaper(p.id)}
                             className={cn(
-                              'flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[12px] transition-colors',
+                              'flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 py-1.5 text-left text-pq-sm transition-colors',
                               linked
                                 ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                                 : 'text-[var(--pq-text)] hover:bg-[var(--pq-hover)]',
                             )}
                           >
                             <span className="min-w-0 flex-1 truncate">{p.title}</span>
-                            {linked ? <span className="shrink-0 text-[10.5px]">已关联</span> : null}
+                            {linked ? <span className="shrink-0 text-pq-xs">已关联</span> : null}
                           </button>
                         );
                       })}
@@ -1941,7 +2118,7 @@ export function NoteEditor({
               >
                 <Tag className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
                 {currentTags.length > 0 ? (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--pq-accent)] px-1 text-[10px] font-semibold leading-none text-white">
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--pq-accent-button-bg)] px-1 text-pq-xs font-semibold tabular-nums leading-none text-[var(--pq-accent-button-text)]">
                     {currentTags.length > 9 ? '9+' : currentTags.length}
                   </span>
                 ) : null}
@@ -1952,10 +2129,10 @@ export function NoteEditor({
                   x={tagEditorAnchor.x}
                   y={tagEditorAnchor.y}
                   onClose={() => setTagEditorOpen(false)}
-                  className="pq-card pq-popover-in w-[min(320px,calc(100vw-24px))] p-3 shadow-[var(--pq-shadow-dialog)]"
+                  className="pq-card pq-popover-in w-[min(320px,calc(100vw-24px))] p-3 shadow-[var(--pq-shadow-popover)]"
                 >
                   <label className="block">
-                    <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--pq-text-faint)]">
+                    <span className="mb-1.5 block text-pq-sm font-medium text-[var(--pq-text-muted)]">
                       Tags
                     </span>
                     <input
@@ -1974,7 +2151,7 @@ export function NoteEditor({
                           key={item}
                           type="button"
                           onClick={() => setTagText(currentTags.filter((tag) => tag !== item).join(', '))}
-                          className="rounded-full bg-[var(--pq-accent-bg)] px-2 py-1 text-[11px] font-medium text-[var(--pq-accent)] transition hover:bg-[var(--pq-active)]"
+                          className="rounded-full bg-[var(--pq-accent-bg)] px-2 py-1 text-pq-xs font-medium text-[var(--pq-accent)] transition hover:bg-[var(--pq-active)]"
                           title="移除此标签"
                         >
                           #{item}
@@ -1985,7 +2162,7 @@ export function NoteEditor({
 
                   {tags.length > 0 ? (
                     <div className="mt-3 border-t border-[var(--pq-border-subtle)] pt-2">
-                      <div className="mb-1.5 text-[11px] text-[var(--pq-text-faint)]">常用标签</div>
+                      <div className="mb-1.5 text-pq-xs text-[var(--pq-text-faint)]">常用标签</div>
                       <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
                         {tags.slice(0, 12).map((item) => {
                           const active = currentTags.includes(item.tag);
@@ -2000,7 +2177,7 @@ export function NoteEditor({
                               }}
                               disabled={active}
                               className={cn(
-                                'rounded-full border px-2 py-1 text-[11px] transition disabled:opacity-60',
+                                'rounded-full border px-2 py-1 text-pq-xs transition disabled:opacity-60',
                                 active
                                   ? 'border-[var(--pq-accent-bg)] bg-[var(--pq-accent-bg)] text-[var(--pq-accent)]'
                                   : 'border-[var(--pq-border)] bg-[var(--pq-bg-secondary)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
@@ -2109,7 +2286,7 @@ export function NoteEditor({
             }
           }}
           placeholder="支持 Markdown 与 LaTeX 公式：$E=mc^2$、$$...$$、\begin{align}...\end{align}"
-          className="h-full min-h-0 w-full flex-1 resize-none border-0 bg-transparent px-4 py-3 font-mono text-[13px] leading-[1.7] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+          className="h-full min-h-0 w-full flex-1 resize-none border-0 bg-transparent px-4 py-3 font-mono text-pq-base leading-[1.7] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
         />
       )}
 

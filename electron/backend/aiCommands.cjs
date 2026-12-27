@@ -938,7 +938,7 @@ function createAiCommands(context) {
       : [
           `Answer questions about the paper. Respond in ${options.responseLanguage || 'the user language'}.`,
           'Whenever a paragraph or bullet point explains, summarizes, or references a specific part of the paper (such as Introduction, Method, Figures, Tables, or Experiments), append a compact source anchor at the very end of that paragraph or bullet in the exact format [[p.<page>|<4-8 verbatim consecutive words copied from the paper>]] (for example: [[p.1|existing approaches struggle with]]).',
-          'Keep the quoted snippet strictly verbatim in the paper\'s original language (do not translate the snippet). If a paragraph is only general commentary not tied to a specific passage, omit the anchor. Also cite [n] when numbered citations are provided.',
+          'Keep the quoted snippet strictly verbatim in the paper\'s original language (do not translate the snippet). Always use the `# Page N` header numbers from Context for <page> (never printed footer page numbers), and pick 4-8 plain consecutive words without LaTeX commands or hyphenated line breaks. If a paragraph is only general commentary not tied to a specific passage, omit the anchor. Also cite [n] when numbered citations are provided.',
         ].join(' ');
     const customSuffix =
       typeof options.customSystemPrompt === 'string' && options.customSystemPrompt.trim()

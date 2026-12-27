@@ -22,6 +22,18 @@ function createNoteCommands(context) {
       noteStore.deleteNote({ id });
     },
 
+    notes_restore({ id }) {
+      return noteStore.restoreNote({ id });
+    },
+
+    notes_list_folders({ request = {} }) {
+      return noteStore.listFolders(request);
+    },
+
+    notes_save_folders({ folders = [] }) {
+      return noteStore.saveFolders(folders);
+    },
+
     notes_tags({ request = {} }) {
       return noteStore.listTags(request);
     },

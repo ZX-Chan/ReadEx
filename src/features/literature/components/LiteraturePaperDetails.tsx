@@ -23,6 +23,7 @@ import { useAppLocale, useLocaleText } from '../../../i18n/uiLanguage';
 import { formatBibtexCitation } from '../../../utils/bibtex';
 import { useWheelScrollDelegate } from '../../../hooks/useWheelScrollDelegate';
 import type {
+  LiteratureCategory,
   LiteraturePaper,
   LiteraturePaperTaskKind,
   LiteraturePaperTaskState,
@@ -47,6 +48,7 @@ import type { LiteraturePaperListStatus, TitleDisplayMode } from './LiteraturePa
 interface LiteraturePaperDetailsProps {
   selectedPaper: LiteraturePaper | null;
   allTags?: LiteratureTag[];
+  categories?: LiteratureCategory[];
   customColumns?: CustomLibraryColumn[];
   paperStatus?: LiteraturePaperListStatus | null;
   saving: boolean;
@@ -246,7 +248,7 @@ function inputValue(value: string): string | null {
 
 function FieldLabel({ children }: { children: string }) {
   return (
-    <div className="mb-1 text-[11px] font-medium text-[var(--pq-text-faint)]">
+    <div className="mb-1 text-pq-xs font-medium text-[var(--pq-text-faint)]">
       {children}
     </div>
   );
@@ -266,7 +268,7 @@ function TextInput({
       value={value}
       onChange={(event) => onChange(event.target.value)}
       placeholder={placeholder}
-      className="h-9 w-full rounded-[10px] bg-[var(--pq-surface-1)] px-3 text-[13px] text-[var(--pq-text)] outline-none ring-1 ring-[var(--pq-border)] transition-all duration-[180ms] placeholder:text-[var(--pq-text-faint)] focus:ring-[var(--pq-accent)]"
+      className="h-9 w-full rounded-[var(--pq-radius-lg)] bg-[var(--pq-surface-1)] px-3 text-pq-base text-[var(--pq-text)] outline-none ring-1 ring-[var(--pq-border)] transition-colors duration-[180ms] placeholder:text-[var(--pq-text-faint)] focus:ring-[var(--pq-accent)]"
     />
   );
 }
@@ -288,7 +290,7 @@ function TextArea({
       rows={rows}
       onChange={(event) => onChange(event.target.value)}
       placeholder={placeholder}
-      className="w-full resize-none rounded-[10px] bg-[var(--pq-surface-1)] px-3 py-2 text-[13px] leading-5 text-[var(--pq-text)] outline-none ring-1 ring-[var(--pq-border)] transition-all duration-[180ms] placeholder:text-[var(--pq-text-faint)] focus:ring-[var(--pq-accent)]"
+      className="w-full resize-none rounded-[var(--pq-radius-lg)] bg-[var(--pq-surface-1)] px-3 py-2 text-pq-base leading-5 text-[var(--pq-text)] outline-none ring-1 ring-[var(--pq-border)] transition-colors duration-[180ms] placeholder:text-[var(--pq-text-faint)] focus:ring-[var(--pq-accent)]"
     />
   );
 }
@@ -296,6 +298,7 @@ function TextArea({
 export default function LiteraturePaperDetails({
   selectedPaper,
   allTags = [],
+  categories = [],
   customColumns = [],
   paperStatus = null,
   saving,
@@ -320,6 +323,17 @@ export default function LiteraturePaperDetails({
   const [newTagInput, setNewTagInput] = useState('');
   const tagPopoverRef = useRef<HTMLDivElement | null>(null);
   const [translatingTitle, setTranslatingTitle] = useState(false);
+  const [abstractExpanded, setAbstractExpanded] = useState(false);
+  const [copiedDoi, setCopiedDoi] = useState(false);
+
+  const assignedCategories = useMemo(
+    () =>
+      categories.filter(
+        (category) =>
+          !category.isSystem && (selectedPaper?.categoryIds ?? []).includes(category.id),
+      ),
+    [categories, selectedPaper?.categoryIds],
+  );
 
   const tagHueMap = useMemo(() => {
     const names = [
@@ -332,6 +346,8 @@ export default function LiteraturePaperDetails({
   useEffect(() => {
     setTagPopoverOpen(false);
     setNewTagInput('');
+    setAbstractExpanded(false);
+    setCopiedDoi(false);
   }, [selectedPaper?.id]);
 
   const handleAddTag = (rawName: string) => {
@@ -566,25 +582,25 @@ export default function LiteraturePaperDetails({
                     <span
                       title={formatCcfTooltip(ccfMatch)}
                       className={clsx(
-                        'inline-flex h-[22px] shrink-0 items-center justify-center rounded-[4px] border px-2 text-[12.5px] font-bold tabular-nums leading-none',
+                        'inline-flex h-[22px] shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border px-2 text-pq-base font-bold tabular-nums leading-none',
                         ccfBadgeClassName(ccfMatch.tier),
                       )}
                     >
-                      CCF {ccfMatch.tier}{ccfMatch.coreRank ? <sup className="ml-[1px] text-[10px]">*</sup> : null}
+                      CCF {ccfMatch.tier}{ccfMatch.coreRank ? <sup className="ml-[1px] text-pq-xs">*</sup> : null}
                     </span>
                   ) : null}
                   {venueParts.length > 0 ? (
                     <span
                       title={ccfMatch?.fullName || selectedPaper.publication || undefined}
-                      className="inline-flex max-w-full items-center truncate rounded-[4px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-[2px] text-[12px] font-medium text-[var(--pq-text)]"
+                      className="inline-flex max-w-full items-center truncate rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-[2px] text-pq-sm font-medium text-[var(--pq-text)]"
                     >
                       <span className="truncate">
                         {[formatVenueShortName(selectedPaper.publication, ccfMatch), selectedPaper.year?.trim() || null].filter(Boolean).join(' · ')}
                       </span>
                     </span>
                   ) : (
-                    <span className="inline-flex items-center rounded-[4px] bg-[var(--pq-surface-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--pq-text-faint)]">
-                      {l('本地文献', 'Local Paper')}
+                    <span className="inline-flex items-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] px-2 py-0.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
+                      {selectedPaper.year?.trim() || l('未填期刊/会议', 'No venue')}
                     </span>
                   )}
                 </div>
@@ -601,18 +617,18 @@ export default function LiteraturePaperDetails({
                 ) : null}
               </div>
 
-              <h2 className="mt-2.5 break-words text-[15.5px] font-bold leading-[1.38] tracking-tight text-[var(--pq-text)]">
+              <h2 className="mt-2.5 break-words text-pq-md font-bold leading-[1.38] tracking-tight text-[var(--pq-text)]">
                 {primaryTitle}
               </h2>
 
               {subtitleTitle && subtitleTitle !== primaryTitle ? (
-                <p className="mt-1.5 break-words text-[12.5px] leading-[1.5] text-[var(--pq-text-muted)]">
+                <p className="mt-1.5 break-words text-pq-base leading-[1.5] text-[var(--pq-text-muted)]">
                   {subtitleTitle}
                 </p>
               ) : null}
 
               <p
-                className="mt-1.5 text-[12px] leading-5 text-[var(--pq-text-faint)]"
+                className="mt-1.5 text-pq-sm leading-5 text-[var(--pq-text-faint)]"
                 title={paperAuthors(selectedPaper, locale)}
               >
                 {paperAuthors(selectedPaper, locale)}
@@ -623,7 +639,7 @@ export default function LiteraturePaperDetails({
                   <span
                     key={tag.id}
                     style={tagBadgeStyle(tagHueMap.get(tag.name.trim()) ?? 214)}
-                    className="pq-tag-badge inline-flex max-w-full items-center gap-1 rounded-[5px] py-0.5 pl-2 pr-1 text-[11.5px] font-medium"
+                    className="pq-tag-badge inline-flex max-w-full items-center gap-1 rounded-[var(--pq-radius-sm)] py-0.5 pl-2 pr-1 text-pq-sm font-medium"
                   >
                     <span className="truncate">{tag.name}</span>
                     <button
@@ -640,7 +656,7 @@ export default function LiteraturePaperDetails({
                       }}
                       title={l(`移除标签「${tag.name}」`, `Remove tag "${tag.name}"`)}
                       aria-label={l(`移除标签「${tag.name}」`, `Remove tag "${tag.name}"`)}
-                      className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] opacity-65 transition-opacity hover:opacity-100 disabled:opacity-40"
+                      className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] opacity-65 transition-opacity hover:opacity-100 disabled:opacity-40"
                     >
                       <X className="h-2.5 w-2.5" strokeWidth={2.4} />
                     </button>
@@ -657,7 +673,7 @@ export default function LiteraturePaperDetails({
                   title={l('添加标签', 'Add tag')}
                   aria-label={l('添加标签', 'Add tag')}
                   aria-expanded={tagPopoverOpen}
-                  className="inline-flex h-[22px] items-center gap-0.5 rounded-[5px] border border-dashed border-[var(--pq-border-strong)] px-1.5 text-[11px] text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)] disabled:opacity-40"
+                  className="inline-flex h-[22px] items-center gap-0.5 rounded-[var(--pq-radius-sm)] border border-dashed border-[var(--pq-border-strong)] px-1.5 text-pq-xs text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-accent)] hover:text-[var(--pq-accent)] disabled:opacity-40"
                 >
                   <Plus className="h-3 w-3" strokeWidth={2} />
                   {(selectedPaper.tags ?? []).length === 0 ? (
@@ -670,7 +686,7 @@ export default function LiteraturePaperDetails({
                     x={tagPopoverAnchor.x}
                     y={tagPopoverAnchor.y}
                     onClose={() => setTagPopoverOpen(false)}
-                    className="pq-popover-in w-60 rounded-[8px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2 shadow-[var(--pq-shadow-dialog)]"
+                    className="pq-popover-in w-60 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-2 shadow-[var(--pq-shadow-dialog)]"
                   >
                     <form
                       onSubmit={(event) => {
@@ -684,12 +700,12 @@ export default function LiteraturePaperDetails({
                         value={newTagInput}
                         onChange={(event) => setNewTagInput(event.target.value)}
                         placeholder={l('输入新标签或筛选...', 'New or filter tags...')}
-                        className="pq-input h-7 min-w-0 flex-1 px-2 text-[12px]"
+                        className="pq-input h-7 min-w-0 flex-1 px-2 text-pq-sm"
                       />
                       <button
                         type="submit"
                         disabled={!newTagInput.trim() || saving}
-                        className="inline-flex h-7 shrink-0 items-center justify-center rounded-[5px] bg-[var(--pq-accent)] px-2 text-[11.5px] font-medium text-[var(--pq-accent-text)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                        className="inline-flex h-7 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] px-2 text-pq-sm font-medium text-[var(--pq-accent-text)] transition-opacity hover:opacity-90 disabled:opacity-40"
                       >
                         {l('添加', 'Add')}
                       </button>
@@ -713,7 +729,7 @@ export default function LiteraturePaperDetails({
                                 type="button"
                                 disabled={saving}
                                 onClick={() => handleAddTag(tag.name)}
-                                className="inline-flex max-w-full items-center gap-1 rounded-[4px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--pq-text)] transition-colors hover:border-[var(--pq-accent-border)] hover:bg-[var(--pq-accent-soft)] hover:text-[var(--pq-accent)] disabled:opacity-40"
+                                className="inline-flex max-w-full items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-pq-xs text-[var(--pq-text)] transition-colors hover:border-[var(--pq-accent-border)] hover:bg-[var(--pq-accent-soft)] hover:text-[var(--pq-accent)] disabled:opacity-40"
                               >
                                 <span
                                   aria-hidden="true"
@@ -738,7 +754,7 @@ export default function LiteraturePaperDetails({
                   type="button"
                   disabled={!hasPdf}
                   onClick={() => onOpenPaper(selectedPaper)}
-                  className="pq-hero-cta group w-full whitespace-nowrap px-4 text-[13px]"
+                  className="pq-hero-cta group w-full whitespace-nowrap px-4 text-pq-base"
                 >
                   <BookOpenText className="h-4 w-4 shrink-0" strokeWidth={2} />
                   <span className="whitespace-nowrap">{l('打开阅读', 'Open Reader')}</span>
@@ -837,7 +853,7 @@ export default function LiteraturePaperDetails({
                   {onTranslateTitle ? (
                     <button
                       type="button"
-                      className="mt-2 inline-flex h-7 items-center gap-1.5 rounded-full bg-[var(--pq-surface-1)] px-3 text-[11.5px] font-medium text-[var(--pq-accent)] shadow-[var(--pq-shadow-sm)] transition hover:bg-[var(--pq-accent-soft)] disabled:opacity-50"
+                      className="mt-2 inline-flex h-7 items-center gap-1.5 rounded-full bg-[var(--pq-surface-1)] px-3 text-pq-sm font-medium text-[var(--pq-accent)] shadow-[var(--pq-shadow-sm)] transition hover:bg-[var(--pq-accent-soft)] disabled:opacity-50"
                       disabled={saving || translatingTitle || !draft.title.trim()}
                       onClick={() => void handleTranslateTitle()}
                     >
@@ -897,7 +913,7 @@ export default function LiteraturePaperDetails({
                     type="button"
                     onClick={handleSave}
                     disabled={saving || translatingTitle}
-                    className="pq-button-primary h-8 px-4 text-[12px]"
+                    className="pq-button-primary h-8 px-4 text-pq-sm"
                   >
                     <Save className="h-3.5 w-3.5" strokeWidth={2} />
                     {saving ? l('保存中...', 'Saving...') : l('保存修改', 'Save')}
@@ -906,7 +922,7 @@ export default function LiteraturePaperDetails({
                     type="button"
                     onClick={toggleEditing}
                     disabled={saving}
-                    className="inline-flex h-8 items-center rounded-full px-3 text-[12px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                    className="inline-flex h-8 items-center rounded-full px-3 text-pq-sm font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                   >
                     {l('取消', 'Cancel')}
                   </button>
@@ -914,9 +930,82 @@ export default function LiteraturePaperDetails({
               </div>
             ) : (
               <>
+                {assignedCategories.length > 0 || selectedPaper.doi?.trim() ? (
+                  <div className="space-y-1.5 border-b border-[var(--pq-border-subtle)] pb-3 text-pq-xs">
+                    {assignedCategories.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="mr-0.5 text-[var(--pq-text-faint)]">
+                          {l('分类：', 'Folders:')}
+                        </span>
+                        {assignedCategories.map((cat) => (
+                          <span
+                            key={cat.id}
+                            className="inline-flex max-w-full items-center truncate rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[var(--pq-text-muted)]"
+                          >
+                            {cat.name}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    {selectedPaper.doi?.trim() ? (
+                      <div className="flex items-center gap-1.5 text-[var(--pq-text-muted)]">
+                        <span className="shrink-0 text-[var(--pq-text-faint)]">DOI:</span>
+                        <span className="min-w-0 truncate font-mono text-[var(--pq-text)]" title={selectedPaper.doi.trim()}>
+                          {selectedPaper.doi.trim()}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(selectedPaper.doi!.trim()).then(() => {
+                              setCopiedDoi(true);
+                              window.setTimeout(() => setCopiedDoi(false), 1500);
+                            }).catch(() => {});
+                          }}
+                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                          aria-label={l('复制 DOI', 'Copy DOI')}
+                          title={copiedDoi ? l('已复制', 'Copied') : l('复制 DOI', 'Copy DOI')}
+                        >
+                          {copiedDoi ? (
+                            <Check className="h-3 w-3 text-[var(--pq-success)]" strokeWidth={2} />
+                          ) : (
+                            <Copy className="h-3 w-3" strokeWidth={1.8} />
+                          )}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {selectedPaper.abstractText?.trim() ? (
+                  <section className="border-b border-[var(--pq-border-subtle)] pb-3">
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="text-pq-sm font-medium text-[var(--pq-text-muted)]">
+                        {l('摘要', 'Abstract')}
+                      </span>
+                      {selectedPaper.abstractText.trim().length > 140 ? (
+                        <button
+                          type="button"
+                          onClick={() => setAbstractExpanded((prev) => !prev)}
+                          className="text-pq-xs text-[var(--pq-accent)] hover:underline"
+                        >
+                          {abstractExpanded ? l('收起', 'Collapse') : l('展开全部', 'Expand')}
+                        </button>
+                      ) : null}
+                    </div>
+                    <p
+                      className={clsx(
+                        'whitespace-pre-wrap break-words text-pq-sm leading-[1.6] text-[var(--pq-text-muted)]',
+                        !abstractExpanded && 'line-clamp-4',
+                      )}
+                    >
+                      {selectedPaper.abstractText.trim()}
+                    </p>
+                  </section>
+                ) : null}
+
                 <section>
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-medium text-[var(--pq-text-muted)]">
+                    <span className="text-pq-sm font-medium text-[var(--pq-text-muted)]">
                       {l('AI 概览', 'AI Overview')}
                     </span>
                     <button
@@ -928,7 +1017,7 @@ export default function LiteraturePaperDetails({
                         actionState,
                       })}
                       onClick={() => onGenerateSummary?.(selectedPaper)}
-                      className="pq-button h-7 shrink-0 gap-1 px-2.5 text-[11.5px] disabled:opacity-50"
+                      className="pq-button h-7 shrink-0 gap-1 px-2.5 text-pq-sm disabled:opacity-50"
                     >
                       {pipelineBusy && activeTaskKind === 'overview' ? (
                         <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />
@@ -948,7 +1037,7 @@ export default function LiteraturePaperDetails({
                   {actionState && (actionState.status === 'running' || actionState.status === 'error' || actionState.status === 'success') ? (
                     <div
                       className={clsx(
-                        'mb-2 flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[11.5px]',
+                        'mb-2 flex items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-pq-sm',
                         actionState.status === 'error'
                           ? 'bg-[var(--pq-error-bg)] text-[var(--pq-error)]'
                           : 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]',
@@ -982,7 +1071,7 @@ export default function LiteraturePaperDetails({
                               type="button"
                               onClick={() => setActiveOverviewKey(section.key)}
                               className={clsx(
-                                'rounded-[5px] px-2 py-0.5 text-[11.5px] transition-colors',
+                                'rounded-[var(--pq-radius-sm)] px-2 py-0.5 text-pq-sm transition-colors',
                                 isActive
                                   ? 'bg-[var(--pq-surface-1)] font-medium text-[var(--pq-accent)]'
                                   : 'font-normal text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
@@ -1003,7 +1092,7 @@ export default function LiteraturePaperDetails({
                             ).map((item) => (
                               <span
                                 key={item}
-                                className="rounded-[5px] bg-[var(--pq-surface-1)] px-2 py-0.5 text-[12px] text-[var(--pq-text)]"
+                                className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-pq-sm text-[var(--pq-text)]"
                               >
                                 {item}
                               </span>
@@ -1014,7 +1103,7 @@ export default function LiteraturePaperDetails({
                             activeOverviewSection.content,
                             activeOverviewSection.key,
                           ).length > 1 ? (
-                          <ul className="space-y-2.5 text-[13px] leading-[1.72] text-[var(--pq-text)]">
+                          <ul className="space-y-2.5 text-pq-base leading-[1.72] text-[var(--pq-text)]">
                             {splitOverviewListItems(
                               activeOverviewSection.content,
                               activeOverviewSection.key,
@@ -1026,7 +1115,7 @@ export default function LiteraturePaperDetails({
                             ))}
                           </ul>
                         ) : (
-                          <p className="whitespace-pre-wrap text-[13px] leading-[1.72] text-[var(--pq-text)]">
+                          <p className="whitespace-pre-wrap text-pq-base leading-[1.72] text-[var(--pq-text)]">
                             {activeOverviewSection.content}
                           </p>
                         )}
@@ -1034,7 +1123,7 @@ export default function LiteraturePaperDetails({
                     </div>
                   ) : (
                     <div className="pq-soft-block flex items-center justify-center px-4 py-6 text-center">
-                      <span className="text-[12px] text-[var(--pq-text-faint)]">
+                      <span className="text-pq-sm text-[var(--pq-text-faint)]">
                         {l('暂无概览', 'No overview')}
                       </span>
                     </div>
@@ -1043,10 +1132,10 @@ export default function LiteraturePaperDetails({
 
                 <section>
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-medium text-[var(--pq-text-muted)]">
+                    <span className="text-pq-sm font-medium text-[var(--pq-text-muted)]">
                       {l('随手笔记', 'Quick Note')}
                     </span>
-                    <span className="text-[11px] text-[var(--pq-text-faint)]">
+                    <span className="text-pq-xs text-[var(--pq-text-faint)]">
                       {noteSaveState === 'saving'
                         ? l('保存中...', 'Saving...')
                         : l('已自动保存', 'Auto-saved')}
@@ -1058,7 +1147,7 @@ export default function LiteraturePaperDetails({
                     onBlur={handleQuickNoteBlur}
                     rows={3}
                     placeholder={l('记下阅读重点、公式推导或对比基线...', 'Jot down reading highlights or takeaways...')}
-                    className="pq-soft-block w-full resize-none px-3.5 py-2.5 text-[12.5px] leading-[1.6] text-[var(--pq-text)] outline-none transition-all duration-[180ms] placeholder:text-[var(--pq-text-faint)] focus:bg-[var(--pq-surface-1)] focus:shadow-[0_0_0_3px_var(--pq-focus-ring)]"
+                    className="pq-soft-block w-full resize-none px-3.5 py-2.5 text-pq-base leading-[1.6] text-[var(--pq-text)] outline-none transition-colors duration-[180ms] placeholder:text-[var(--pq-text-faint)] focus:bg-[var(--pq-surface-1)] focus:shadow-[0_0_0_3px_var(--pq-focus-ring)]"
                   />
                 </section>
               </>
@@ -1069,11 +1158,11 @@ export default function LiteraturePaperDetails({
             <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--pq-surface-2)] text-[var(--pq-text-faint)]">
               <FileText className="h-5 w-5" strokeWidth={1.7} />
             </div>
-            <div className="mt-3 text-[13.5px] font-semibold text-[var(--pq-text)]">
+            <div className="mt-3 text-pq-base font-semibold text-[var(--pq-text)]">
               {l('未选择文献', 'No Paper Selected')}
             </div>
-            <div className="mt-1 text-[12px] leading-5 text-[var(--pq-text-faint)]">
-              {l('点击列表中的文献，即可查看 AI 流水线、阅读热力与概览。', 'Select a paper to inspect AI pipeline, reading heatmap, and overview.')}
+            <div className="mt-1 text-pq-sm leading-5 text-[var(--pq-text-faint)]">
+              {l('点击列表中的文献，即可查看 AI 概览与详细信息。', 'Select a paper to inspect AI overview and details.')}
             </div>
           </div>
         )}

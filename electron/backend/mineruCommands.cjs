@@ -1,5 +1,6 @@
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { appFetch } = require('./networkFetch.cjs');
 const {
   MINERU_API_BASE,
   cleanString,
@@ -43,7 +44,7 @@ async function runLocalMineruParse(options, appPaths, baseUrl, pdfPath, fileName
   form.append('return_images', 'true');
   form.append('response_format_zip', 'true');
 
-  const response = await fetch(`${base}/file_parse`, {
+  const response = await appFetch(`${base}/file_parse`, {
     method: 'POST',
     body: form,
     signal,
@@ -98,7 +99,7 @@ function createMineruCommands(context) {
 
       const dataId = `paper_reader_${now()}`;
       const uploadUrlEndpoint = `${apiBaseUrl}/file-urls/batch?enable_formula=${options.enableFormula !== false}&enable_table=${options.enableTable !== false}&language=${encodeURIComponent(options.language || 'ch')}`;
-      const uploadEnvelope = await readRequestJson(await fetch(uploadUrlEndpoint, {
+      const uploadEnvelope = await readRequestJson(await appFetch(uploadUrlEndpoint, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -109,7 +110,7 @@ function createMineruCommands(context) {
           model_version: options.modelVersion || 'vlm',
           is_ocr: options.isOcr === true,
         }),
-      }), 'MinerU upload URL');
+      }, { timeoutMs: 30_000 }), 'MinerU upload URL');
 
       if (uploadEnvelope.code !== 0) {
         throw new Error(uploadEnvelope.msg || uploadEnvelope.message || 'MinerU upload URL failed');
@@ -119,7 +120,11 @@ function createMineruCommands(context) {
       const uploadUrl = uploadEnvelope.data?.file_urls?.[0];
       if (!batchId || !uploadUrl) throw new Error('MinerU did not return an upload URL');
 
-      const putResponse = await fetch(uploadUrl, { method: 'PUT', body: await fsp.readFile(pdfPath) });
+      const putResponse = await appFetch(
+        uploadUrl,
+        { method: 'PUT', body: await fsp.readFile(pdfPath) },
+        { timeoutMs: 180_000 },
+      );
       if (!putResponse.ok) throw new Error(`MinerU PDF upload failed: HTTP ${putResponse.status}`);
 
       const timeoutAt = Date.now() + (options.timeoutSecs ?? 900) * 1000;
@@ -128,9 +133,9 @@ function createMineruCommands(context) {
 
       while (Date.now() < timeoutAt) {
         await new Promise((resolve) => setTimeout(resolve, intervalMs));
-        const statusEnvelope = await readRequestJson(await fetch(`${apiBaseUrl}/extract-results/batch/${batchId}`, {
+        const statusEnvelope = await readRequestJson(await appFetch(`${apiBaseUrl}/extract-results/batch/${batchId}`, {
           headers: { Authorization: `Bearer ${token}`, Accept: '*/*' },
-        }), 'MinerU status');
+        }, { timeoutMs: 30_000 }), 'MinerU status');
 
         if (statusEnvelope.code !== 0) {
           throw new Error(statusEnvelope.msg || statusEnvelope.message || 'MinerU status failed');
@@ -156,7 +161,7 @@ function createMineruCommands(context) {
         throw new Error(`MinerU parse timed out or missed full_zip_url: ${batchId}`);
       }
 
-      const zipResponse = await fetch(finalResult.full_zip_url);
+      const zipResponse = await appFetch(finalResult.full_zip_url, {}, { timeoutMs: 180_000 });
       if (!zipResponse.ok) throw new Error(`MinerU zip download failed: HTTP ${zipResponse.status}`);
 
       const extractDir = options.extractDir || path.join(

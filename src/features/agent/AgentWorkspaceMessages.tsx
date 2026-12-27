@@ -24,9 +24,9 @@ import { PlanDiffCard, ToolCallCard, TraceTimeline } from './AgentExecutionCards
 import { formatFileSize } from '../../utils/files';
 
 const agentPlanPrimaryActionClass =
-  'pq-button-primary h-8 px-3 text-[12px] disabled:opacity-50';
+  'pq-button-primary h-8 px-3 text-pq-sm disabled:opacity-50';
 const agentPlanSecondaryActionClass =
-  'inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2.5 text-[12px] font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex h-8 items-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2.5 text-pq-sm font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-50';
 
 function PaperSelectionRequestCard({
   activeSessionRunning,
@@ -101,7 +101,7 @@ function PaperSelectionRequestCard({
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--pq-text)]">
             <BookOpen className="h-4 w-4 text-[var(--pq-accent)]" strokeWidth={1.9} />
             {l('选择要提供给模型的论文', 'Choose papers for the model')}
-            <span className="rounded-full bg-[var(--pq-accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--pq-accent)]">
+            <span className="rounded-full bg-[var(--pq-accent-soft)] px-2.5 py-0.5 text-pq-xs font-semibold text-[var(--pq-accent)]">
               {request.mode === 'pdf-text' ? 'PDF text' : 'Summary'}
             </span>
           </div>
@@ -178,7 +178,7 @@ function PaperSelectionRequestCard({
                   >
                     <span
                       className={[
-                        'flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border',
+                        'flex h-4 w-4 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border',
                         selected
                           ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
                           : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-transparent',
@@ -259,7 +259,7 @@ function AgentRagCitationChips({
             type="button"
             onClick={() => onOpenCitation?.(citation)}
             disabled={!onOpenCitation}
-            className="inline-flex max-w-full items-center gap-1.5 rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-accent-border)] hover:bg-[var(--pq-accent-soft)] hover:text-[var(--pq-accent)] disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-0.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-accent-border)] hover:bg-[var(--pq-accent-soft)] hover:text-[var(--pq-accent)] disabled:cursor-not-allowed disabled:opacity-60"
             title={citation.previewText || citation.paperTitle}
           >
             <span className="font-semibold text-[var(--pq-accent)]">[{citation.label}]</span>
@@ -275,7 +275,7 @@ function AgentRagCitationChips({
 export function UserMessageCard({ message }: { message: AgentChatMessage }) {
   return (
     <article className="pq-msg-in flex justify-end">
-      <div className="max-w-[min(82%,580px)] rounded-[10px] bg-[var(--pq-surface-2)] px-3.5 py-2 text-[13.5px] leading-[1.6] text-[var(--pq-text)]">
+      <div className="max-w-[min(82%,580px)] rounded-[var(--pq-radius-lg)] bg-[var(--pq-surface-2)] px-3.5 py-2 text-pq-base leading-[1.6] text-[var(--pq-text)]">
         <div className="whitespace-pre-wrap break-words">{message.content}</div>
         {message.attachments && message.attachments.length > 0 ? (
           <div className="mt-2 flex flex-wrap gap-1.5">
@@ -290,7 +290,7 @@ export function UserMessageCard({ message }: { message: AgentChatMessage }) {
               return (
                 <span
                   key={attachment.id}
-                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-[11px] text-[var(--pq-text-muted)]"
+                  className="inline-flex items-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-pq-xs text-[var(--pq-text-muted)]"
                 >
                   <AttachmentIcon className="h-3 w-3" strokeWidth={1.8} />
                   <span className="max-w-[160px] truncate">{attachment.name}</span>
@@ -301,7 +301,7 @@ export function UserMessageCard({ message }: { message: AgentChatMessage }) {
           </div>
         ) : null}
         {message.meta ? (
-          <div className="mt-1 text-[11px] text-[var(--pq-text-faint)]">{message.meta}</div>
+          <div className="mt-1 text-pq-xs text-[var(--pq-text-faint)]">{message.meta}</div>
         ) : null}
       </div>
     </article>
@@ -437,6 +437,13 @@ export function AssistantMessageCard({
   }, [hasTraceError, l, nonWelcomeTrace.length, thinkingText]);
   const hasCategoryChanges = Boolean(messagePlan?.items.some((item) => Boolean(item.targetCategoryName)));
   const hasDeleteChanges = Boolean(messagePlan?.items.some((item) => item.tool === 'delete-category' || Boolean(item.deleteCategoryId || item.deleteCategoryName)));
+  const checkedDeleteCount = isActivePlan && messagePlan
+    ? messagePlan.items.filter(
+        (item) =>
+          approvedItemIds.has(item.id) &&
+          (item.tool === 'delete-category' || Boolean(item.deleteCategoryId || item.deleteCategoryName)),
+      ).length
+    : 0;
   const hasTagChanges = Boolean(messagePlan?.items.some((item) => Boolean(item.updateRequest?.tags?.length)));
   const folderSummary = useMemo(() => {
     if (!messagePlan) return { add: [] as Array<[string, number]>, del: [] as string[] };
@@ -466,7 +473,7 @@ export function AssistantMessageCard({
             <button
               type="button"
               onClick={() => setDetailsExpanded((prev) => !prev)}
-              className="inline-flex max-w-full items-center gap-1.5 rounded-[5px] py-0.5 text-[12px] text-[var(--pq-text-faint)] transition-colors hover:text-[var(--pq-text)]"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--pq-radius-sm)] py-0.5 text-pq-sm text-[var(--pq-text-faint)] transition-colors hover:text-[var(--pq-text)]"
             >
               <ChevronDown
                 className={`h-3 w-3 shrink-0 transition-transform duration-150 ${detailsExpanded ? '' : '-rotate-90'}`}
@@ -497,7 +504,7 @@ export function AssistantMessageCard({
               <button
                 type="button"
                 onClick={() => setDetailsExpanded(true)}
-                className="mt-1 block w-full rounded-r-[5px] border-l-2 border-[var(--pq-border)] bg-transparent py-0.5 pl-2.5 pr-1 text-left text-[12px] leading-[1.55] text-[var(--pq-text-faint)] outline-none transition-colors hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text-muted)]"
+                className="mt-1 block w-full rounded-r-[5px] border-l-2 border-[var(--pq-border)] bg-transparent py-0.5 pl-2.5 pr-1 text-left text-pq-sm leading-[1.55] text-[var(--pq-text-faint)] outline-none transition-colors hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text-muted)]"
               >
                 <div
                   ref={reasoningTailRef}
@@ -519,7 +526,7 @@ export function AssistantMessageCard({
             {detailsExpanded ? (
               <div className="mt-1.5 space-y-2.5 border-l-2 border-[var(--pq-border)] pl-3">
                 {thinkingText ? (
-                  <div className="whitespace-pre-wrap text-[12.5px] leading-[1.6] text-[var(--pq-text-muted)]">
+                  <div className="whitespace-pre-wrap text-pq-base leading-[1.6] text-[var(--pq-text-muted)]">
                     {thinkingText}
                   </div>
                 ) : null}
@@ -553,15 +560,15 @@ export function AssistantMessageCard({
               message.content.trim() === '正在回复...';
             if (isReplyingState && isPlaceholderContent) {
               return (
-                <div className="inline-flex items-center gap-2 py-0.5 text-[13.5px] font-medium leading-[1.6]">
+                <div className="inline-flex items-center gap-2 py-0.5 text-pq-base font-medium leading-[1.6]">
                   <span className="pq-status-dot shrink-0" />
-                  <span className="pq-shimmer-text">{l('Thinking…', 'Thinking…')}</span>
+                  <span className="pq-shimmer-text">{l('思考中…', 'Thinking…')}</span>
                 </div>
               );
             }
             return (
               <>
-                <div className="text-[13.5px] leading-[1.68] text-[var(--pq-text)]">
+                <div className="text-pq-base leading-[1.68] text-[var(--pq-text)]">
                   <AgentMarkdown
                     content={message.content}
                     citations={message.ragCitations}
@@ -569,7 +576,7 @@ export function AssistantMessageCard({
                   />
                 </div>
                 {isReplyingState ? (
-                  <div className="mt-1.5 inline-flex items-center gap-2 text-[12px] font-medium text-[var(--pq-text-faint)]">
+                  <div className="mt-1.5 inline-flex items-center gap-2 text-pq-sm font-medium text-[var(--pq-text-faint)]">
                     <span className="pq-shimmer-text">{l('Writing…', 'Writing…')}</span>
                     <span className="pq-thinking-dots inline-flex items-center gap-[3px]">
                       <span />
@@ -594,16 +601,16 @@ export function AssistantMessageCard({
                   type="button"
                   onClick={() => handleAgentChoice(choice.instruction, message.paperScopeIds)}
                   disabled={activeSessionRunning}
-                  className="group rounded-[6px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-3 py-2 text-left transition-colors hover:border-[var(--pq-accent-border)] hover:bg-[var(--pq-accent-soft)] disabled:opacity-60"
+                  className="group rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-3 py-2 text-left transition-colors hover:border-[var(--pq-accent-border)] hover:bg-[var(--pq-accent-soft)] disabled:opacity-60"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12.5px] font-medium text-[var(--pq-text)] group-hover:text-[var(--pq-accent)]">
+                    <span className="text-pq-base font-medium text-[var(--pq-text)] group-hover:text-[var(--pq-accent)]">
                       {choice.label}
                     </span>
                     <PlayCircle className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-faint)] group-hover:text-[var(--pq-accent)]" />
                   </div>
                   {choice.description ? (
-                    <div className="mt-0.5 text-[11.5px] text-[var(--pq-text-muted)]">
+                    <div className="mt-0.5 text-pq-sm text-[var(--pq-text-muted)]">
                       {choice.description}
                     </div>
                   ) : null}
@@ -627,14 +634,14 @@ export function AssistantMessageCard({
         ) : null}
 
         {messagePlan && messagePlan.items.length > 0 ? (
-          <div className="mt-4 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/60 p-3.5">
+          <div className="mt-4 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-3.5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-[13px] font-semibold text-[var(--pq-text)]">
+                <div className="text-pq-base font-semibold text-[var(--pq-text)]">
                   {l('变更预览', 'Proposed Changes')}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-[var(--pq-text-muted)]">
+              <div className="flex flex-wrap items-center gap-3 text-pq-sm text-[var(--pq-text-muted)]">
                 {hasCategoryChanges ? (
                   <label className="inline-flex cursor-pointer items-center gap-1.5">
                     <input
@@ -663,11 +670,11 @@ export function AssistantMessageCard({
               </div>
             </div>
             {folderSummary.add.length > 0 || folderSummary.del.length > 0 ? (
-              <div className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+              <div className="mb-2.5 flex flex-wrap items-center gap-1.5 text-pq-sm">
                 {folderSummary.add.map(([name, count]) => (
                   <span
                     key={`add-${name}`}
-                    className="rounded-[4px] bg-[var(--pq-accent-soft)] px-1.5 py-0.5 text-[var(--pq-accent)]"
+                    className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-1.5 py-0.5 text-[var(--pq-accent)]"
                   >
                     + {name} ({count})
                   </span>
@@ -675,7 +682,7 @@ export function AssistantMessageCard({
                 {folderSummary.del.map((name) => (
                   <span
                     key={`del-${name}`}
-                    className="rounded-[4px] bg-[var(--pq-error-bg)] px-1.5 py-0.5 text-[var(--pq-danger)]"
+                    className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-1.5 py-0.5 text-[var(--pq-danger)]"
                   >
                     − {name}
                   </span>
@@ -708,27 +715,41 @@ export function AssistantMessageCard({
         ) : null}
 
         {messagePlan ? (
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                onApplyPlan({
-                  applyCategories: hasCategoryChanges ? applyCategoriesChecked : false,
-                  applyTags: hasTagChanges ? applyTagsChecked : false,
-                })
-              }
-              disabled={
-                applyingPlan ||
-                activeSessionRunning ||
-                !isActivePlan ||
-                approvedItemIds.size === 0 ||
-                (!hasDeleteChanges && hasCategoryChanges && hasTagChanges && !applyCategoriesChecked && !applyTagsChecked)
-              }
-              className={agentPlanPrimaryActionClass}
-            >
-              <PlayCircle className="h-4 w-4" />
-              {isActivePlan ? l('应用到文库', 'Apply to Library') : l('历史计划', 'Historical Plan')}
-            </button>
+          <div className="mt-3 space-y-2">
+            {checkedDeleteCount > 0 ? (
+              <div className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2.5 py-1.5 text-pq-xs text-[var(--pq-error)]">
+                {l(
+                  `已勾选 ${checkedDeleteCount} 项删除分类操作，应用前将再次确认。`,
+                  `${checkedDeleteCount} category deletion(s) checked; you will be asked to confirm before applying.`,
+                )}
+              </div>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onApplyPlan({
+                    applyCategories: hasCategoryChanges ? applyCategoriesChecked : false,
+                    applyTags: hasTagChanges ? applyTagsChecked : false,
+                  })
+                }
+                disabled={
+                  applyingPlan ||
+                  activeSessionRunning ||
+                  !isActivePlan ||
+                  approvedItemIds.size === 0 ||
+                  (!hasDeleteChanges && hasCategoryChanges && hasTagChanges && !applyCategoriesChecked && !applyTagsChecked)
+                }
+                className={agentPlanPrimaryActionClass}
+              >
+                <PlayCircle className="h-4 w-4" />
+                {isActivePlan
+                  ? l(
+                      `应用到文库 (${approvedItemIds.size}/${messagePlan.items.length})`,
+                      `Apply to Library (${approvedItemIds.size}/${messagePlan.items.length})`,
+                    )
+                  : l('历史计划', 'Historical Plan')}
+              </button>
             <button
               type="button"
               onClick={handleModifyPreviousParameters}
@@ -755,6 +776,7 @@ export function AssistantMessageCard({
               <RotateCcw className="h-4 w-4" />
               {l('重新生成', 'Regenerate')}
             </button>
+            </div>
           </div>
         ) : null}
 
@@ -789,7 +811,7 @@ export function AssistantMessageCard({
                   })
                   .finally(() => setSavingNote(false));
               }}
-              className="inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:opacity-75"
+              className="inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] px-1.5 py-0.5 text-pq-xs text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:opacity-75"
             >
               {savingNote ? (
                 <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />

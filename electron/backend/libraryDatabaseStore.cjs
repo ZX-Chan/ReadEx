@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { DatabaseSync, sqlStringLiteral, withTransaction } = require('./nodeSqlite.cjs');
+const { decryptSecret, encryptSecret } = require('./secretStorage.cjs');
 const { cleanString, readJson, writeJsonSync } = require('./utils.cjs');
 
 function openDatabase(databasePath) {
@@ -419,6 +420,15 @@ function loadLibraryFromDb(db, appPaths, normalizeLibrary) {
   const settings = loadKeyValueTable(db, 'library_settings');
   const webdav = loadKeyValueTable(db, 'webdav_settings');
   const githubSync = loadKeyValueTable(db, 'github_sync_settings');
+  if (settings && typeof settings.openAlexApiKey === 'string') {
+    settings.openAlexApiKey = decryptSecret(settings.openAlexApiKey);
+  }
+  if (webdav && typeof webdav.password === 'string') {
+    webdav.password = decryptSecret(webdav.password);
+  }
+  if (githubSync && typeof githubSync.token === 'string') {
+    githubSync.token = decryptSecret(githubSync.token);
+  }
   const categories = db.prepare(`
     SELECT
       id,
@@ -685,9 +695,27 @@ function saveLibraryToDb(db, appPaths, normalizeLibrary, library) {
         .map((row) => [row.id, row.last_read_at]),
     );
     clearData(db);
-    saveKeyValueTable(db, 'library_settings', normalized.settings);
-    saveKeyValueTable(db, 'webdav_settings', normalized.webdav);
-    saveKeyValueTable(db, 'github_sync_settings', normalized.githubSync);
+    const persistedSettings = {
+      ...normalized.settings,
+      ...(typeof normalized.settings?.openAlexApiKey === 'string'
+        ? { openAlexApiKey: encryptSecret(normalized.settings.openAlexApiKey) }
+        : {}),
+    };
+    const persistedWebdav = {
+      ...normalized.webdav,
+      ...(typeof normalized.webdav?.password === 'string'
+        ? { password: encryptSecret(normalized.webdav.password) }
+        : {}),
+    };
+    const persistedGithubSync = {
+      ...normalized.githubSync,
+      ...(typeof normalized.githubSync?.token === 'string'
+        ? { token: encryptSecret(normalized.githubSync.token) }
+        : {}),
+    };
+    saveKeyValueTable(db, 'library_settings', persistedSettings);
+    saveKeyValueTable(db, 'webdav_settings', persistedWebdav);
+    saveKeyValueTable(db, 'github_sync_settings', persistedGithubSync);
     db.prepare(`
       INSERT INTO library_meta (key, value)
       VALUES ('initialized', '1'), ('version', '1')

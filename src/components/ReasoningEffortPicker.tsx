@@ -118,7 +118,7 @@ export function ReasoningEffortPicker({
   const menu = open ? (
     <div
       ref={menuRef}
-      className="pq-popover-in fixed z-[10000] overflow-hidden rounded-[8px] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
+      className="pq-popover-in fixed z-[10000] overflow-hidden rounded-[var(--pq-radius-md)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-1 shadow-[var(--pq-shadow-dialog)]"
       style={menuStyle}
     >
       {activeOptions.map((option) => {
@@ -133,7 +133,7 @@ export function ReasoningEffortPicker({
               setOpen(false);
             }}
             className={cn(
-              'flex h-7 w-full items-center justify-between gap-2 rounded-[5px] bg-transparent px-2 text-left text-[12px] transition-colors',
+              'flex h-7 w-full items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] bg-transparent px-2 text-left text-pq-sm transition-colors',
               selected
                 ? 'font-medium text-[var(--pq-accent)]'
                 : 'text-[var(--pq-text)] hover:bg-[var(--pq-hover)]',
@@ -159,7 +159,7 @@ export function ReasoningEffortPicker({
         className={cn(
           ghost
             ? cn(
-                'inline-flex h-6 items-center gap-1 rounded-[5px] bg-transparent px-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--pq-hover)]',
+                'inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] bg-transparent px-1.5 text-pq-sm font-medium transition-colors hover:bg-[var(--pq-hover)]',
                 effectiveValue === 'auto'
                   ? 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]'
                   : 'text-[var(--pq-accent)]',

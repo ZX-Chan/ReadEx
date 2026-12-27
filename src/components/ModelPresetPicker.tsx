@@ -204,17 +204,17 @@ export function ModelPresetPicker({
     <>
       <div
         ref={providerMenuRef}
-        className="pq-card pq-model-menu fixed z-[10020] flex origin-top flex-col overflow-hidden rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0 shadow-[var(--pq-shadow-dialog)]"
+        className="pq-card pq-model-menu fixed z-[10020] flex origin-top flex-col overflow-hidden rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0 shadow-[var(--pq-shadow-dialog)]"
         style={providerMenuStyle}
       >
         <div className="shrink-0 border-b border-[var(--pq-border-subtle)] px-2.5 py-1.5">
-          <div className="truncate text-[10.5px] font-medium text-[var(--pq-text-muted)]">
+          <div className="truncate text-pq-xs font-medium text-[var(--pq-text-muted)]">
             {l('选择厂商 / 平台', 'Select Provider')}
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-1">
           {providerGroups.length === 0 ? (
-            <div className="px-2 py-1.5 text-[11.5px] text-[var(--pq-text-muted)]">
+            <div className="px-2 py-1.5 text-pq-sm text-[var(--pq-text-muted)]">
               {l('请先在设置中启用模型', 'Enable a model in Settings')}
             </div>
           ) : (
@@ -232,7 +232,7 @@ export function ModelPresetPicker({
                   onMouseEnter={() => setActiveProviderId(group.id)}
                   onClick={() => setActiveProviderId(group.id)}
                   className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] transition-colors',
+                    'flex w-full items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] px-2 py-1.5 text-left text-pq-sm transition-colors',
                     isActiveGroup
                       ? 'bg-[var(--pq-hover)] text-[var(--pq-text)]'
                       : isSelectedGroup
@@ -251,7 +251,7 @@ export function ModelPresetPicker({
                   </span>
                   <span className="flex shrink-0 items-center gap-1">
                     {group.kind === 'local_cli' ? (
-                      <span className="rounded bg-[var(--pq-surface-3)] px-1 py-0.2 text-[9.5px] font-medium text-[var(--pq-text-faint)]">
+                      <span className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-3)] px-1 py-0.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                         CLI
                       </span>
                     ) : null}
@@ -267,11 +267,11 @@ export function ModelPresetPicker({
       {activeProviderGroup ? (
         <div
           ref={modelMenuRef}
-          className="pq-card pq-model-menu fixed z-[10021] flex flex-col overflow-hidden rounded-[7px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0 shadow-[var(--pq-shadow-dialog)]"
+          className="pq-card pq-model-menu fixed z-[10021] flex flex-col overflow-hidden rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0 shadow-[var(--pq-shadow-dialog)]"
           style={modelMenuStyle}
         >
           <div className="shrink-0 border-b border-[var(--pq-border-subtle)] px-2.5 py-1.5">
-            <div className="truncate text-[10.5px] font-medium text-[var(--pq-text-muted)]">
+            <div className="truncate text-pq-xs font-medium text-[var(--pq-text-muted)]">
               {activeProviderGroup.name}
             </div>
           </div>
@@ -287,7 +287,7 @@ export function ModelPresetPicker({
                     setOpen(false);
                   }}
                   className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] transition-colors',
+                    'flex w-full items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] px-2 py-1.5 text-left text-pq-sm transition-colors',
                     selected
                       ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                       : 'text-[var(--pq-text)] hover:bg-[var(--pq-hover)]',
@@ -318,10 +318,10 @@ export function ModelPresetPicker({
         className={cn(
           'group flex items-center gap-1 transition-colors',
           ghost
-            ? 'h-6 max-w-[144px] rounded-[5px] px-1.5 text-[11.5px] font-medium text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]'
+            ? 'h-6 max-w-[144px] rounded-[var(--pq-radius-sm)] px-1.5 text-pq-sm font-medium text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]'
             : pill
-              ? 'h-9 w-[136px] max-w-[190px] gap-2 rounded-full border border-[rgba(15,23,42,0.10)] bg-white px-3 text-sm text-[var(--pq-text-muted)] shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_20px_rgba(15,23,42,0.04)] hover:border-[rgba(13,148,136,0.22)] hover:bg-white hover:shadow-[0_2px_5px_rgba(15,23,42,0.06),0_12px_26px_rgba(15,23,42,0.06)] sm:w-[156px] sm:px-4 dark:border-white/10 dark:bg-white/8'
-              : 'pq-input h-10 max-w-[190px] gap-2 rounded-xl px-3 text-sm text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-accent-soft)]',
+              ? 'h-8 w-[136px] max-w-[190px] gap-2 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-3 text-pq-sm text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)] sm:w-[156px]'
+              : 'pq-input h-9 max-w-[190px] gap-2 rounded-[var(--pq-radius-md)] px-3 text-pq-sm text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-accent-soft)]',
           compact && !ghost ? 'w-10 justify-center px-0' : !pill && !ghost && 'w-[190px]',
         )}
       >

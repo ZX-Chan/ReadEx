@@ -58,14 +58,14 @@ export function PdfPageOverlay({
             key={block.blockId}
             aria-label={block.blockId}
             className={cn(
-              'absolute rounded-lg border transition-all duration-200',
+              'absolute rounded-[var(--pq-radius-md)] border transition-colors duration-200',
               isActive &&
                 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]',
               !isActive && isHovered && 'border-amber-300 bg-amber-200/18',
               !isActive &&
                 !isHovered &&
                 isAiLinked &&
-                'border-amber-400/60 bg-amber-300/[0.24] shadow-[0_0_0_2px_rgba(251,191,36,0.12)]',
+                'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]',
               !isActive && !isHovered && !isAiLinked && 'border-transparent bg-transparent',
             )}
             style={bboxToCssStyle(
@@ -119,7 +119,7 @@ export function PdfPageOverlay({
               <div
                 className={cn(
                   'pointer-events-none h-full w-full',
-                  isUserHighlight ? 'rounded-[2px]' : 'bg-transparent',
+                  isUserHighlight ? 'rounded-[var(--pq-radius-sm)]' : 'bg-transparent',
                 )}
                 style={{
                   backgroundColor: isUserHighlight
@@ -159,7 +159,7 @@ export function PdfPageOverlay({
                   title={annotationTitle}
                   aria-label={l('高亮标记', 'Highlight annotation')}
                   className={cn(
-                    'pointer-events-auto absolute -left-[7px] top-[1px] h-[12px] w-[7px] cursor-pointer rounded-[2px] transition-opacity',
+                    'pointer-events-auto absolute -left-[7px] top-[1px] h-[12px] w-[7px] cursor-pointer rounded-[var(--pq-radius-sm)] transition-opacity',
                     isSelected ? 'ring-1 ring-[var(--pq-accent)] opacity-100' : 'opacity-75 hover:opacity-100',
                   )}
                   style={{ backgroundColor: hexColor }}
@@ -182,7 +182,7 @@ export function PdfPageOverlay({
             {/* Soft Zotero/PDF-Expert-style translucent highlight so the annotated passage is immediately clear without obscuring text */}
             <div
               className={cn(
-                'pointer-events-none absolute -inset-x-[2px] -inset-y-[1px] rounded-[3px] transition-colors duration-150',
+                'pointer-events-none absolute -inset-x-[2px] -inset-y-[1px] rounded-[var(--pq-radius-sm)] transition-colors duration-150',
                 isSelected
                   ? 'bg-[var(--pq-accent)]/[0.18]'
                   : 'bg-amber-400/[0.12] group-hover/ann:bg-amber-400/[0.22]',
@@ -202,7 +202,7 @@ export function PdfPageOverlay({
                   onAnnotationSelect?.(annotation.id, event.currentTarget.getBoundingClientRect());
                 }}
                 className={cn(
-                  'pointer-events-auto absolute -left-[28px] -top-[2px] inline-flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-[6px] transition-all duration-150 hover:scale-110 focus:outline-none',
+                  'pointer-events-auto absolute -left-[28px] -top-[2px] inline-flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-[var(--pq-radius-sm)] transition-colors duration-150 hover:scale-110 focus:outline-none',
                   isSelected
                     ? 'text-[var(--pq-accent)] drop-shadow-[0_1px_3px_rgba(0,0,0,0.32)]'
                     : 'text-amber-500/90 hover:text-amber-500 drop-shadow-[0_1px_3px_rgba(0,0,0,0.25)]',
@@ -228,7 +228,7 @@ export function PdfPageOverlay({
 
       {activeHighlight && activeHighlight.pageIndex === pageIndex && activeHighlightSource ? (
         <div
-          className="absolute z-[5] rounded-[4px] border border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]"
+          className="absolute z-[5] rounded-[var(--pq-radius-sm)] border border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]"
           style={bboxToCssStyle(
             activeHighlight.bbox,
             resolveBBoxBaseSize(activeHighlightSource, originalPage),

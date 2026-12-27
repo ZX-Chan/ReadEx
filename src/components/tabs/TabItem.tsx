@@ -1,4 +1,4 @@
-import { BookOpenCheck, Bot, FileText, GitBranch, Library, NotebookText, X } from 'lucide-react';
+import { BookOpenCheck, Bot, Columns2, FileText, GitBranch, Library, NotebookText, X } from 'lucide-react';
 import type { DragEvent, MouseEvent } from 'react';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import type { AppTab } from '../../stores/useTabsStore';
@@ -9,6 +9,7 @@ export type TabDropPosition = 'before' | 'after';
 interface TabItemProps {
   tab: AppTab;
   active: boolean;
+  isSplit?: boolean;
   showDividerAfter?: boolean;
   dragging: boolean;
   dropPosition: TabDropPosition | null;
@@ -25,6 +26,7 @@ interface TabItemProps {
 function TabItem({
   tab,
   active,
+  isSplit = false,
   showDividerAfter = false,
   dragging,
   dropPosition,
@@ -88,7 +90,7 @@ function TabItem({
         onContextMenu={(event) => onContextMenu(event, tab)}
         title={tab.title}
         className={cn(
-          'group relative flex h-full min-w-0 cursor-default items-center gap-1.5 rounded-[7px] border pl-2.5 pr-1.5 text-[12px] leading-none tracking-[-0.005em] transition-all duration-150',
+          'group relative flex h-full min-w-0 cursor-default items-center gap-1.5 rounded-[var(--pq-radius-md)] border pl-2.5 pr-1.5 text-pq-sm leading-none tracking-[-0.005em] transition-colors duration-150',
           isHomeTab ? 'w-auto max-w-[144px]' : 'min-w-[88px] max-w-[216px]',
           !closable && 'pr-2.5',
           dragging ? 'opacity-45 scale-[0.98]' : '',
@@ -114,6 +116,15 @@ function TabItem({
           <Icon className="h-[13px] w-[13px]" strokeWidth={active ? 2 : 1.75} />
         </span>
         <span className="min-w-0 flex-1 truncate text-left">{tab.title}</span>
+        {isSplit ? (
+          <span
+            className="inline-flex shrink-0 items-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] p-0.5 text-[var(--pq-accent)]"
+            title={l('正在右侧分屏对照', 'Open in split view')}
+            aria-label={l('正在右侧分屏对照', 'Open in split view')}
+          >
+            <Columns2 className="h-3 w-3" strokeWidth={1.9} />
+          </span>
+        ) : null}
         {tab.type === 'note' && tab.externalUpdate ? (
           <span
             className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--pq-accent)]"
@@ -127,7 +138,7 @@ function TabItem({
             draggable={false}
             onClick={handleClose}
             className={cn(
-              'ml-0.5 inline-flex h-[18px] w-[18px] shrink-0 cursor-default items-center justify-center rounded-[5px] text-[var(--pq-text-faint)] transition-all hover:bg-[var(--pq-active)] hover:text-[var(--pq-text)]',
+              'ml-0.5 inline-flex h-[18px] w-[18px] shrink-0 cursor-default items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-active)] hover:text-[var(--pq-text)]',
               active ? 'opacity-75 hover:opacity-100' : 'opacity-0 group-hover:opacity-100',
             )}
             aria-label={l(`关闭 ${tab.title}`, `Close ${tab.title}`)}

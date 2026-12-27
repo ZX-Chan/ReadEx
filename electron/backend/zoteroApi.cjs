@@ -1,5 +1,6 @@
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { appFetch } = require('./networkFetch.cjs');
 const { cleanString, readRequestJson, safeFileName } = require('./utils.cjs');
 
 const ZOTERO_API_BASE = 'https://api.zotero.org';
@@ -37,9 +38,10 @@ function safePdfFilename(input, fallbackKey) {
 }
 
 async function loadPdfChild(apiKey, userId, itemKey) {
-  const response = await fetch(
+  const response = await appFetch(
     `${ZOTERO_API_BASE}/users/${encodeURIComponent(userId)}/items/${encodeURIComponent(itemKey)}/children?format=json&limit=100`,
     { headers: zoteroHeaders(apiKey) },
+    { timeoutMs: 30_000 },
   );
   const children = await readRequestJson(response, 'Zotero child items');
 
@@ -52,9 +54,11 @@ async function lookupZoteroKey(apiKey) {
   const trimmed = cleanString(apiKey);
   if (!trimmed) throw new Error('Zotero API key cannot be empty');
 
-  const response = await fetch(`${ZOTERO_API_BASE}/keys/${encodeURIComponent(trimmed)}`, {
-    headers: zoteroHeaders(trimmed),
-  });
+  const response = await appFetch(
+    `${ZOTERO_API_BASE}/keys/${encodeURIComponent(trimmed)}`,
+    { headers: zoteroHeaders(trimmed) },
+    { timeoutMs: 30_000 },
+  );
   const data = await readRequestJson(response, 'Zotero key');
 
   return {
@@ -71,9 +75,10 @@ async function listZoteroLibraryItems(options) {
   if (!apiKey) throw new Error('Zotero API key cannot be empty');
   if (!userId) throw new Error('Zotero user id cannot be empty');
 
-  const response = await fetch(
+  const response = await appFetch(
     `${ZOTERO_API_BASE}/users/${encodeURIComponent(userId)}/items/top?format=json&sort=dateModified&direction=desc&limit=${limit}`,
     { headers: zoteroHeaders(apiKey) },
+    { timeoutMs: 30_000 },
   );
   const items = await readRequestJson(response, 'Zotero items');
   const output = [];
@@ -111,9 +116,10 @@ async function downloadZoteroAttachmentPdf(options, appPaths) {
   await fsp.mkdir(appPaths.remotePdfDownloadDir, { recursive: true });
   const filename = safePdfFilename(options.filename, attachmentKey);
   const outputPath = path.join(appPaths.remotePdfDownloadDir, `${Buffer.from(attachmentKey).toString('base64url')}-${filename}`);
-  const response = await fetch(
+  const response = await appFetch(
     `${ZOTERO_API_BASE}/users/${encodeURIComponent(userId)}/items/${encodeURIComponent(attachmentKey)}/file`,
     { headers: zoteroHeaders(apiKey) },
+    { timeoutMs: 60_000 },
   );
 
   if (!response.ok) {

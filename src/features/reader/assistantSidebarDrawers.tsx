@@ -225,14 +225,14 @@ function NotesDrawerContent({
           icon={<FileText className="h-4 w-4" strokeWidth={1.8} />}
           contentClassName="space-y-3"
           actions={
-            <div className="inline-flex rounded-xl border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5">
+            <div className="inline-flex rounded-[var(--pq-radius-lg)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5">
               {viewModeOptions.map((option) => (
                 <button
                   key={option.key}
                   type="button"
                   onClick={() => setViewMode(option.key)}
                   className={cn(
-                    'rounded-lg px-2.5 py-1 text-xs font-semibold transition',
+                    'rounded-[var(--pq-radius-md)] px-2.5 py-1 text-xs font-semibold transition',
                     viewMode === option.key
                       ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-sm)]'
                       : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
@@ -258,7 +258,7 @@ function NotesDrawerContent({
                   viewMode === 'split' ? 'min-h-[180px]' : 'min-h-[360px]',
                 )}
               />
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--pq-text-faint)]">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-pq-xs text-[var(--pq-text-faint)]">
                 <span>
                   {l(
                     `${noteStats.characters} 字符 · ${noteStats.lines} 行`,
@@ -271,12 +271,12 @@ function NotesDrawerContent({
           ) : null}
 
           {viewMode !== 'edit' ? (
-            <div className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/60 px-4 py-4">
+            <div className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-4 py-4">
               <div className="mb-3 flex items-center justify-between gap-2">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--pq-text-faint)]">
+                <div className="text-pq-xs font-semibold text-[var(--pq-text-faint)]">
                   {l('实时预览', 'Live Preview')}
                 </div>
-                <span className="rounded-full border border-emerald-500/25 bg-[var(--pq-success-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--pq-success)]">
+                <span className="rounded-full border border-emerald-500/25 bg-[var(--pq-success-bg)] px-2 py-0.5 text-pq-xs font-medium text-[var(--pq-success)]">
                   Markdown
                 </span>
               </div>
@@ -329,7 +329,7 @@ function NotesDrawerContent({
               return (
                 <div
                   key={note.id}
-                  className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/65 p-3.5"
+                  className="rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-3.5"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -338,7 +338,7 @@ function NotesDrawerContent({
                       </div>
                       <div className="mt-1 text-xs text-[var(--pq-text-faint)]">{note.sourceLabel}</div>
                     </div>
-                    <span className="pq-chip px-2 py-0.5 text-[11px]">
+                    <span className="pq-chip px-2 py-0.5 text-pq-xs">
                       {note.kind}
                     </span>
                   </div>
@@ -352,7 +352,7 @@ function NotesDrawerContent({
                     )}
                   </div>
                   {note.filePath ? (
-                    <div className="mt-3 break-all text-[11px] text-[var(--pq-text-faint)]">{note.filePath}</div>
+                    <div className="mt-3 break-all text-pq-xs text-[var(--pq-text-faint)]">{note.filePath}</div>
                   ) : null}
                 </div>
               );

@@ -111,11 +111,11 @@ class WorkspaceErrorBoundary extends Component<WorkspaceErrorBoundaryProps, Work
     if (this.state.error) {
       return (
         <div className="pq-floating-canvas flex h-full min-h-0 items-center justify-center p-6">
-          <div className="max-w-xl rounded-[14px] bg-[var(--pq-surface-2)] p-5">
+          <div className="max-w-xl rounded-[var(--pq-radius-lg)] bg-[var(--pq-surface-2)] p-5">
             <div className="text-sm font-semibold text-[var(--pq-text)]">
               {this.props.name} workspace failed to load
             </div>
-            <pre className="mt-3 max-h-44 overflow-auto whitespace-pre-wrap rounded-[10px] bg-[var(--pq-surface-1)] p-3 text-xs leading-5 text-[var(--pq-text-muted)]">
+            <pre className="mt-3 max-h-44 overflow-auto whitespace-pre-wrap rounded-[var(--pq-radius-lg)] bg-[var(--pq-surface-1)] p-3 text-xs leading-5 text-[var(--pq-text-muted)]">
               {this.state.error.message}
             </pre>
             <button
@@ -578,7 +578,7 @@ function App() {
                     aria-label={label}
                     aria-current={active ? 'page' : undefined}
                     className={[
-                      'inline-flex h-[26px] cursor-default items-center gap-1.5 rounded-[calc(var(--pq-radius-sm)-1px)] px-2 text-[12px] font-medium transition-colors',
+                      'pq-app-topnav-item inline-flex h-[26px] cursor-default items-center gap-1.5 rounded-[calc(var(--pq-radius-sm)-1px)] px-2 font-medium transition-colors',
                       active
                         ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)]'
                         : 'bg-transparent text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
@@ -727,7 +727,7 @@ function App() {
               <button
                 type="button"
                 onClick={() => emitOpenPreferences('sync')}
-                className="hidden h-6 items-center gap-1.5 rounded-full border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 text-[11px] font-medium text-[var(--pq-text-muted)] transition hover:border-[var(--pq-accent)] hover:text-[var(--pq-text)] sm:inline-flex"
+                className="hidden h-6 items-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-accent)] hover:text-[var(--pq-text)] sm:inline-flex"
                 title={syncLiveState.progress?.message || (isEnglish ? 'GitHub Sync in progress' : 'GitHub 云同步正在后台运行')}
               >
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--pq-accent)]" />
@@ -745,7 +745,7 @@ function App() {
               <button
                 type="button"
                 onClick={() => emitOpenPreferences('updates')}
-                className="hidden h-6 items-center gap-1 rounded-full bg-[var(--pq-accent)]/12 px-2 text-[11px] font-medium text-[var(--pq-accent)] transition hover:bg-[var(--pq-accent)]/20 sm:inline-flex"
+                className="hidden h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-2 text-pq-xs font-medium text-[var(--pq-accent)] transition-colors hover:bg-[var(--pq-accent-bg-hover)] sm:inline-flex"
                 title={isEnglish ? `New version v${availableUpdateVersion} available` : `发现新版本 v${availableUpdateVersion}，点击查看更新`}
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--pq-accent)]" />
@@ -819,7 +819,7 @@ function App() {
                       aria-label={label}
                       aria-current={active ? 'page' : undefined}
                       className={[
-                        'relative flex h-[48px] w-full cursor-default flex-col items-center justify-center gap-1 rounded-[var(--pq-radius-sm)] transition-colors',
+                        'relative flex h-[46px] w-full cursor-default flex-col items-center justify-center gap-1 rounded-[var(--pq-radius-sm)] transition-colors',
                         active
                           ? 'bg-[var(--pq-active)] text-[var(--pq-text)]'
                           : 'bg-transparent text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
@@ -828,8 +828,8 @@ function App() {
                       {active ? (
                         <span className="absolute left-0 top-2.5 bottom-2.5 w-[2px] rounded-r bg-[var(--pq-accent)]" />
                       ) : null}
-                      <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2 : 1.75} />
-                      <span className="text-[10.5px] font-medium leading-none">{label}</span>
+                      <Icon className="h-[17px] w-[17px]" strokeWidth={active ? 2 : 1.75} />
+                      <span className="pq-app-rail-label max-w-full truncate">{label}</span>
                     </button>
                   );
                 })}

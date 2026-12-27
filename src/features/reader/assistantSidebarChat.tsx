@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Copy,
   Download,
   ExternalLink,
@@ -61,6 +62,7 @@ import {
   getQaContextBadgeTone,
 } from './readerQaContext';
 import {
+  buildBuddyPageLinkIndex,
   injectQaSourceAnchorLinks,
   parseQaSourceAnchorHref,
   stripQaSourceAnchors,
@@ -480,8 +482,14 @@ function useReaderChatLocaleText() {
   );
 }
 
-function buildSandboxHtml(fragment: string): string {
+function buildSandboxHtml(fragment: string, isDark: boolean): string {
   const html = normalizeHtmlFragment(fragment);
+  const fg = isDark ? '#ebeae4' : '#1c1b18';
+  const muted = isDark ? '#a2a098' : '#585650';
+  const border = isDark ? 'rgba(255,255,245,0.12)' : 'rgba(24,24,22,0.12)';
+  const surface = isDark ? '#242421' : '#f4f4f1';
+  const accent = isDark ? '#6ea1ce' : '#275780';
+  const codeBg = isDark ? '#141413' : '#1f2024';
 
   return `<!doctype html>
 <html>
@@ -491,10 +499,10 @@ function buildSandboxHtml(fragment: string): string {
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:;" />
     <style>
       :root {
-        color-scheme: light;
-        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color-scheme: ${isDark ? 'dark' : 'light'};
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
         line-height: 1.65;
-        color: #0f172a;
+        color: ${fg};
         background: transparent;
       }
       * { box-sizing: border-box; }
@@ -545,31 +553,31 @@ function buildSandboxHtml(fragment: string): string {
         min-width: 0;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)) !important;
       }
-      h1, h2, h3, h4 { margin: 1.1em 0 0.55em; line-height: 1.25; color: #0f172a; }
+      h1, h2, h3, h4 { margin: 1.1em 0 0.55em; line-height: 1.25; color: ${fg}; }
       h1 { font-size: 1.35rem; }
       h2 { font-size: 1.15rem; }
       h3 { font-size: 1rem; }
       p, ul, ol, blockquote, table, pre { margin: 0.75em 0; }
       ul, ol { padding-left: 1.35rem; }
-      a { color: #0d9488; }
+      a { color: ${accent}; }
       table { width: 100%; border-collapse: collapse; overflow: hidden; }
-      th, td { border: 1px solid #e7e5e4; padding: 8px 10px; vertical-align: top; }
-      th { background: #f5f5f4; text-align: left; font-weight: 650; }
-      code { border-radius: 6px; background: #f5f5f4; padding: 0.1rem 0.35rem; color: #0f766e; }
+      th, td { border: 1px solid ${border}; padding: 8px 10px; vertical-align: top; }
+      th { background: ${surface}; text-align: left; font-weight: 600; }
+      code { border-radius: 6px; background: ${surface}; padding: 0.1rem 0.35rem; color: ${accent}; }
       pre {
         max-width: 100%;
         overflow-x: auto;
-        border-radius: 14px;
-        background: #0f172a;
+        border-radius: 8px;
+        background: ${codeBg};
         padding: 12px;
-        color: #e2e8f0;
+        color: #ebeae4;
       }
       pre code { background: transparent; color: inherit; padding: 0; }
       blockquote {
-        border-left: 4px solid #99f6e4;
-        background: #f0fdfa;
+        border-left: 3px solid ${accent};
+        background: ${surface};
         padding: 10px 12px;
-        color: #334155;
+        color: ${muted};
       }
       img, svg, canvas, video { max-width: 100%; height: auto; }
     </style>
@@ -581,8 +589,9 @@ function buildSandboxHtml(fragment: string): string {
 function HtmlAnswerFrame({ content }: { content: string }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [height, setHeight] = useState(180);
+  const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
   const debouncedContent = useDebouncedValue(content, 80);
-  const srcDoc = useMemo(() => buildSandboxHtml(debouncedContent), [debouncedContent]);
+  const srcDoc = useMemo(() => buildSandboxHtml(debouncedContent, isDark), [debouncedContent, isDark]);
 
   const resizeFrame = () => {
     const iframe = iframeRef.current;
@@ -641,7 +650,7 @@ function HtmlAnswerPreview({ content }: { content: string }) {
 
   if (segments.length === 0) {
     return (
-      <div className="rounded-2xl border border-[var(--pq-accent-border)] bg-[var(--pq-accent-bg)] px-3 py-2 text-xs leading-5 text-[var(--pq-accent)]">
+      <div className="rounded-[var(--pq-radius-lg)] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-bg)] px-3 py-2 text-xs leading-5 text-[var(--pq-accent)]">
         {l('正在生成可视化回答...', 'Generating visual preview...')}
       </div>
     );
@@ -716,6 +725,13 @@ export interface ChatWorkspacePanelProps {
   onCitationClick?: (citation: DocumentChatCitation) => void;
   onQaPassageHover?: (payload: QaPassageHoverPayload | null) => void;
   onQaPassageDoubleClick?: (payload: QaPassageHoverPayload) => void;
+  onQaPassagePin?: (payload: QaPassageHoverPayload) => void;
+  onQuoteAttachmentClick?: (attachment: DocumentChatAttachment, messageId?: string) => void;
+  onClearAiPinnedTarget?: () => void;
+  currentPdfPage?: number;
+  activePinnedAnchorKey?: string | null;
+  activePinnedMessageId?: string | null;
+  buddyLocateSignal?: { messageId: string; anchorKey?: string; nonce: number } | null;
   onSaveAssistantMessageAsNote?: (message: DocumentChatMessage) => void;
   onPinAssistantMessageToPdf?: (message: DocumentChatMessage) => void;
   pinningMessageId?: string | null;
@@ -774,6 +790,13 @@ export function ChatWorkspacePanel({
   onCitationClick,
   onQaPassageHover,
   onQaPassageDoubleClick,
+  onQaPassagePin,
+  onQuoteAttachmentClick,
+  onClearAiPinnedTarget: _onClearAiPinnedTarget,
+  currentPdfPage,
+  activePinnedAnchorKey = null,
+  activePinnedMessageId = null,
+  buddyLocateSignal = null,
   onSaveAssistantMessageAsNote,
   onPinAssistantMessageToPdf,
   pinningMessageId = null,
@@ -806,6 +829,110 @@ export function ChatWorkspacePanel({
   const handleHistoryWheelCapture = useWheelScrollDelegate({ rootRef: historyRootRef });
   const handleChatWheelCapture = useWheelScrollDelegate({ rootRef: chatRootRef });
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [spotlightTarget, setSpotlightTarget] = useState<{
+    messageId: string;
+    anchorKey?: string;
+  } | null>(null);
+  const [pageRefCursor, setPageRefCursor] = useState(0);
+  const hoverTimerRef = useRef<number | null>(null);
+  const clearHoverTimerRef = useRef<number | null>(null);
+  const spotlightTimerRef = useRef<number | null>(null);
+  const lastLocateNonceRef = useRef(0);
+
+  const cancelHoverTimers = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (clearHoverTimerRef.current !== null) {
+      window.clearTimeout(clearHoverTimerRef.current);
+      clearHoverTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleQaHover = useCallback(
+    (payload: QaPassageHoverPayload, delayMs: number) => {
+      if (!onQaPassageHover) return;
+      cancelHoverTimers();
+      hoverTimerRef.current = window.setTimeout(() => {
+        hoverTimerRef.current = null;
+        onQaPassageHover(payload);
+      }, delayMs);
+    },
+    [cancelHoverTimers, onQaPassageHover],
+  );
+
+  const scheduleClearQaHover = useCallback(
+    (delayMs = 120) => {
+      if (!onQaPassageHover) return;
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
+      }
+      if (clearHoverTimerRef.current !== null) {
+        window.clearTimeout(clearHoverTimerRef.current);
+      }
+      clearHoverTimerRef.current = window.setTimeout(() => {
+        clearHoverTimerRef.current = null;
+        onQaPassageHover(null);
+      }, delayMs);
+    },
+    [onQaPassageHover],
+  );
+
+  const triggerSpotlight = useCallback((messageId: string, anchorKey?: string, durationMs = 2000) => {
+    if (spotlightTimerRef.current !== null) {
+      window.clearTimeout(spotlightTimerRef.current);
+    }
+    shouldStickToBottomRef.current = false;
+    setSpotlightTarget({ messageId, anchorKey });
+    window.requestAnimationFrame(() => {
+      const container = chatScrollRef.current;
+      if (!container) return;
+      const escapedMsgId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(messageId) : messageId;
+      const msgEl = container.querySelector<HTMLElement>(`[data-qa-message-id="${escapedMsgId}"]`);
+      if (!msgEl) return;
+      let targetEl: HTMLElement = msgEl;
+      if (anchorKey) {
+        const escapedKey = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(anchorKey) : anchorKey;
+        const anchorEl = msgEl.querySelector<HTMLElement>(`[data-src-anchor-key="${escapedKey}"]`);
+        if (anchorEl) targetEl = anchorEl;
+      }
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    });
+    spotlightTimerRef.current = window.setTimeout(() => {
+      spotlightTimerRef.current = null;
+      setSpotlightTarget(null);
+    }, durationMs);
+  }, []);
+
+  useEffect(() => () => {
+    cancelHoverTimers();
+    if (spotlightTimerRef.current !== null) {
+      window.clearTimeout(spotlightTimerRef.current);
+    }
+  }, [cancelHoverTimers]);
+
+  const buddyPageLinkIndex = useMemo(
+    () => buildBuddyPageLinkIndex(messages),
+    [messages],
+  );
+  const currentPageRefs = useMemo(
+    () => (currentPdfPage ? buddyPageLinkIndex.get(currentPdfPage) ?? [] : []),
+    [buddyPageLinkIndex, currentPdfPage],
+  );
+
+  useEffect(() => {
+    setPageRefCursor(0);
+  }, [currentPdfPage, selectedSessionId]);
+
+  useEffect(() => {
+    if (!buddyLocateSignal || buddyLocateSignal.nonce === lastLocateNonceRef.current) {
+      return;
+    }
+    lastLocateNonceRef.current = buddyLocateSignal.nonce;
+    triggerSpotlight(buddyLocateSignal.messageId, buddyLocateSignal.anchorKey, 2000);
+  }, [buddyLocateSignal, triggerSpotlight]);
   const [composerWidth, setComposerWidth] = useState(0);
   const [compactActionsOpen, setCompactActionsOpen] = useState(false);
   const [compactActionsAnchor, setCompactActionsAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -1279,7 +1406,7 @@ export function ChatWorkspacePanel({
     <div
       ref={panelRef}
       className={cn(
-        'pq-saas-scope pq-chat-workspace paperquay-assistant relative flex h-full min-h-0 overflow-hidden bg-transparent',
+        'pq-chat-workspace paperquay-assistant relative flex h-full min-h-0 overflow-hidden bg-transparent',
         workspaceMode && 'min-h-[520px]',
       )}
     >
@@ -1293,7 +1420,7 @@ export function ChatWorkspacePanel({
             className="pq-reader-sidebar-chat-toolbar grid min-h-7 grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5"
           >
             <div className="min-w-0 pr-1">
-              <div className="truncate text-[13px] font-semibold text-[var(--pq-text)]">
+              <div className="truncate text-pq-base font-semibold text-[var(--pq-text)]">
                 {activeSession?.title || l('新对话', 'New Chat')}
               </div>
             </div>
@@ -1349,7 +1476,7 @@ export function ChatWorkspacePanel({
                       <button
                         type="button"
                         onClick={handleDownloadSessionMarkdown}
-                        className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                        className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-sm text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
                       >
                         <Download className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                         <span>{l('导出为 Markdown (.md)', 'Export as Markdown (.md)')}</span>
@@ -1357,7 +1484,7 @@ export function ChatWorkspacePanel({
                       <button
                         type="button"
                         onClick={() => void handleCopySessionMarkdown()}
-                        className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                        className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-sm text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
                       >
                         <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                         <span>{l('复制整段 Markdown', 'Copy full Markdown')}</span>
@@ -1369,7 +1496,7 @@ export function ChatWorkspacePanel({
                             onSaveSessionAsNote();
                             setExportMenuOpen(false);
                           }}
-                          className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
+                          className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-sm text-[var(--pq-text)] transition hover:bg-[var(--pq-hover)]"
                         >
                           <FilePlus2 className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
                           <span>{hasLivingNote ? l('整段追加到精读笔记', 'Append session to note') : l('整段存为精读笔记', 'Save session as note')}</span>
@@ -1417,6 +1544,65 @@ export function ChatWorkspacePanel({
           </div>
         </div>
 
+        {currentPageRefs.length > 0 && currentPdfPage ? (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] px-3 py-1 text-pq-xs text-[var(--pq-text-muted)]">
+            <button
+              type="button"
+              onClick={() => {
+                const idx = pageRefCursor % currentPageRefs.length;
+                const ref = currentPageRefs[idx];
+                if (ref) {
+                  triggerSpotlight(ref.messageId, ref.anchorKey, 1800);
+                  setPageRefCursor((idx + 1) % currentPageRefs.length);
+                }
+              }}
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-left transition-colors hover:text-[var(--pq-accent)]"
+              title={currentPageRefs[pageRefCursor % currentPageRefs.length]?.snippet}
+            >
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--pq-accent)]" />
+              <span className="truncate font-medium tabular-nums">
+                {l(
+                  `第 ${currentPdfPage} 页 · ${currentPageRefs.length} 处 Buddy 解读`,
+                  `p.${currentPdfPage} · ${currentPageRefs.length} Buddy ref${currentPageRefs.length > 1 ? 's' : ''}`,
+                )}
+              </span>
+            </button>
+            {currentPageRefs.length > 1 ? (
+              <div className="flex shrink-0 items-center gap-0.5">
+                <span className="mr-0.5 tabular-nums text-[var(--pq-text-faint)]">
+                  {(pageRefCursor % currentPageRefs.length) + 1}/{currentPageRefs.length}
+                </span>
+                <button
+                  type="button"
+                  aria-label={l('上一处解读', 'Previous reference')}
+                  onClick={() => {
+                    const nextIdx = (pageRefCursor - 1 + currentPageRefs.length) % currentPageRefs.length;
+                    setPageRefCursor(nextIdx);
+                    const ref = currentPageRefs[nextIdx];
+                    if (ref) triggerSpotlight(ref.messageId, ref.anchorKey, 1800);
+                  }}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                >
+                  <ChevronUp className="h-3 w-3" strokeWidth={1.9} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={l('下一处解读', 'Next reference')}
+                  onClick={() => {
+                    const nextIdx = (pageRefCursor + 1) % currentPageRefs.length;
+                    setPageRefCursor(nextIdx);
+                    const ref = currentPageRefs[nextIdx];
+                    if (ref) triggerSpotlight(ref.messageId, ref.anchorKey, 1800);
+                  }}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                >
+                  <ChevronDown className="h-3 w-3" strokeWidth={1.9} />
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         <div
           ref={chatScrollRef}
           data-wheel-scroll-target
@@ -1437,7 +1623,7 @@ export function ChatWorkspacePanel({
           {messages.length === 0 ? (
             <div className="flex min-h-full flex-col items-center justify-center px-3 py-6">
               <div className="w-full max-w-[300px]">
-                <h2 className="text-center text-[15px] font-semibold tracking-tight text-[var(--pq-text)]">
+                <h2 className="text-center text-pq-md font-semibold tracking-tight text-[var(--pq-text)]">
                   ReadEx Buddy
                 </h2>
                 <div className="mt-4 space-y-1.5">
@@ -1446,7 +1632,7 @@ export function ChatWorkspacePanel({
                       key={prompt}
                       type="button"
                       onClick={() => onInputChange(prompt)}
-                      className="flex w-full items-center rounded-[6px] border border-[var(--pq-border)] bg-transparent px-3 py-2 text-left text-[12.5px] leading-[1.45] text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                      className="flex w-full items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-transparent px-3 py-2 text-left text-pq-base leading-[1.45] text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                     >
                       <span className="truncate">{prompt}</span>
                     </button>
@@ -1457,7 +1643,7 @@ export function ChatWorkspacePanel({
           ) : (
             <div
               className="mx-auto max-w-3xl space-y-6"
-              onMouseLeave={() => onQaPassageHover?.(null)}
+              onMouseLeave={() => scheduleClearQaHover(120)}
             >
               {messages.map((message) => {
                 const assistantMessage = message.role === 'assistant';
@@ -1493,14 +1679,18 @@ export function ChatWorkspacePanel({
                     .map((node) => {
                       const quote = node.dataset.srcQuote?.trim() ?? '';
                       const pageNum = Number(node.dataset.srcPage ?? 0);
+                      const anchorKey = node.dataset.srcAnchorKey?.trim() || undefined;
                       return {
                         pageNumber: Number.isFinite(pageNum) && pageNum >= 1 ? pageNum : undefined,
                         quote,
+                        anchorKey,
                       };
                     })
                     .filter((item) => item.quote.length > 0);
                   return {
                     text,
+                    messageId: message.id,
+                    anchorKey: sourceAnchors[0]?.anchorKey,
                     citationLabels,
                     citations: message.citations,
                     sourceAnchors: sourceAnchors.length > 0 ? sourceAnchors : undefined,
@@ -1509,20 +1699,30 @@ export function ChatWorkspacePanel({
                 const emitBlockHover = (element: HTMLElement) => {
                   if (!onQaPassageHover) return;
                   const payload = buildBlockHoverPayload(element);
-                  if (payload) onQaPassageHover(payload);
+                  if (payload) scheduleQaHover(payload, 140);
                 };
                 const emitBlockDoubleClick = (element: HTMLElement) => {
-                  if (!onQaPassageDoubleClick) return;
+                  const selText = window.getSelection()?.toString().trim() ?? '';
+                  if (selText.length > 0) return;
+                  const pinHandler = onQaPassagePin ?? onQaPassageDoubleClick;
+                  if (!pinHandler) return;
                   const payload = buildBlockHoverPayload(element);
-                  if (payload) onQaPassageDoubleClick(payload);
+                  if (payload) {
+                    cancelHoverTimers();
+                    onQaPassageHover?.(null);
+                    pinHandler(payload);
+                  }
                 };
+                const isMessageSpotlighted = spotlightTarget?.messageId === message.id;
 
                 return (
                   <div
                     key={message.id}
+                    data-qa-message-id={message.id}
                     className={cn(
-                      'pq-msg-in group flex flex-col',
+                      'pq-msg-in group flex flex-col transition-colors duration-200',
                       assistantMessage ? 'items-stretch' : 'items-end',
+                      isMessageSpotlighted && !spotlightTarget?.anchorKey && 'pq-qa-spotlight',
                     )}
                   >
                     {assistantMessage ? (
@@ -1537,7 +1737,7 @@ export function ChatWorkspacePanel({
                           const isExpanded = hasOverride ? expandedThinkingMap[message.id] : (isStreamingThis && !rawMessageContent);
                           const reasoningText = message.reasoningContent.trim();
                           return (
-                            <div className="mb-2.5 rounded-[8px] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)]/70">
+                            <div className="mb-2.5 rounded-[var(--pq-radius-md)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)]">
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1546,7 +1746,7 @@ export function ChatWorkspacePanel({
                                     [message.id]: !isExpanded,
                                   }))
                                 }
-                                className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[11.5px] font-medium text-[var(--pq-text-muted)] transition hover:text-[var(--pq-text)]"
+                                className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-pq-sm font-medium text-[var(--pq-text-muted)] transition hover:text-[var(--pq-text)]"
                               >
                                 <Brain className={cn('h-3.5 w-3.5 shrink-0 text-[var(--pq-accent)]', isStreamingThis && !rawMessageContent && 'animate-pulse')} strokeWidth={1.8} />
                                 <span>
@@ -1554,7 +1754,7 @@ export function ChatWorkspacePanel({
                                     ? l('思考中…', 'Thinking…')
                                     : l('思考过程', 'Thinking process')}
                                 </span>
-                                <span className="text-[10.5px] text-[var(--pq-text-faint)]">
+                                <span className="text-pq-xs text-[var(--pq-text-faint)]">
                                   ({reasoningText.length} {l('字', 'chars')})
                                 </span>
                                 <span className="ml-auto">
@@ -1566,7 +1766,7 @@ export function ChatWorkspacePanel({
                                 </span>
                               </button>
                               {isExpanded ? (
-                                <div className="max-h-[260px] overflow-y-auto border-t border-[var(--pq-border-subtle)] px-2.5 py-2 text-[12px] leading-[1.55] whitespace-pre-wrap text-[var(--pq-text-muted)]">
+                                <div className="max-h-[260px] overflow-y-auto border-t border-[var(--pq-border-subtle)] px-2.5 py-2 text-pq-sm leading-[1.55] whitespace-pre-wrap text-[var(--pq-text-muted)]">
                                   {reasoningText}
                                 </div>
                               ) : null}
@@ -1577,9 +1777,9 @@ export function ChatWorkspacePanel({
                           rawMessageContent ? (
                             <HtmlAnswerPreview content={rawMessageContent} />
                           ) : loading ? (
-                            <div className="inline-flex items-center gap-2 py-0.5 text-[13px] font-medium">
+                            <div className="inline-flex items-center gap-2 py-0.5 text-pq-base font-medium">
                               <span className="pq-status-dot shrink-0" />
-                              <span className="pq-shimmer-text">{l('Thinking…', 'Thinking…')}</span>
+                              <span className="pq-shimmer-text">{l('思考中…', 'Thinking…')}</span>
                             </div>
                           ) : null
                         ) : renderedMessageContent ? (
@@ -1590,12 +1790,12 @@ export function ChatWorkspacePanel({
                                 <p
                                   {...props}
                                   onMouseEnter={(event) => emitBlockHover(event.currentTarget)}
-                                  onMouseLeave={() => onQaPassageHover?.(null)}
+                                  onMouseLeave={() => scheduleClearQaHover(120)}
                                   onDoubleClick={(event) => emitBlockDoubleClick(event.currentTarget)}
                                   className={cn(
                                     pClassName,
                                     onQaPassageHover &&
-                                      'rounded-md px-1 -mx-1 transition-colors duration-150 hover:bg-amber-500/[0.06]',
+                                      'rounded-[var(--pq-radius-sm)] px-1 -mx-1 transition-colors duration-150 hover:bg-[var(--pq-accent-soft)]',
                                   )}
                                 >
                                   {children}
@@ -1610,7 +1810,7 @@ export function ChatWorkspacePanel({
                                   }}
                                   onMouseLeave={(event) => {
                                     event.stopPropagation();
-                                    onQaPassageHover?.(null);
+                                    scheduleClearQaHover(120);
                                   }}
                                   onDoubleClick={(event) => {
                                     event.stopPropagation();
@@ -1619,7 +1819,7 @@ export function ChatWorkspacePanel({
                                   className={cn(
                                     liClassName,
                                     onQaPassageHover &&
-                                      'rounded-md px-1 -mx-1 transition-colors duration-150 hover:bg-amber-500/[0.06]',
+                                      'rounded-[var(--pq-radius-sm)] px-1 -mx-1 transition-colors duration-150 hover:bg-[var(--pq-accent-soft)]',
                                   )}
                                 >
                                   {children}
@@ -1629,12 +1829,12 @@ export function ChatWorkspacePanel({
                                 <blockquote
                                   {...props}
                                   onMouseEnter={(event) => emitBlockHover(event.currentTarget)}
-                                  onMouseLeave={() => onQaPassageHover?.(null)}
+                                  onMouseLeave={() => scheduleClearQaHover(120)}
                                   onDoubleClick={(event) => emitBlockDoubleClick(event.currentTarget)}
                                   className={cn(
                                     bqClassName,
                                     onQaPassageHover &&
-                                      'rounded-md transition-colors duration-150 hover:bg-amber-500/[0.06]',
+                                      'rounded-[var(--pq-radius-sm)] transition-colors duration-150 hover:bg-[var(--pq-accent-soft)]',
                                   )}
                                 >
                                   {children}
@@ -1643,37 +1843,71 @@ export function ChatWorkspacePanel({
                               a: ({ href, children, ...props }) => {
                                 const sourceAnchor = href ? parseQaSourceAnchorHref(href) : null;
                                 if (sourceAnchor) {
+                                  const isPinnedChip =
+                                    activePinnedMessageId === message.id &&
+                                    Boolean(activePinnedAnchorKey) &&
+                                    activePinnedAnchorKey === sourceAnchor.anchorKey;
+                                  const isCurrentPdfPageChip =
+                                    Boolean(currentPdfPage) &&
+                                    sourceAnchor.pageNumber === currentPdfPage;
+                                  const isAnchorSpotlighted =
+                                    isMessageSpotlighted &&
+                                    Boolean(spotlightTarget?.anchorKey) &&
+                                    spotlightTarget?.anchorKey === sourceAnchor.anchorKey;
                                   return (
                                     <button
                                       type="button"
                                       data-src-page={sourceAnchor.pageNumber}
                                       data-src-quote={sourceAnchor.quote}
+                                      data-src-anchor-key={sourceAnchor.anchorKey}
                                       title={l(
-                                        `第 ${sourceAnchor.pageNumber ?? '?'} 页：${sourceAnchor.quote}（点击跳转）`,
-                                        `p.${sourceAnchor.pageNumber ?? '?'}: ${sourceAnchor.quote} (click to jump)`,
+                                        `第 ${sourceAnchor.pageNumber ?? '?'} 页：${sourceAnchor.quote}（点击锁定并跳转）`,
+                                        `p.${sourceAnchor.pageNumber ?? '?'}: ${sourceAnchor.quote} (click to pin & jump)`,
                                       )}
                                       onClick={(event) => {
                                         event.stopPropagation();
-                                        onQaPassageDoubleClick?.({
+                                        cancelHoverTimers();
+                                        onQaPassageHover?.(null);
+                                        (onQaPassagePin ?? onQaPassageDoubleClick)?.({
                                           text: sourceAnchor.quote,
+                                          messageId: message.id,
+                                          anchorKey: sourceAnchor.anchorKey,
+                                          label: sourceAnchor.pageNumber ? `p.${sourceAnchor.pageNumber}` : undefined,
                                           sourceAnchors: [sourceAnchor],
                                           citations: message.citations,
                                         });
                                       }}
                                       onMouseEnter={(event) => {
                                         event.stopPropagation();
-                                        onQaPassageHover?.({
-                                          text: sourceAnchor.quote,
-                                          sourceAnchors: [sourceAnchor],
-                                          citations: message.citations,
-                                        });
+                                        scheduleQaHover(
+                                          {
+                                            text: sourceAnchor.quote,
+                                            messageId: message.id,
+                                            anchorKey: sourceAnchor.anchorKey,
+                                            label: sourceAnchor.pageNumber ? `p.${sourceAnchor.pageNumber}` : undefined,
+                                            sourceAnchors: [sourceAnchor],
+                                            citations: message.citations,
+                                          },
+                                          60,
+                                        );
                                       }}
                                       onMouseLeave={(event) => {
                                         event.stopPropagation();
-                                        onQaPassageHover?.(null);
+                                        scheduleClearQaHover(120);
                                       }}
-                                      className="ml-1 inline-flex items-center rounded-[4px] border border-amber-400/30 bg-amber-400/10 px-1 py-0 text-[10.5px] font-medium leading-[1.35] text-amber-700 transition hover:border-amber-400/60 hover:bg-amber-400/20 dark:text-amber-300"
+                                      className={cn(
+                                        'ml-1 inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] border px-1.5 py-0 text-pq-xs font-medium leading-[1.35] transition-colors',
+                                        isPinnedChip
+                                          ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
+                                          : isCurrentPdfPageChip
+                                            ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                                            : 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)] hover:border-[var(--pq-accent)]',
+                                        isAnchorSpotlighted && 'ring-2 ring-[var(--pq-accent)]',
+                                      )}
                                     >
+                                      {isCurrentPdfPageChip && !isPinnedChip ? (
+                                        <span className="h-1 w-1 rounded-full bg-[var(--pq-accent)]" />
+                                      ) : null}
                                       {children}
                                     </button>
                                   );
@@ -1685,16 +1919,40 @@ export function ChatWorkspacePanel({
                                     return (
                                       <button
                                         type="button"
-                                        onClick={() => onJumpToPdfPage(pageNum)}
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          cancelHoverTimers();
+                                          onQaPassageHover?.(null);
+                                          const parentText = event.currentTarget.parentElement?.textContent?.trim() ?? '';
+                                          if (onQaPassagePin && parentText) {
+                                            onQaPassagePin({
+                                              text: `p.${pageNum} ${parentText}`,
+                                              messageId: message.id,
+                                              label: `p.${pageNum}`,
+                                              citations: message.citations,
+                                            });
+                                          } else {
+                                            onJumpToPdfPage(pageNum);
+                                          }
+                                        }}
                                         onMouseEnter={(event) => {
                                           const parentText = event.currentTarget.parentElement?.textContent?.trim() ?? '';
-                                          onQaPassageHover?.({
-                                            text: parentText || `Page ${pageNum}`,
-                                            citations: message.citations,
-                                          });
+                                          scheduleQaHover(
+                                            {
+                                              text: `p.${pageNum} ${parentText}`.trim(),
+                                              messageId: message.id,
+                                              citations: message.citations,
+                                            },
+                                            80,
+                                          );
                                         }}
-                                        onMouseLeave={() => onQaPassageHover?.(null)}
-                                        className="mx-0.5 inline-flex items-center rounded-[4px] bg-[var(--pq-accent-soft)] px-1 text-[11.5px] font-medium text-[var(--pq-accent)] hover:underline"
+                                        onMouseLeave={() => scheduleClearQaHover(120)}
+                                        className={cn(
+                                          'mx-0.5 inline-flex items-center rounded-[var(--pq-radius-sm)] border px-1 text-pq-sm font-medium transition-colors hover:underline',
+                                          currentPdfPage === pageNum
+                                            ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                                            : 'border-transparent bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]',
+                                        )}
                                       >
                                         {children}
                                       </button>
@@ -1712,19 +1970,27 @@ export function ChatWorkspacePanel({
                                     <button
                                       type="button"
                                       data-cite-label={citation.label}
-                                      onClick={() => onCitationClick(citation)}
+                                      onClick={() => {
+                                        cancelHoverTimers();
+                                        onQaPassageHover?.(null);
+                                        onCitationClick(citation);
+                                      }}
                                       onMouseEnter={(event) => {
                                         event.stopPropagation();
-                                        onQaPassageHover?.({
-                                          text: citation.previewText ?? '',
-                                          citationLabels: [citation.label],
-                                          citations: message.citations,
-                                          directCitation: citation,
-                                        });
+                                        scheduleQaHover(
+                                          {
+                                            text: citation.previewText ?? '',
+                                            messageId: message.id,
+                                            citationLabels: [citation.label],
+                                            citations: message.citations,
+                                            directCitation: citation,
+                                          },
+                                          60,
+                                        );
                                       }}
                                       onMouseLeave={(event) => {
                                         event.stopPropagation();
-                                        onQaPassageHover?.(null);
+                                        scheduleClearQaHover(120);
                                       }}
                                       className="font-medium text-[var(--pq-accent)] underline underline-offset-2 transition hover:text-[var(--pq-accent-hover)]"
                                     >
@@ -1745,19 +2011,19 @@ export function ChatWorkspacePanel({
                               },
                             }}
                             className={cn(
-                              'space-y-2 text-[13.5px] leading-[1.6] [&_p]:my-1 [&_p]:leading-[1.6]',
+                              'space-y-2 text-pq-base leading-[1.6] [&_p]:my-1 [&_p]:leading-[1.6]',
                               !rawMessageContent && loading && 'text-[var(--pq-text-faint)]',
                             )}
                           />
                         ) : loading ? (
-                          <div className="inline-flex items-center gap-2 py-0.5 text-[13px] font-medium">
+                          <div className="inline-flex items-center gap-2 py-0.5 text-pq-base font-medium">
                             <span className="pq-status-dot shrink-0" />
-                            <span className="pq-shimmer-text">{l('Thinking…', 'Thinking…')}</span>
+                            <span className="pq-shimmer-text">{l('思考中…', 'Thinking…')}</span>
                           </div>
                         ) : null}
 
                         {qaContextHint ? (
-                          <p className="mt-1.5 text-[11px] leading-4 text-[var(--pq-text-faint)]">
+                          <p className="mt-1.5 text-pq-xs leading-4 text-[var(--pq-text-faint)]">
                             {qaContextHint}
                           </p>
                         ) : null}
@@ -1787,7 +2053,7 @@ export function ChatWorkspacePanel({
                                   })
                                 }
                                 onMouseLeave={() => onQaPassageHover?.(null)}
-                                className="inline-flex items-center gap-2 rounded-full border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-3 py-1 text-[11px] text-[var(--pq-accent)] transition hover:border-[var(--pq-accent-border-strong)] hover:bg-[var(--pq-accent-bg-hover)]"
+                                className="inline-flex items-center gap-2 rounded-full border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-3 py-1 text-pq-xs text-[var(--pq-accent)] transition hover:border-[var(--pq-accent-border-strong)] hover:bg-[var(--pq-accent-bg-hover)]"
                                 title={
                                   citation.previewText
                                     ? `${
@@ -1831,37 +2097,37 @@ export function ChatWorkspacePanel({
                         ) : null}
 
                         {/* Hover-reveal meta + actions row, below the answer */}
-                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[11px] text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100">
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-pq-xs text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100">
                           <div className="flex min-w-0 items-center gap-1.5">
                             {message.modelLabel ? (
                               <span
                                 title={message.modelLabel}
-                                className="max-w-[140px] truncate whitespace-nowrap rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-2)]/70 px-1.5 py-0.5 text-[10px] font-medium text-[var(--pq-text-muted)]"
+                                className="max-w-[140px] truncate whitespace-nowrap rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-pq-xs font-medium text-[var(--pq-text-muted)]"
                               >
                                 {message.modelLabel}
                               </span>
                             ) : null}
                             {htmlAnswer ? (
-                              <span className="shrink-0 whitespace-nowrap rounded-[5px] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pq-accent)]">
+                              <span className="shrink-0 whitespace-nowrap rounded-[var(--pq-radius-sm)] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-1.5 py-0.5 text-pq-xs font-semibold text-[var(--pq-accent)]">
                                 HTML
                               </span>
                             ) : null}
                             {qaContextBadge ? (
                               <span
                                 className={cn(
-                                  'shrink-0 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium',
+                                  'shrink-0 whitespace-nowrap rounded-[var(--pq-radius-sm)] border px-1.5 py-0.5 text-pq-xs font-medium',
                                   qaContextBadgeTone === 'success' &&
                                     'border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
                                   qaContextBadgeTone === 'warning' &&
                                     'border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400',
                                   qaContextBadgeTone === 'neutral' &&
-                                    'border-[var(--pq-border)] bg-[var(--pq-surface-2)]/70 text-[var(--pq-text-muted)]',
+                                    'border-[var(--pq-border)] bg-[var(--pq-surface-2)] text-[var(--pq-text-muted)]',
                                 )}
                               >
                                 {qaContextBadge}
                               </span>
                             ) : null}
-                            <span className="shrink-0 whitespace-nowrap text-[10.5px] tabular-nums text-[var(--pq-text-faint)]">
+                            <span className="shrink-0 whitespace-nowrap text-pq-xs tabular-nums text-[var(--pq-text-faint)]">
                               {formatChatSessionTime(message.createdAt, locale)}
                             </span>
                           </div>
@@ -1871,7 +2137,7 @@ export function ChatWorkspacePanel({
                                 type="button"
                                 onClick={() => void handleCopyMessage(message.id, rawMessageContent)}
                                 className={cn(
-                                  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
+                                  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
                                   copiedMessageId === message.id && 'text-emerald-500',
                                 )}
                                 title={copiedMessageId === message.id ? l('已复制', 'Copied') : l('复制原始内容', 'Copy raw content')}
@@ -1891,7 +2157,7 @@ export function ChatWorkspacePanel({
                                       modelLabel: message.modelLabel,
                                     })
                                   }
-                                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)]"
+                                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)]"
                                   title={l('引用这条回复继续追问', 'Quote this reply to follow up')}
                                   aria-label={l('引用', 'Quote')}
                                 >
@@ -1903,7 +2169,7 @@ export function ChatWorkspacePanel({
                                   type="button"
                                   disabled={selectedSessionRunning}
                                   onClick={() => onRegenerateAssistantMessage(message.id)}
-                                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-45"
+                                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-45"
                                   title={l('使用当前模型与推理设置重新生成', 'Regenerate with current model & reasoning settings')}
                                   aria-label={l('重试', 'Retry')}
                                 >
@@ -1923,7 +2189,7 @@ export function ChatWorkspacePanel({
                                     })
                                   }
                                   disabled={Boolean(pinningMessageId)}
-                                  className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] px-1.5 text-[11px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)] disabled:cursor-not-allowed disabled:opacity-60"
+                                  className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[var(--pq-radius-sm)] px-1.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)] disabled:cursor-not-allowed disabled:opacity-60"
                                   title={l('批注到 PDF', 'Pin to PDF')}
                                 >
                                   <Pin className="h-3 w-3 shrink-0" strokeWidth={1.8} />
@@ -1943,7 +2209,7 @@ export function ChatWorkspacePanel({
                                   })
                                 }
                                 disabled={!onSaveAssistantMessageAsNote}
-                                className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] px-1.5 text-[11px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-50"
+                                className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[var(--pq-radius-sm)] px-1.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-50"
                                 title={
                                   hasLivingNote
                                     ? l('追加到本篇精读笔记', 'Append to reading note')
@@ -1960,7 +2226,7 @@ export function ChatWorkspacePanel({
                     ) : (
                       <div className={cn('flex flex-col items-end', editingMessageId === message.id ? 'w-full' : 'max-w-[85%]')}>
                         {editingMessageId === message.id ? (
-                          <div className="w-full rounded-[10px] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)] p-2 shadow-sm">
+                          <div className="w-full rounded-[var(--pq-radius-lg)] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)] p-2 shadow-sm">
                             <textarea
                               autoFocus
                               rows={3}
@@ -1983,7 +2249,7 @@ export function ChatWorkspacePanel({
                                   }
                                 }
                               }}
-                              className="w-full resize-none bg-transparent text-[13px] leading-[1.45] text-[var(--pq-text)] outline-none"
+                              className="w-full resize-none bg-transparent text-pq-base leading-[1.45] text-[var(--pq-text)] outline-none"
                             />
                             <div className="mt-1.5 flex items-center justify-end gap-1.5">
                               <button
@@ -1992,7 +2258,7 @@ export function ChatWorkspacePanel({
                                   setEditingMessageId(null);
                                   setEditingDraft('');
                                 }}
-                                className="rounded-[6px] px-2 py-1 text-[11px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                                className="rounded-[var(--pq-radius-sm)] px-2 py-1 text-pq-xs font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                               >
                                 {l('取消', 'Cancel')}
                               </button>
@@ -2007,17 +2273,17 @@ export function ChatWorkspacePanel({
                                     onEditUserMessage(message.id, nextText);
                                   }
                                 }}
-                                className="rounded-[6px] bg-[var(--pq-accent)] px-2.5 py-1 text-[11px] font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                                className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-button-bg)] px-2.5 py-1 text-pq-xs font-medium text-[var(--pq-accent-button-text)] transition-colors hover:bg-[var(--pq-accent-button-bg-hover)] disabled:opacity-50"
                               >
                                 {l('重新发送', 'Resend')}
                               </button>
                             </div>
                           </div>
                         ) : (
-                          <div className="pq-chat-bubble-user min-w-0 rounded-[8px] border-0 bg-[var(--pq-surface-2)] px-2.5 py-1 text-[13px] leading-[1.45] text-[var(--pq-text)]">
+                          <div className="pq-chat-bubble-user min-w-0 rounded-[var(--pq-radius-md)] border-0 bg-[var(--pq-surface-2)] px-2.5 py-1 text-pq-base leading-[1.45] text-[var(--pq-text)]">
                             <MarkdownPreview
                               content={renderedMessageContent}
-                              className="space-y-1 text-[13px] leading-[1.45] text-[var(--pq-text)] [&_p]:my-0 [&_p]:leading-[1.45] [&_ol]:my-1 [&_ul]:my-1"
+                              className="space-y-1 text-pq-base leading-[1.45] text-[var(--pq-text)] [&_p]:my-0 [&_p]:leading-[1.45] [&_ol]:my-1 [&_ul]:my-1"
                             />
                           </div>
                         )}
@@ -2036,11 +2302,35 @@ export function ChatWorkspacePanel({
                                         ? Camera
                                         : Paperclip;
 
+                              const quotePageNumber =
+                                attachment.kind === 'quote' ? attachment.pdfLocation?.pageNumber : undefined;
+                              if (quotePageNumber && onQuoteAttachmentClick) {
+                                return (
+                                  <button
+                                    key={attachment.id}
+                                    type="button"
+                                    onClick={() => onQuoteAttachmentClick(attachment, message.id)}
+                                    title={l(
+                                      `点击跳转到第 ${quotePageNumber} 页原文\n${attachment.textContent || attachment.summary || attachment.name}`,
+                                      `Jump to quote on p.${quotePageNumber}\n${attachment.textContent || attachment.summary || attachment.name}`,
+                                    )}
+                                    className="inline-flex max-w-[260px] cursor-pointer items-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-2 py-0.5 text-pq-xs text-[var(--pq-accent)] transition-colors hover:border-[var(--pq-accent)]"
+                                  >
+                                    <AttachmentIcon className="h-3 w-3 shrink-0" strokeWidth={1.8} />
+                                    <span className="shrink-0 font-medium">{attachment.name}</span>
+                                    <span className="shrink-0 tabular-nums opacity-80">p.{quotePageNumber}</span>
+                                    {attachment.summary ? (
+                                      <span className="truncate opacity-75">{attachment.summary}</span>
+                                    ) : null}
+                                  </button>
+                                );
+                              }
+
                               return (
                                 <span
                                   key={attachment.id}
                                   title={attachment.textContent || attachment.summary || attachment.name}
-                                  className="inline-flex max-w-[260px] items-center gap-1.5 rounded-[5px] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-[11px] text-[var(--pq-text-muted)]"
+                                  className="inline-flex max-w-[260px] items-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-pq-xs text-[var(--pq-text-muted)]"
                                 >
                                   <AttachmentIcon className="h-3 w-3 shrink-0 text-[var(--pq-accent)]" strokeWidth={1.8} />
                                   <span className="shrink-0 font-medium text-[var(--pq-text)]">{attachment.name}</span>
@@ -2058,7 +2348,7 @@ export function ChatWorkspacePanel({
                         ) : null}
 
                         {editingMessageId !== message.id ? (
-                          <span className="mt-1 flex items-center gap-1.5 px-1 text-[11px] text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                          <span className="mt-1 flex items-center gap-1.5 px-1 text-pq-xs text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-200 group-hover:opacity-100">
                             <span>{formatChatSessionTime(message.createdAt, locale)}</span>
                             {onEditUserMessage ? (
                               <button
@@ -2068,7 +2358,7 @@ export function ChatWorkspacePanel({
                                   setEditingMessageId(message.id);
                                   setEditingDraft(rawMessageContent);
                                 }}
-                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-45"
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-45"
                                 title={l('编辑并重发', 'Edit and resend')}
                               >
                                 <Pencil className="h-3 w-3" strokeWidth={1.8} />
@@ -2077,7 +2367,7 @@ export function ChatWorkspacePanel({
                             <button
                               type="button"
                               onClick={() => void handleCopyMessage(message.id, rawMessageContent)}
-                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                               title={l('复制', 'Copy')}
                             >
                               {copiedMessageId === message.id ? (
@@ -2095,9 +2385,9 @@ export function ChatWorkspacePanel({
               })}
 
               {loading && !streamingAssistantMessage ? (
-                <div className="pq-msg-in inline-flex items-center gap-2 py-0.5 text-[13px] font-medium">
+                <div className="pq-msg-in inline-flex items-center gap-2 py-0.5 text-pq-base font-medium">
                   <span className="pq-status-dot shrink-0" />
-                  <span className="pq-shimmer-text">{l('Thinking…', 'Thinking…')}</span>
+                  <span className="pq-shimmer-text">{l('思考中…', 'Thinking…')}</span>
                 </div>
               ) : null}
 
@@ -2106,7 +2396,7 @@ export function ChatWorkspacePanel({
           )}
 
           {error ? (
-            <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-600">
+            <div className="mt-4 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-error-bg)] px-4 py-3 text-pq-base text-[var(--pq-error)]">
               {error}
             </div>
           ) : null}
@@ -2130,7 +2420,7 @@ export function ChatWorkspacePanel({
                   modelLabel: selectionQuotePopover.modelLabel,
                 })
               }
-              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] px-2.5 text-[11.5px] font-medium text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)] transition hover:border-[var(--pq-accent-border)] hover:bg-[var(--pq-accent-soft)] hover:text-[var(--pq-accent)]"
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] px-2.5 text-pq-sm font-medium text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)] transition hover:border-[var(--pq-accent-border)] hover:bg-[var(--pq-accent-soft)] hover:text-[var(--pq-accent)]"
             >
               <Quote className="h-3 w-3 text-[var(--pq-accent)]" strokeWidth={2} />
               {l('引用追问', 'Quote reply')}
@@ -2173,7 +2463,7 @@ export function ChatWorkspacePanel({
                     key={attachment.id}
                     title={attachment.textContent || attachment.summary || attachment.name}
                     className={cn(
-                      'inline-flex max-w-full items-center gap-1.5 rounded-[6px] border px-2 py-1 text-[11.5px]',
+                      'inline-flex max-w-full items-center gap-1.5 rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm',
                       isAccent
                         ? 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
                         : 'border-[var(--pq-border)] bg-[var(--pq-surface-2)] text-[var(--pq-text-muted)]',
@@ -2184,7 +2474,7 @@ export function ChatWorkspacePanel({
                       <img
                         src={attachment.dataUrl}
                         alt={attachment.name}
-                        className="h-5 w-5 rounded-[3px] object-cover"
+                        className="h-5 w-5 rounded-[var(--pq-radius-sm)] object-cover"
                       />
                     ) : (
                       <AttachmentIcon className="h-3 w-3 shrink-0" strokeWidth={1.9} />
@@ -2195,12 +2485,12 @@ export function ChatWorkspacePanel({
                     {isAccent && attachment.summary ? (
                       <span className="max-w-[180px] truncate opacity-80">{attachment.summary}</span>
                     ) : (
-                      <span className="shrink-0 text-[10.5px] opacity-70">{formatFileSize(attachment.size)}</span>
+                      <span className="shrink-0 text-pq-xs opacity-70">{formatFileSize(attachment.size)}</span>
                     )}
                     <button
                       type="button"
                       onClick={() => onRemoveAttachment(attachment.id)}
-                      className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] opacity-70 hover:bg-[var(--pq-hover)] hover:opacity-100"
+                      className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] opacity-70 hover:bg-[var(--pq-hover)] hover:opacity-100"
                       aria-label={l('移除', 'Remove')}
                     >
                       <X className="h-3 w-3" />
@@ -2239,7 +2529,7 @@ export function ChatWorkspacePanel({
                   ? l('问 Buddy…', 'Ask Buddy…')
                   : l('打开 PDF 后提问…', 'Open a PDF first…')
               }
-              className="min-h-[28px] w-full resize-none overflow-y-auto border-0 bg-transparent px-0.5 py-0 text-[13px] leading-[1.45] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+              className="min-h-[28px] w-full resize-none overflow-y-auto border-0 bg-transparent px-0.5 py-0 text-pq-base leading-[1.45] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
             />
 
             <div className="mt-1 flex flex-nowrap items-center justify-between gap-1.5">
@@ -2255,7 +2545,7 @@ export function ChatWorkspacePanel({
                       disabled={action.disabled}
                       title={action.label}
                       aria-label={action.label}
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       {action.key === 'screenshot' && screenshotLoading ? (
                         <Loader2 className="h-[13px] w-[13px] animate-spin" strokeWidth={1.8} />
@@ -2276,7 +2566,7 @@ export function ChatWorkspacePanel({
                         setCompactActionsOpen((open) => !open);
                       }}
                       title={l('更多操作', 'More actions')}
-                      className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                       aria-label={l('更多操作', 'More actions')}
                       aria-expanded={compactActionsOpen}
                     >
@@ -2313,10 +2603,10 @@ export function ChatWorkspacePanel({
                               }}
                               disabled={'disabled' in action ? action.disabled : false}
                               className={cn(
-                                'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-50',
+                                'flex w-full items-center gap-3 rounded-[var(--pq-radius-md)] px-3 py-2 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-50',
                                 active
                                   ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
-                                  : 'text-[var(--pq-text-muted)] hover:bg-white/70 hover:text-[var(--pq-text)]',
+                                  : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
                               )}
                             >
                               {'key' in action && action.key === 'screenshot' && screenshotLoading ? (
@@ -2345,7 +2635,7 @@ export function ChatWorkspacePanel({
                         title={action.label}
                         aria-label={action.label}
                         className={cn(
-                          'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
+                          'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
                           action.active && 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]',
                         )}
                       >
@@ -2359,7 +2649,7 @@ export function ChatWorkspacePanel({
               <div className="flex min-w-0 shrink-0 items-center gap-0.5">
                 {formattedContextTokens ? (
                   <span
-                    className="mr-0.5 inline-flex shrink-0 rounded-[4px] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-[10px] tabular-nums text-[var(--pq-text-faint)]"
+                    className="mr-0.5 inline-flex shrink-0 rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-pq-xs tabular-nums text-[var(--pq-text-faint)]"
                     title={l(
                       `当前上下文窗口（最近 ${Math.min(messages.length, 12)} 条消息）约 ${estimatedContextTokens} tokens`,
                       `Context window (last ${Math.min(messages.length, 12)} messages): ~${estimatedContextTokens} tokens`,
@@ -2394,7 +2684,7 @@ export function ChatWorkspacePanel({
                       onClick={onStop}
                       title={l('停止生成', 'Stop generating')}
                       aria-label={l('停止生成', 'Stop generating')}
-                      className="inline-flex h-6 items-center gap-1 rounded-[6px] border border-rose-500/30 bg-rose-500/10 px-2 text-[11px] font-medium text-rose-600 transition hover:bg-rose-500/20 dark:text-rose-400"
+                      className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-error-bg)] px-2 text-pq-xs font-medium text-[var(--pq-error)] transition-colors hover:opacity-90"
                     >
                       <Square className="h-2.5 w-2.5 fill-current" strokeWidth={2} />
                       <span>{l('停止', 'Stop')}</span>
@@ -2418,7 +2708,7 @@ export function ChatWorkspacePanel({
       {historyOpen ? (
         <div
           ref={historyPopoverRef}
-          className="pq-card pq-model-menu absolute right-3 top-[58px] z-40 flex max-h-[min(70%,440px)] w-[300px] max-w-[calc(100%-24px)] flex-col overflow-hidden p-0 shadow-[0_18px_48px_rgba(15,23,42,0.18)]"
+          className="pq-card pq-model-menu absolute right-3 top-[58px] z-40 flex max-h-[min(70%,440px)] w-[300px] max-w-[calc(100%-24px)] flex-col overflow-hidden p-0 shadow-[var(--pq-shadow-popover)]"
         >
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--pq-border-subtle)] px-3.5 py-2.5">
             <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--pq-text)]">
@@ -2462,7 +2752,7 @@ export function ChatWorkspacePanel({
                           onSessionSelect(session.id);
                           setHistoryOpen(false);
                         }}
-                        className="min-w-0 flex-1 rounded-lg px-1 py-1 text-left"
+                        className="min-w-0 flex-1 rounded-[var(--pq-radius-md)] px-1 py-1 text-left"
                       >
                         <div
                           className={cn(
@@ -2483,7 +2773,7 @@ export function ChatWorkspacePanel({
                         type="button"
                         disabled={running}
                         onClick={() => onSessionDelete(session.id)}
-                        className="pq-icon-button h-7 w-7 shrink-0 rounded-lg border border-transparent bg-transparent text-rose-500 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 focus:opacity-100 disabled:cursor-not-allowed disabled:text-[var(--pq-text-faint)] disabled:opacity-40 group-hover:opacity-100"
+                        className="pq-icon-button h-7 w-7 shrink-0 rounded-[var(--pq-radius-sm)] border border-transparent bg-transparent text-[var(--pq-error)] opacity-0 transition-colors hover:bg-[var(--pq-error-bg)] focus:opacity-100 disabled:text-[var(--pq-text-faint)] disabled:opacity-40 group-hover:opacity-100"
                         aria-label={l('删除会话', 'Delete chat')}
                         title={l('删除会话', 'Delete chat')}
                       >
