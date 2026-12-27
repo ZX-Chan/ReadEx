@@ -194,6 +194,7 @@ export interface AssignPaperCategoryRequest {
 }
 
 export interface UpdatePaperRequest {
+  expectedUpdatedAt?: number;
   paperId: string;
   title?: string | null;
   translatedTitle?: string | null;

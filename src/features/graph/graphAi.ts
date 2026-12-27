@@ -22,9 +22,8 @@ import type {
   ReaderSettings,
 } from '../../types/reader';
 import {
-  formatVenueBadge,
+  matrixEvidence,
   parseMatrixAiResponse,
-  shortenText,
   type MatrixAiParsedResult,
 } from './graphUtils';
 
@@ -96,6 +95,7 @@ export async function streamRelatedWorkOutline(params: {
       reasoningMeta: preset.reasoningMeta,
       responseLanguage: locale === 'en-US' ? 'English' : 'Chinese',
       title,
+      purpose: 'related-work',
       documentText: systemContext,
       blocks: [],
       messages: [
@@ -122,26 +122,7 @@ export async function runMatrixAiComparison(params: {
   const { preset, papers, locale } = params;
   const isEn = locale === 'en-US';
 
-  const paperDossier = papers
-    .map((paper, idx) => {
-      const badge = formatVenueBadge(paper);
-      const authors = (paper.authors ?? [])
-        .slice(0, 4)
-        .map((a) => a.name)
-        .join(', ');
-      const parts = [
-        `[${idx + 1}] paperId: "${paper.id}"`,
-        `Title: ${paper.title}`,
-        badge.compactBadge ? `Venue/Year: ${badge.compactBadge}` : '',
-        authors ? `Authors: ${authors}` : '',
-        paper.keywords?.length ? `Keywords: ${paper.keywords.slice(0, 8).join(', ')}` : '',
-        paper.aiSummary ? `AI Summary: ${shortenText(paper.aiSummary, 600)}` : '',
-        paper.abstractText ? `Abstract: ${shortenText(paper.abstractText, 650)}` : '',
-        paper.userNote ? `User Notes: ${shortenText(paper.userNote, 300)}` : '',
-      ].filter(Boolean);
-      return parts.join('\n');
-    })
-    .join('\n\n---\n\n');
+  const { paperDossier } = matrixEvidence(papers, locale);
 
   const prompt = isEn
     ? [
@@ -158,7 +139,7 @@ export async function runMatrixAiComparison(params: {
         '  ],',
         '  "synthesis": "<Markdown synthesis comparing these papers: main technical trade-offs, evolution trajectory, and 2-3 concrete research gaps>"',
         '}',
-        'Rules: Keep each cell crisp and scannable (under 40 words). If a detail is not explicitly stated in metadata/abstract, infer carefully or mark as "Not explicitly reported in abstract".',
+        'Use only the supplied excerpts and metadata. Write under 40 words per cell. Mark unsupported claims as "Not stated in supplied material". Cite paper numbers [n] in the synthesis. Label hypotheses.',
       ].join('\n')
     : [
         '请基于上下文中选中的多篇论文，严格输出一个合法的 JSON 对象（可直接输出 JSON 或单个 ```json 代码块），结构如下：',
@@ -174,7 +155,7 @@ export async function runMatrixAiComparison(params: {
         '  ],',
         '  "synthesis": "<Markdown 格式的综合对比总结：包含技术路线对比、演进规律以及 2~3 个值得深入的研究空白>"',
         '}',
-        '要求：每个单元格文字简洁易读（尽量控制在 50 字以内）；如果摘要中未明确提及实验基准或局限性，请基于方法特点给出谨慎判断并标注「摘要未详述」。请使用简体中文输出。',
+        '用简体中文，每格不超过 50 字。只依据给出的题录和摘录，缺少依据时写「所给材料未说明」。综合分析用 [n] 引用论文序号，推断单独标明。',
       ].join('\n');
 
   const raw = await askDocumentOpenAICompatible({
@@ -191,6 +172,7 @@ export async function runMatrixAiComparison(params: {
     reasoningMeta: preset.reasoningMeta,
     responseLanguage: isEn ? 'English' : 'Chinese',
     title: isEn ? 'Literature Comparison Matrix' : '文献对比矩阵',
+    purpose: 'matrix',
     documentText: paperDossier,
     blocks: [],
     messages: [

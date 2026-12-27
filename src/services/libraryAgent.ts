@@ -15,6 +15,7 @@ import {
 import { readReaderConfigFile } from './readerConfig';
 import {
   DEFAULT_BUDDY_SYSTEM_PROMPT,
+  DEFAULT_BUDDY_SYSTEM_PROMPT_EN,
   loadSettings,
   resolveSecretsModelProvidersAndPresets,
 } from '../features/reader/readerShared';
@@ -1863,7 +1864,8 @@ async function generateLibraryAgentPlanOpenAICompatible(
   })();
   const effectiveOptions = {
     ...options,
-    customSystemPrompt: savedPrompt || DEFAULT_BUDDY_SYSTEM_PROMPT,
+    customSystemPrompt: savedPrompt || (/^(?:en(?:-|$)|english)/i.test(options.responseLanguage ?? '')
+      ? DEFAULT_BUDDY_SYSTEM_PROMPT_EN : DEFAULT_BUDDY_SYSTEM_PROMPT),
   };
   try {
     if (streamHandlers) {

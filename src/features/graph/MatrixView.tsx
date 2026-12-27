@@ -24,6 +24,8 @@ import { isModelPresetConfigured } from '../reader/readerShared';
 import { resolveGraphAiPreset, runMatrixAiComparison } from './graphAi';
 import {
   buildMatrixMarkdown,
+  matrixEvidence,
+  type MatrixAiParsedResult,
   extractMatrixRow,
   formatVenueBadge,
   type MatrixRowData,
@@ -41,13 +43,7 @@ interface MatrixViewProps {
 
 type EditableColumnKey = 'problem' | 'method' | 'benchmark' | 'limitations';
 
-type RowOverrideMap = Record<
-  string,
-  Partial<Pick<MatrixRowData, EditableColumnKey>> & {
-    aiEnhanced?: boolean;
-    manualFields?: Partial<Record<EditableColumnKey, boolean>>;
-  }
->;
+type RowOverrideMap = Record<string, Partial<Pick<MatrixRowData, EditableColumnKey>>>;
 
 export function MatrixView({
   papers,
@@ -64,7 +60,7 @@ export function MatrixView({
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [rowOverrides, setRowOverrides] = useState<RowOverrideMap>({});
-  const [aiSynthesis, setAiSynthesis] = useState('');
+  const [comparison, setComparison] = useState<{ key: string; result: MatrixAiParsedResult } | null>(null);
   const [aiWorking, setAiWorking] = useState(false);
   const [aiError, setAiError] = useState('');
   const [missingModel, setMissingModel] = useState(false);
@@ -115,13 +111,20 @@ export function MatrixView({
     [paperById, selectedPaperIds],
   );
 
-  const rows = useMemo<MatrixRowData[]>(
-    () =>
-      selectedPapers.map((paper) =>
-        extractMatrixRow(paper, rowOverrides[paper.id], locale),
-      ),
-    [locale, rowOverrides, selectedPapers],
+  const evidence = useMemo(() => matrixEvidence(selectedPapers, locale), [selectedPapers, locale]);
+  const currentResult = comparison?.key === evidence.key ? comparison.result : undefined;
+  const coverage = l(
+    'AI 读取前 ' + evidence.count + ' 篇的题录、摘要、概览和笔记摘录' +
+      (evidence.metadataOnly ? '，其中 ' + evidence.metadataOnly + ' 篇只有题录' : ''),
+    'AI uses metadata, abstract, summary and note excerpts for the first ' + evidence.count +
+      (evidence.metadataOnly ? ' (' + evidence.metadataOnly + ' metadata only)' : ''),
   );
+  const aiSynthesis = currentResult?.synthesis ?? '';
+  const exportSynthesis = aiSynthesis ? '> ' + coverage + '\n\n' + aiSynthesis : '';
+  const rows = useMemo<MatrixRowData[]>(() => selectedPapers.map(paper => {
+    const ai = currentResult?.rows[paper.id];
+    return extractMatrixRow(paper, { ...ai, ...rowOverrides[paper.id], aiEnhanced: Boolean(ai) }, locale);
+  }), [locale, currentResult, rowOverrides, selectedPapers]);
 
   const togglePaper = (paperId: string) => {
     if (selectedSet.has(paperId)) {
@@ -161,28 +164,8 @@ export function MatrixView({
         papers: selectedPapers.slice(0, 12),
         locale,
       });
-      setRowOverrides((prev) => {
-        const next: RowOverrideMap = { ...prev };
-        for (const [paperId, update] of Object.entries(result.rows)) {
-          const prevRow = prev[paperId];
-          const manualFields = prevRow?.manualFields ?? {};
-          const merged: RowOverrideMap[string] = {
-            ...prevRow,
-            aiEnhanced: true,
-            manualFields,
-          };
-          for (const col of ['problem', 'method', 'benchmark', 'limitations'] as EditableColumnKey[]) {
-            if (!manualFields[col] && update[col] !== undefined) {
-              merged[col] = update[col];
-            }
-          }
-          next[paperId] = merged;
-        }
-        return next;
-      });
-      if (result.synthesis) {
-        setAiSynthesis(result.synthesis);
-      }
+      // An answer settling after a selection change cannot leak into a different matrix.
+      setComparison({ key: evidence.key, result });
     } catch (err) {
       setAiError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -191,7 +174,7 @@ export function MatrixView({
   };
 
   const handleCopyMarkdown = async () => {
-    const md = buildMatrixMarkdown(rows, aiSynthesis, locale);
+    const md = buildMatrixMarkdown(rows, exportSynthesis, locale);
     try {
       await navigator.clipboard.writeText(md);
       setCopied(true);
@@ -202,7 +185,7 @@ export function MatrixView({
   };
 
   const handleDownloadMarkdown = () => {
-    const md = buildMatrixMarkdown(rows, aiSynthesis, locale);
+    const md = buildMatrixMarkdown(rows, exportSynthesis, locale);
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -228,10 +211,6 @@ export function MatrixView({
       [paperId]: {
         ...prev[paperId],
         [col]: editingValue.trim(),
-        manualFields: {
-          ...prev[paperId]?.manualFields,
-          [col]: true,
-        },
       },
     }));
     setEditingCell(null);
@@ -431,6 +410,9 @@ export function MatrixView({
         </div>
 
         {/* Status banners */}
+        {selectedPapers.length >= 2 && (
+          <div className="shrink-0 px-4 pb-2 text-pq-xs text-[var(--pq-text-muted)]">{coverage}</div>
+        )}
         {selectedPapers.length > 12 ? (
           <div className="border-b border-[var(--pq-border)] bg-[var(--pq-warning-bg)] px-4 py-2 text-pq-sm text-[var(--pq-warning)]">
             {l(

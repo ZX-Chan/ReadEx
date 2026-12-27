@@ -5,6 +5,7 @@ import {
   clearNoteEditorDraft,
   componentBlockNode,
   getImageFilesFromDataTransfer,
+  hasNoteEditorDraft,
   headingNode,
   isImageFile,
   isNoteRecord,
@@ -161,6 +162,8 @@ test('note editor drafts restore only for the same saved note version', () => {
     updatedAt: 20,
   });
 
+  assert.equal(hasNoteEditorDraft(sourceId, noteId), true);
+  assert.equal(hasNoteEditorDraft(sourceId + '-other', noteId), false);
   assert.equal(readNoteEditorDraft(sourceId, noteId, saved.updatedAt)?.title, 'Draft title');
   assert.equal(readNoteEditorDraft(sourceId, noteId, saved.updatedAt + 1), null);
 
@@ -178,6 +181,7 @@ test('note editor drafts restore only for the same saved note version', () => {
   });
   clearNoteEditorDraft(sourceId, noteId);
 
+  assert.equal(hasNoteEditorDraft(sourceId, noteId), false);
   assert.equal(readNoteEditorDraft(sourceId, noteId, saved.updatedAt), null);
 });
 

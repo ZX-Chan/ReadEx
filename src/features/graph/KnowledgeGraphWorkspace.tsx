@@ -55,7 +55,8 @@ import {
 } from '../../services/library';
 import { useTabsStore } from '../../stores/useTabsStore';
 import { useThemeStore } from '../../stores/useThemeStore';
-import { ccfBadgeClassName, lookupCcfRank } from '../../utils/ccfRank';
+import { ccfBadgeClassName } from '../../utils/ccfRank';
+import { lookupVenueRankings } from '../../utils/venueRankings';
 import type {
   KnowledgeGraphEdge,
   KnowledgeGraphEdgeType,
@@ -85,6 +86,7 @@ import {
   type WorkspaceViewMode,
 } from './graphUtils';
 import { MatrixView } from './MatrixView';
+import { measureGraphCard, spaceGraphCards } from './graphCards';
 import { TimelineView } from './TimelineView';
 
 type LayoutMode = 'global' | 'local';
@@ -201,11 +203,20 @@ function readThemeToken(name: string, fallback: string): string {
   return value || fallback;
 }
 
+function graphFontFamily() {
+  return readThemeToken('--pq-font-family', 'system-ui, sans-serif')
+    .split(',').map(name => name.trim().replace(/'/g, '"')).filter(name => /^[\w" -]+$/.test(name))
+    .join(', ') || 'system-ui, sans-serif';
+}
+
 function buildGraphStyles(isDark: boolean): StylesheetJson {
   const edgePalette = isDark ? EDGE_HIGHLIGHT_DARK : EDGE_HIGHLIGHT_LIGHT;
   const canvasBg = readThemeToken('--pq-bg-primary', isDark ? '#141413' : '#f8f8f5');
   const cardBg = readThemeToken('--pq-surface-1', isDark ? '#20201e' : '#ffffff');
-  const noteBg = readThemeToken('--pq-success-bg', isDark ? '#1a2a22' : '#eff7f2');
+  // Cytoscape's canvas stylesheet does not resolve CSS variables or 8-digit hex colors.
+  const noteToken = readThemeToken('--pq-success-bg', '');
+  const noteBg = /^#[a-f\d]{6}$/i.test(noteToken) ? noteToken : isDark ? '#1a2a22' : '#eff7f2';
+  const fontFamily = graphFontFamily();
   const pillBg = readThemeToken('--pq-surface-2', isDark ? '#262623' : '#f1f1ed');
   const labelColor = readThemeToken('--pq-text', isDark ? '#e6e4dc' : '#1f1e1b');
   const mutedLabel = readThemeToken('--pq-text-muted', isDark ? '#a6a39a' : '#636058');
@@ -217,19 +228,19 @@ function buildGraphStyles(isDark: boolean): StylesheetJson {
       selector: 'node',
       style: {
         shape: 'round-rectangle',
-        width: 'label',
-        height: 'label',
+        width: 'data(cardWidth)',
+        height: 'data(cardHeight)',
         padding: '9px',
         label: 'data(cardLabel)',
-        'font-family': 'var(--pq-font-family), system-ui, "Microsoft YaHei", sans-serif',
-        'font-size': 10.5,
+        'font-family': fontFamily,
+        'font-size': 11.5,
         'font-weight': 500,
         'line-height': 1.35,
         color: labelColor,
         'text-valign': 'center',
         'text-halign': 'center',
         'text-wrap': 'wrap',
-        'text-max-width': 152,
+        'text-max-width': 194,
         'background-color': cardBg,
         'border-color': 'data(nodeColor)',
         'border-width': 1.6,
@@ -243,7 +254,7 @@ function buildGraphStyles(isDark: boolean): StylesheetJson {
       selector: 'node[type = "paper"]',
       style: {
         padding: '10px',
-        'text-max-width': 162,
+        'text-max-width': 194,
         'corner-radius': 10,
         'background-color': cardBg,
         'border-color': 'data(nodeColor)',
@@ -254,7 +265,7 @@ function buildGraphStyles(isDark: boolean): StylesheetJson {
       selector: 'node.hub',
       style: {
         'font-weight': 600,
-        'font-size': 11,
+        'font-size': 12,
         'border-width': 2.2,
       },
     },
@@ -262,9 +273,11 @@ function buildGraphStyles(isDark: boolean): StylesheetJson {
       selector: 'node.label-compact',
       style: {
         label: 'data(compactLabel)',
+        width: 'data(compactWidth)',
+        height: 14,
         padding: '6px',
         'font-size': 9.5,
-        'text-max-width': 98,
+        'text-max-width': 184,
       },
     },
     {
@@ -277,7 +290,7 @@ function buildGraphStyles(isDark: boolean): StylesheetJson {
         'border-color': isDark ? '#5cb88a' : '#2f7d57',
         'border-width': 1.4,
         'font-size': 10,
-        'text-max-width': 126,
+        'text-max-width': 146,
       },
     },
     {
@@ -316,7 +329,7 @@ function buildGraphStyles(isDark: boolean): StylesheetJson {
         'curve-style': 'bezier',
         'control-point-step-size': 30,
         'line-cap': 'round',
-        opacity: isDark ? 0.2 : 0.24,
+        opacity: isDark ? 0.30 : 0.35,
         'overlay-opacity': 0,
         'transition-property': 'opacity, line-color, width',
         'transition-duration': 150,
@@ -336,12 +349,22 @@ function buildGraphStyles(isDark: boolean): StylesheetJson {
     },
     // Soft fade for non-ego elements
     { selector: '.faded', style: { opacity: 0.1 } },
+    // A compact node can be promoted on hover without a zoom event.
+    {
+      selector: 'node.ego-center, node.ego-hop1, node.ego-hop2, node:selected',
+      style: {
+        label: 'data(cardLabel)',
+        width: 'data(cardWidth)',
+        height: 'data(cardHeight)',
+        'text-max-width': 194,
+        'font-size': 11.5,
+      },
+    },
     // Ego 2-hop highlight (softer tier)
     {
       selector: 'node.ego-hop2',
       style: {
         opacity: 0.82,
-        label: 'data(cardLabel)',
         'z-index': 16,
       },
     },
@@ -358,7 +381,6 @@ function buildGraphStyles(isDark: boolean): StylesheetJson {
       selector: 'node.ego-hop1',
       style: {
         opacity: 1,
-        label: 'data(cardLabel)',
         'border-width': 2.2,
         'z-index': 22,
       },
@@ -367,7 +389,6 @@ function buildGraphStyles(isDark: boolean): StylesheetJson {
       selector: 'node.ego-center, node:selected',
       style: {
         opacity: 1,
-        label: 'data(cardLabel)',
         'border-width': 2.8,
         'border-color': selectBorder,
         'font-weight': 600,
@@ -399,6 +420,7 @@ function buildGraphStyles(isDark: boolean): StylesheetJson {
 }
 
 function runGraphLayout(cy: Core, mode: LayoutMode) {
+  const arrangeCards = mode === 'global' && cy.nodes().length <= 64;
   const layout = cy.layout(
     mode === 'local'
       ? {
@@ -413,9 +435,9 @@ function runGraphLayout(cy: Core, mode: LayoutMode) {
         } as cytoscape.LayoutOptions
       : {
           name: 'cose',
-          animate: true,
+          animate: !arrangeCards,
           animationDuration: 320,
-          fit: true,
+          fit: !arrangeCards,
           padding: 46,
           nodeRepulsion: 9500,
           idealEdgeLength: (edge: cytoscape.EdgeSingular) => {
@@ -431,6 +453,21 @@ function runGraphLayout(cy: Core, mode: LayoutMode) {
           numIter: 900,
         } as cytoscape.LayoutOptions,
   );
+  if (arrangeCards) {
+    layout.one('layoutstop', () => {
+      const nodes = cy.nodes();
+      if (cy.destroyed() || !nodes.length || !cy.width() || !cy.height()) return;
+      const positions = spaceGraphCards(nodes.map(node => ({
+        ...node.position(), width: node.outerWidth(), height: node.outerHeight(),
+      })), cy.width() / cy.height());
+      nodes.positions((_node, index) => ({ x: positions[index].x, y: positions[index].y }));
+      cy.fit(nodes, 60);
+      if (cy.zoom() > 1.35) {
+        cy.zoom(1.35);
+        cy.center(nodes);
+      }
+    });
+  }
   layout.run();
 }
 
@@ -619,7 +656,7 @@ export default function KnowledgeGraphWorkspace() {
         getColor: (node: KnowledgeGraphNode) => {
           if (node.type !== 'paper') return isDarkGraph ? '#5cb88a' : '#2f7d57';
           const paper = node.paperId ? paperById.get(node.paperId) : null;
-          const rank = lookupCcfRank(paper?.publication || node.subtitle);
+          const rank = lookupVenueRankings(paper?.publication || node.subtitle, paper ?? undefined).ccf;
           return rank ? ccfPalette[rank.tier] : ccfPalette.none;
         },
         legend: [
@@ -703,6 +740,19 @@ export default function KnowledgeGraphWorkspace() {
     };
   }, [categoryById, colorMode, isDarkGraph, l, libraryPapers, paperById]);
 
+  const formatCard = useMemo(() => {
+    const context = document.createElement('canvas').getContext('2d');
+    if (context) context.font = '600 12px ' + graphFontFamily();
+    const measure = (value: string) => context?.measureText(value).width ?? value.length * 10;
+    return (node: KnowledgeGraphNode, paper?: LiteraturePaper | null) => {
+      const compactLabel = shortenText(node.label, 14);
+      return {
+        ...measureGraphCard(buildCardNodeLabel(node, paper), measure, node.type === 'paper' ? 184 : 136),
+        compactLabel, compactWidth: Math.ceil(measure(compactLabel)) + 2,
+      };
+    };
+  }, []);
+
   const toElements = useCallback(
     (graph: KnowledgeGraphSnapshot): ElementDefinition[] => {
       return [
@@ -711,8 +761,7 @@ export default function KnowledgeGraphWorkspace() {
           return {
             data: {
               ...node,
-              cardLabel: buildCardNodeLabel(node, paper),
-              compactLabel: shortenText(node.label, 14),
+              ...formatCard(node, paper),
               nodeColor: colorMeta.getColor(node),
             },
           };
@@ -720,7 +769,7 @@ export default function KnowledgeGraphWorkspace() {
         ...graph.edges.map((edge) => ({ data: edge })),
       ];
     },
-    [colorMeta, paperById],
+    [colorMeta, paperById, formatCard],
   );
 
   const openGraphNode = useCallback(
@@ -1205,13 +1254,12 @@ export default function KnowledgeGraphWorkspace() {
         const paper = node.paperId ? paperById.get(node.paperId) : null;
         existing.data({
           nodeColor: colorMeta.getColor(node),
-          cardLabel: buildCardNodeLabel(node, paper),
-          compactLabel: shortenText(node.label, 14),
+          ...formatCard(node, paper),
         });
       }
     }
     renderedEdgeIdsRef.current = nextEdgeIds;
-  }, [colorMeta, filteredSnapshot, layoutMode, paperById, toElements]);
+  }, [colorMeta, filteredSnapshot, layoutMode, paperById, toElements, formatCard]);
 
   const fitGraph = () => {
     const cy = cyRef.current;

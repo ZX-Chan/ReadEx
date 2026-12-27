@@ -105,6 +105,7 @@ export interface AssistantSidebarCoreProps {
   onQuoteAttachmentClick?: (attachment: DocumentChatAttachment, messageId?: string) => void;
   onClearAiPinnedTarget?: () => void;
   currentPdfPage?: number;
+  buddyControls?: import('./useBuddyReading').BuddyControls;
   activePinnedAnchorKey?: string | null;
   activePinnedMessageId?: string | null;
   buddyLocateSignal?: { messageId: string; anchorKey?: string; nonce: number } | null;
@@ -118,14 +119,14 @@ export interface AssistantSidebarCoreProps {
   annotationCount?: number;
   onExportAnnotationsToNote?: () => void;
   onSaveAssistantMessageAsNote: (message: DocumentChatMessage) => void;
-  onPinAssistantMessageToPdf?: (message: DocumentChatMessage) => void;
+  onPinAssistantMessageToPdf?: (message: DocumentChatMessage, distill?: boolean) => void;
   pinningMessageId?: string | null;
   onJumpToPdfPage?: (pageNumber: number) => void;
   onAddAttachment?: (attachment: DocumentChatAttachment) => void;
   onLoadPdfText?: () => Promise<string>;
   readerLens?: string;
   onReaderLensChange?: (lens: string) => void;
-  hasLivingNote?: boolean;
+  livingNoteMessageIds?: readonly string[];
   currentWorkspaceId?: string;
   selectedExcerpt: SelectedExcerpt | null;
   selectedExcerptTranslation: string;
@@ -235,6 +236,7 @@ function AssistantSidebar({
   onQuoteAttachmentClick,
   onClearAiPinnedTarget,
   currentPdfPage,
+  buddyControls,
   activePinnedAnchorKey,
   activePinnedMessageId,
   buddyLocateSignal,
@@ -255,7 +257,7 @@ function AssistantSidebar({
   onLoadPdfText,
   readerLens = 'default',
   onReaderLensChange,
-  hasLivingNote = false,
+  livingNoteMessageIds,
   currentWorkspaceId = '',
   selectedExcerpt,
   selectedExcerptTranslation,
@@ -347,7 +349,7 @@ function AssistantSidebar({
         data-pq-assistant-panel="true"
         className={cn(
           'pq-reader-pane pq-reader-sidebar-panel overflow-hidden border-l',
-          isResizing ? 'transition-none' : 'transition-[width] duration-200 ease-out',
+          isResizing || !activePanel ? 'transition-none' : 'transition-[width] duration-200 ease-out',
           !activePanel && 'border-transparent',
         )}
         style={{ width: activePanel ? panelWidth : 0 }}
@@ -407,6 +409,7 @@ function AssistantSidebar({
                 onQuoteAttachmentClick={onQuoteAttachmentClick}
                 onClearAiPinnedTarget={onClearAiPinnedTarget}
                 currentPdfPage={currentPdfPage}
+                buddyControls={buddyControls}
                 activePinnedAnchorKey={activePinnedAnchorKey}
                 activePinnedMessageId={activePinnedMessageId}
                 buddyLocateSignal={buddyLocateSignal}
@@ -422,7 +425,8 @@ function AssistantSidebar({
                 documentWorkspaceId={currentWorkspaceId}
                 readerLens={readerLens}
                 onReaderLensChange={onReaderLensChange}
-                hasLivingNote={hasLivingNote}
+                livingNoteMessageIds={livingNoteMessageIds}
+                notesSaving={notesSaving}
                 onCollapseSidebar={() => onActivePanelChange(null)}
               />
             ) : null}

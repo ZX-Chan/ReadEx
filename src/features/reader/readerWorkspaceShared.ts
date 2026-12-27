@@ -46,8 +46,8 @@ export function loadStoredBoolean(key: string, fallback = false): boolean {
 export function loadStoredNumber(key: string, fallback: number): number {
   try {
     const rawValue = Number(localStorage.getItem(key));
-
-    return Number.isFinite(rawValue) ? rawValue : fallback;
+    // Missing keys and legacy zero-width preferences both produce Number(null) = 0.
+    return Number.isFinite(rawValue) && rawValue > 0 ? rawValue : fallback;
   } catch {
     return fallback;
   }

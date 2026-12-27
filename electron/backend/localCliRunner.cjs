@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { cleanString } = require('./utils.cjs');
+const { createCodexServer, abortError, usageCounts } = require('./codexAppServer.cjs');
 const {
   extractCodexModelReasoningMeta,
   resolveCliReasoningEffort,
@@ -163,6 +164,11 @@ function messagesToCliPrompt(messages) {
           .map((att) => {
             const label = cleanString(att?.name || att?.title || att?.kind || 'Attachment');
             const body = cleanString(att?.textContent || att?.summary);
+            if (att?.kind === 'image' || att?.kind === 'screenshot') {
+              const page = att.pdfLocation?.pageNumber;
+              const source = Number.isSafeInteger(page) && page > 0 ? ' · # Page ' + page : '';
+              return '[Image: ' + label + source + ']' + (body ? '\n' + body : '');
+            }
             return body ? `[Attachment: ${label}]\n${body}` : '';
           })
           .filter(Boolean)
@@ -246,6 +252,7 @@ function parseAgyStreamLine(line, state) {
       }
     }
   } else if (parsed?.event === 'result' && parsed.result) {
+    state.usage = usageCounts(parsed.result.usage);
     if (parsed.result.status === 'ERROR') {
       state.error = cleanString(parsed.result.error) || 'agy returned an error status.';
     }
@@ -370,6 +377,7 @@ const SESSION_IDLE_TTL_MS = 10 * 60 * 1000;
 const MAX_SESSION_WORKERS = 3;
 const standbyWorkers = new Map();
 const sessionWorkers = new Map();
+const activeWorkers = new Set();
 const streamJsonUnsupportedKeys = new Set();
 let exitCleanupRegistered = false;
 
@@ -395,29 +403,7 @@ function disposeStandbyWorker(worker) {
 }
 
 const codexAppServers = new Map();
-const codexSessionThreads = new Map();
 const codexAppServerUnsupported = new Set();
-
-function disposeCodexAppServer(server) {
-  if (!server) return;
-  if (server.idleTimer) {
-    clearTimeout(server.idleTimer);
-    server.idleTimer = null;
-  }
-  for (const pending of server.pendingRequests.values()) {
-    pending.reject(new Error('codex app-server disposed'));
-  }
-  server.pendingRequests.clear();
-  for (const turn of server.activeTurns.values()) {
-    turn.fail(new Error('codex app-server disposed'));
-  }
-  server.activeTurns.clear();
-  if (!server.exited && server.child) {
-    try {
-      server.child.kill('SIGTERM');
-    } catch {}
-  }
-}
 
 function disposeStandbyWorkers() {
   for (const worker of standbyWorkers.values()) {
@@ -428,11 +414,10 @@ function disposeStandbyWorkers() {
     disposeStandbyWorker(worker);
   }
   sessionWorkers.clear();
-  for (const server of codexAppServers.values()) {
-    disposeCodexAppServer(server);
-  }
+  for (const worker of activeWorkers) disposeStandbyWorker(worker);
+  activeWorkers.clear();
+  for (const server of codexAppServers.values()) server.dispose();
   codexAppServers.clear();
-  codexSessionThreads.clear();
 }
 
 function buildStreamJsonWorkerConfig(kind, executable, model, effort, timeoutMs) {
@@ -550,6 +535,10 @@ function spawnStandbyWorker(kind, executable, workerConfig) {
     }
   };
 
+  child.stdin.on('error', error => {
+    if (worker.activeTurn) worker.activeTurn.fail(error);
+    disposeStandbyWorker(worker);
+  });
   child.on('error', (error) => handleExit(error));
   child.on('close', () => handleExit(null));
 
@@ -586,183 +575,100 @@ function prewarmStandbyWorker(kind, executable, workerConfig) {
   }
 }
 
-function sendTurnToWorker(worker, kind, workerConfig, prompt, timeoutMs, onDelta) {
+function sendTurnToWorker(worker, config, prompt, { timeoutMs, onDelta, signal, onUsage }) {
   const state = { streamed: '', finalText: '', assistantFallback: '', error: '' };
   return new Promise((resolve, reject) => {
-    let settled = false;
-    const done = (err, value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      worker.activeTurn = null;
-      if (err) reject(err);
-      else resolve(value);
-    };
-
+    const cancel = () => done(abortError());
     const timer = setTimeout(() => {
-      done(new Error(`本地 CLI「${kind}」调用超时（${Math.round(timeoutMs / 1000)} 秒）。`));
+      done(new Error('本地 CLI「' + worker.kind + '」调用超时（' + Math.round(timeoutMs / 1000) + ' 秒）。'));
     }, timeoutMs);
 
+    function done(error, text) {
+      if (!worker.activeTurn) return;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+      worker.activeTurn = null;
+      if (error) reject(error);
+      else resolve(text);
+    }
+
     worker.activeTurn = {
-      state,
-      onDelta,
+      state, onDelta,
       complete() {
-        if (state.error) {
-          done(new Error(`${kind}: ${state.error}`));
-          return;
-        }
-        const combined = (state.finalText || state.streamed || state.assistantFallback).trim();
-        if (!combined) {
-          done(new Error(cleanString(worker.stderr) || `${kind} returned empty response`));
-          return;
-        }
-        if (!state.streamed && onDelta) {
-          onDelta(combined);
-        }
-        done(null, combined);
+        if (state.error) return done(new Error(worker.kind + ': ' + state.error));
+        const text = (state.finalText || state.streamed || state.assistantFallback).trim();
+        if (!text) return done(new Error(cleanString(worker.stderr) || worker.kind + ' returned empty response'));
+        if (!state.streamed) onDelta?.(text);
+        if (state.usage) onUsage?.(state.usage);
+        done(null, text);
       },
       fail(error) {
-        const fallback = (state.finalText || state.streamed || state.assistantFallback).trim();
-        if (fallback) {
-          if (!state.streamed && onDelta) {
-            onDelta(fallback);
-          }
-          done(null, fallback);
-          return;
+        // Only a known flag incompatibility before the first output can use
+        // the one-shot fallback. An interrupted response must never be replayed.
+        if (!state.streamed && /(?:unknown|unrecognized|not defined|unexpected|unsupported|invalid flag).*input-format|input-format.*(?:not supported|unknown)/i.test(worker.stderr)) {
+          error.code = 'UNSUPPORTED_CLI_PROTOCOL';
         }
         done(error);
       },
     };
-
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener('abort', cancel, { once: true });
     try {
-      worker.child.stdin.write(`${workerConfig.formatUserMessage(prompt)}\n`, 'utf8');
-    } catch (writeErr) {
-      done(writeErr);
-    }
+      worker.child.stdin.write(config.formatUserMessage(prompt) + '\n', 'utf8');
+    } catch (error) { done(error); }
   });
 }
 
-function touchSessionWorkerIdleTimer(worker, fullSessionKey) {
-  if (worker.idleTimer) {
-    clearTimeout(worker.idleTimer);
+function storeSessionWorker(key, worker) {
+  const old = sessionWorkers.get(key);
+  if (old) {
+    sessionWorkers.delete(key);
+    disposeStandbyWorker(old);
   }
+  if (sessionWorkers.size >= MAX_SESSION_WORKERS) {
+    const oldestKey = sessionWorkers.keys().next().value;
+    disposeStandbyWorker(sessionWorkers.get(oldestKey));
+    sessionWorkers.delete(oldestKey);
+  }
+  worker.sessionKey = key;
+  sessionWorkers.set(key, worker);
   worker.idleTimer = setTimeout(() => {
-    if (sessionWorkers.get(fullSessionKey) === worker) {
-      sessionWorkers.delete(fullSessionKey);
-    }
+    if (sessionWorkers.get(key) === worker) sessionWorkers.delete(key);
     disposeStandbyWorker(worker);
   }, SESSION_IDLE_TTL_MS);
-  if (typeof worker.idleTimer.unref === 'function') {
-    worker.idleTimer.unref();
-  }
+  worker.idleTimer.unref?.();
 }
 
-function storeSessionWorker(fullSessionKey, worker) {
-  if (sessionWorkers.has(fullSessionKey)) {
-    sessionWorkers.delete(fullSessionKey);
-  }
-  while (sessionWorkers.size >= MAX_SESSION_WORKERS) {
-    const oldestKey = sessionWorkers.keys().next().value;
-    if (!oldestKey) break;
-    const oldest = sessionWorkers.get(oldestKey);
-    sessionWorkers.delete(oldestKey);
-    disposeStandbyWorker(oldest);
-  }
-  worker.sessionKey = fullSessionKey;
-  sessionWorkers.set(fullSessionKey, worker);
-  touchSessionWorkerIdleTimer(worker, fullSessionKey);
-}
-
-async function runViaPersistentSessionWorker(
-  kind,
-  executable,
-  workerConfig,
-  fullSessionKey,
-  fullPrompt,
-  incrementalPrompt,
-  messageCount,
-  timeoutMs,
-  onDelta,
-) {
-  const existing = sessionWorkers.get(fullSessionKey);
-  const canReuseExisting = Boolean(
-    existing &&
-    !existing.exited &&
-    !existing.activeTurn &&
-    incrementalPrompt &&
-    Number.isFinite(messageCount) &&
-    messageCount > (existing.turnMessageCount ?? 0),
-  );
-
-  let worker = null;
-  let promptToSend = fullPrompt;
-  let reusedSession = false;
-
-  if (canReuseExisting) {
-    worker = existing;
-    reusedSession = true;
-    promptToSend = incrementalPrompt;
-    if (worker.idleTimer) {
-      clearTimeout(worker.idleTimer);
-      worker.idleTimer = null;
-    }
-  } else {
-    if (existing) {
-      sessionWorkers.delete(fullSessionKey);
-      disposeStandbyWorker(existing);
-    }
-    const standby = standbyWorkers.get(workerConfig.key);
-    if (standby && !standby.exited) {
-      standbyWorkers.delete(workerConfig.key);
-      if (standby.idleTimer) {
-        clearTimeout(standby.idleTimer);
-        standby.idleTimer = null;
-      }
-      worker = standby;
-    } else {
-      worker = spawnStandbyWorker(kind, executable, workerConfig);
-    }
-  }
-
+async function runViaWorker(kind, executable, config, options) {
+  const { sessionKey, messageCount, messageId, previousId, fullPrompt, incrementalPrompt } = options;
+  const key = sessionKey && config.key + '::' + sessionKey;
+  const cached = key && sessionWorkers.get(key);
+  // The pool contains idle workers only. A concurrent request cannot kill or
+  // accidentally acquire a worker that is already streaming another answer.
+  if (cached) sessionWorkers.delete(key);
+  const reuse = cached && !cached.exited && incrementalPrompt &&
+    messageCount === cached.turnMessageCount + 2 && (!cached.messageId || previousId === cached.messageId);
+  if (cached && !reuse) disposeStandbyWorker(cached);
+  let worker = reuse ? cached : standbyWorkers.get(config.key);
+  if (!reuse) standbyWorkers.delete(config.key);
+  if (!worker || worker.exited) worker = spawnStandbyWorker(kind, executable, config);
+  clearTimeout(worker.idleTimer);
+  worker.idleTimer = null;
+  activeWorkers.add(worker);
   try {
-    const text = await sendTurnToWorker(worker, kind, workerConfig, promptToSend, timeoutMs, onDelta);
-    worker.turnMessageCount = Number.isFinite(messageCount) ? messageCount : 1;
-    storeSessionWorker(fullSessionKey, worker);
-    if (!reusedSession) {
-      // Pre-warm a fresh blank worker in the background for the next new paper.
-      prewarmStandbyWorker(kind, executable, workerConfig);
-    }
-    return text;
-  } catch (error) {
-    if (sessionWorkers.get(fullSessionKey) === worker) {
-      sessionWorkers.delete(fullSessionKey);
-    }
-    disposeStandbyWorker(worker);
-    throw error;
-  }
-}
-
-async function runViaStandbyWorker(kind, executable, workerConfig, prompt, timeoutMs, onDelta) {
-  let worker = standbyWorkers.get(workerConfig.key);
-  if (worker && !worker.exited) {
-    standbyWorkers.delete(workerConfig.key);
-    if (worker.idleTimer) {
-      clearTimeout(worker.idleTimer);
-      worker.idleTimer = null;
-    }
-  } else {
-    worker = spawnStandbyWorker(kind, executable, workerConfig);
-  }
-
-  try {
-    const text = await sendTurnToWorker(worker, kind, workerConfig, prompt, timeoutMs, onDelta);
-    // One-off call: dispose worker so unrelated tasks never share context, and pre-warm next standby.
-    disposeStandbyWorker(worker);
-    prewarmStandbyWorker(kind, executable, workerConfig);
+    const text = await sendTurnToWorker(worker, config, reuse ? incrementalPrompt : fullPrompt, options);
+    if (key && !worker.exited) {
+      worker.turnMessageCount = messageCount;
+      worker.messageId = messageId;
+      storeSessionWorker(key, worker);
+    } else disposeStandbyWorker(worker);
+    if (!reuse && options.prewarm) prewarmStandbyWorker(kind, executable, config);
     return text;
   } catch (error) {
     disposeStandbyWorker(worker);
     throw error;
+  } finally {
+    activeWorkers.delete(worker);
   }
 }
 
@@ -786,312 +692,42 @@ function buildCodexExecArgs(model, effort, testMode = false) {
   return args;
 }
 
-function touchCodexAppServerIdleTimer(server, executable) {
-  if (server.idleTimer) clearTimeout(server.idleTimer);
-  server.idleTimer = setTimeout(() => {
-    if (server.activeTurns.size > 0) {
-      touchCodexAppServerIdleTimer(server, executable);
-      return;
-    }
-    if (codexAppServers.get(executable) === server) {
-      codexAppServers.delete(executable);
-    }
-    disposeCodexAppServer(server);
-  }, SESSION_IDLE_TTL_MS);
-  if (typeof server.idleTimer.unref === 'function') {
-    server.idleTimer.unref();
-  }
-}
-
 function getOrStartCodexAppServer(executable) {
   const existing = codexAppServers.get(executable);
-  if (existing && !existing.exited) {
-    touchCodexAppServerIdleTimer(existing, executable);
-    return existing;
-  }
+  if (existing) return existing;
   registerExitCleanup();
   const child = spawnCli(executable, ['app-server'], {
     cwd: os.tmpdir(),
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  const server = {
-    executable,
-    child,
-    exited: false,
-    nextId: 1,
-    buffer: '',
-    stderr: '',
-    pendingRequests: new Map(),
-    activeTurns: new Map(),
-    idleTimer: null,
-    readyPromise: null,
-  };
-
-  const sendJson = (payload) => {
-    child.stdin.write(`${JSON.stringify(payload)}\n`, 'utf8');
-  };
-
-  server.request = (method, params, reqTimeoutMs = 30_000) =>
-    new Promise((resolve, reject) => {
-      if (server.exited) {
-        reject(new Error('codex app-server already exited'));
-        return;
-      }
-      const id = server.nextId++;
-      const timer = setTimeout(() => {
-        server.pendingRequests.delete(id);
-        reject(new Error(`codex app-server request ${method} timed out`));
-      }, reqTimeoutMs);
-      server.pendingRequests.set(id, {
-        resolve(val) {
-          clearTimeout(timer);
-          resolve(val);
-        },
-        reject(err) {
-          clearTimeout(timer);
-          reject(err);
-        },
-      });
-      try {
-        sendJson({ id, method, params });
-      } catch (err) {
-        clearTimeout(timer);
-        server.pendingRequests.delete(id);
-        reject(err);
-      }
-    });
-
-  child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => {
-    server.buffer += chunk;
-    const lines = server.buffer.split(/\r?\n/);
-    server.buffer = lines.pop() ?? '';
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line || line[0] !== '{') continue;
-      let msg;
-      try {
-        msg = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (msg.id != null && !msg.method && server.pendingRequests.has(msg.id)) {
-        const pending = server.pendingRequests.get(msg.id);
-        server.pendingRequests.delete(msg.id);
-        if (msg.error) {
-          pending.reject(new Error(cleanString(msg.error?.message || msg.error) || 'codex app-server error'));
-        } else {
-          pending.resolve(msg.result);
-        }
-        continue;
-      }
-      if (msg.id != null && typeof msg.method === 'string' && /approval/i.test(msg.method)) {
-        try {
-          sendJson({ id: msg.id, result: { decision: 'decline' } });
-        } catch {}
-        continue;
-      }
-      const method = msg.method;
-      const params = msg.params || {};
-      const threadId = params.threadId || params.thread?.id || '';
-      const activeTurn = threadId ? server.activeTurns.get(threadId) : null;
-      if (!activeTurn) continue;
-
-      if (method === 'item/agentMessage/delta' && typeof params.delta === 'string' && params.delta) {
-        activeTurn.state.streamed += params.delta;
-        if (activeTurn.onDelta) activeTurn.onDelta(params.delta);
-      } else if (method === 'item/completed' && params.item) {
-        const itemType = cleanString(params.item.type).toLowerCase();
-        if (itemType === 'agentmessage' || itemType === 'agent_message') {
-          const text = typeof params.item.text === 'string'
-            ? params.item.text
-            : Array.isArray(params.item.content)
-              ? params.item.content.map((c) => cleanString(c?.text)).filter(Boolean).join('')
-              : '';
-          if (text) activeTurn.state.finalText = text;
-        }
-      } else if (method === 'turn/completed') {
-        const status = cleanString(params.turn?.status).toLowerCase();
-        if (status === 'failed' || status === 'error') {
-          const errMsg = cleanString(params.turn?.error?.message || params.error?.message || 'codex turn failed');
-          activeTurn.fail(new Error(`codex: ${errMsg}`));
-        } else {
-          activeTurn.complete();
-        }
-      }
-    }
+  const server = createCodexServer(child, () => {
+    if (codexAppServers.get(executable) === server) codexAppServers.delete(executable);
   });
-
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk) => {
-    server.stderr = (server.stderr + chunk).slice(-2000);
-  });
-
-  const handleExit = () => {
-    server.exited = true;
-    if (codexAppServers.get(executable) === server) {
-      codexAppServers.delete(executable);
-    }
-    for (const [k, entry] of codexSessionThreads.entries()) {
-      if (entry.server === server) codexSessionThreads.delete(k);
-    }
-    disposeCodexAppServer(server);
-  };
-
-  child.on('error', () => handleExit());
-  child.on('close', () => handleExit());
-
-  server.readyPromise = server
-    .request('initialize', { clientInfo: { name: 'readex', title: 'ReadEx', version: '1.0.0' } }, 15_000)
-    .then(() => {
-      sendJson({ method: 'initialized', params: {} });
-      return server;
-    });
-
   codexAppServers.set(executable, server);
-  touchCodexAppServerIdleTimer(server, executable);
   return server;
-}
-
-async function runViaCodexAppServer(
-  executable,
-  model,
-  effort,
-  sessionKey,
-  fullPrompt,
-  incrementalPrompt,
-  messageCount,
-  timeoutMs,
-  onDelta,
-) {
-  const server = await getOrStartCodexAppServer(executable).readyPromise;
-  touchCodexAppServerIdleTimer(server, executable);
-
-  const threadCacheKey = sessionKey ? `${executable}::${model}::${sessionKey}` : '';
-  const cachedThread = threadCacheKey ? codexSessionThreads.get(threadCacheKey) : null;
-  const canReuseThread = Boolean(
-    cachedThread &&
-    cachedThread.server === server &&
-    !server.activeTurns.has(cachedThread.threadId) &&
-    incrementalPrompt &&
-    Number.isFinite(messageCount) &&
-    messageCount > (cachedThread.turnMessageCount ?? 0),
-  );
-
-  let threadId = '';
-  let promptToSend = fullPrompt;
-  if (canReuseThread) {
-    threadId = cachedThread.threadId;
-    promptToSend = incrementalPrompt;
-  } else {
-    const threadParams = {
-      cwd: os.tmpdir(),
-      approvalPolicy: 'never',
-      sandbox: 'read-only',
-      ephemeral: true,
-    };
-    if (model) threadParams.model = model;
-    const threadRes = await server.request('thread/start', threadParams, 20_000);
-    threadId = cleanString(threadRes?.thread?.id || threadRes?.threadId || threadRes?.id);
-    if (!threadId) {
-      throw new Error('codex app-server did not return a threadId');
-    }
-  }
-
-  const state = { streamed: '', finalText: '' };
-  const turnPromise = new Promise((resolve, reject) => {
-    let settled = false;
-    const done = (err, val) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      server.activeTurns.delete(threadId);
-      if (err) reject(err);
-      else resolve(val);
-    };
-    const timer = setTimeout(() => {
-      done(new Error(`本地 CLI「codex」调用超时（${Math.round(timeoutMs / 1000)} 秒）。`));
-    }, timeoutMs);
-    server.activeTurns.set(threadId, {
-      state,
-      onDelta,
-      complete() {
-        const combined = (state.streamed || state.finalText).trim();
-        if (!combined) {
-          done(new Error(cleanString(server.stderr) || 'codex returned empty response'));
-          return;
-        }
-        if (!state.streamed && onDelta) {
-          onDelta(combined);
-        }
-        done(null, combined);
-      },
-      fail(err) {
-        const fallback = (state.streamed || state.finalText).trim();
-        if (fallback) {
-          if (!state.streamed && onDelta) onDelta(fallback);
-          done(null, fallback);
-          return;
-        }
-        done(err);
-      },
-    });
-  });
-
-  try {
-    const turnParams = {
-      threadId,
-      cwd: os.tmpdir(),
-      approvalPolicy: 'never',
-      summary: 'none',
-      input: [{ type: 'text', text: promptToSend }],
-    };
-    if (model) turnParams.model = model;
-    if (effort) turnParams.effort = effort;
-    await server.request('turn/start', turnParams, 20_000);
-    const text = await turnPromise;
-    if (threadCacheKey) {
-      if (codexSessionThreads.has(threadCacheKey)) codexSessionThreads.delete(threadCacheKey);
-      while (codexSessionThreads.size >= 5) {
-        const oldestKey = codexSessionThreads.keys().next().value;
-        if (!oldestKey) break;
-        codexSessionThreads.delete(oldestKey);
-      }
-      codexSessionThreads.set(threadCacheKey, {
-        server,
-        threadId,
-        turnMessageCount: Number.isFinite(messageCount) ? messageCount : 1,
-      });
-    }
-    touchCodexAppServerIdleTimer(server, executable);
-    return text;
-  } catch (err) {
-    server.activeTurns.delete(threadId);
-    if (threadCacheKey) codexSessionThreads.delete(threadCacheKey);
-    throw err;
-  }
 }
 
 function prewarmLocalCli(options) {
   const kind = normalizeCliKind(options?.cliKind);
   const executable = resolveCliExecutable(kind, options?.cliPath);
   if (!executable) return;
+  const model = cleanString(options?.model);
   if (kind === 'codex') {
     if (codexAppServerUnsupported.has(executable)) return;
-    try {
-      getOrStartCodexAppServer(executable).readyPromise.catch(() => undefined);
-    } catch {}
+    try { getOrStartCodexAppServer(executable).prewarm(model); } catch {}
     return;
   }
   if (kind !== 'agy' && kind !== 'claude') return;
-  if (streamJsonUnsupportedKeys.has(`${kind}::${executable}`)) return;
-  const model = cleanString(options?.model);
+  if (streamJsonUnsupportedKeys.has(kind + '::' + executable)) return;
   const effort = resolveCliReasoningEffort({ ...options, apiMode: 'local_cli', cliKind: kind, model });
-  const workerConfig = buildStreamJsonWorkerConfig(kind, executable, model, effort, DEFAULT_CLI_TIMEOUT_MS);
-  prewarmStandbyWorker(kind, executable, workerConfig);
+  const config = buildStreamJsonWorkerConfig(kind, executable, model, effort, DEFAULT_CLI_TIMEOUT_MS);
+  if (config && ![...activeWorkers].some(worker => worker.key === config.key)) {
+    prewarmStandbyWorker(kind, executable, config);
+  }
 }
 
 async function runLocalCliChat(options, messages, extra = {}) {
+  if (extra.signal?.aborted) throw abortError();
   const kind = normalizeCliKind(options?.cliKind);
   const executable = resolveCliExecutable(kind, options?.cliPath);
   if (!executable) {
@@ -1119,83 +755,46 @@ async function runLocalCliChat(options, messages, extra = {}) {
     ? messagesToCliPrompt(extra.incrementalMessages)
     : '';
 
-  // Fast path for Codex: persistent `codex app-server` JSON-RPC process with
-  // per-paper persistent threads and real-time `item/agentMessage/delta` streaming.
-  if (kind === 'codex' && !codexAppServerUnsupported.has(executable)) {
-    try {
-      const fastText = await runViaCodexAppServer(
-        executable,
-        model,
-        effort,
-        sessionKey,
-        prompt,
-        incrementalPrompt,
-        messageCount,
-        timeoutMs,
-        onDelta,
-      );
-      return {
-        text: fastText,
-        kind,
-        executable,
-        id: crypto.randomUUID(),
-      };
-    } catch (err) {
-      const msg = String(err?.message || err || '');
-      if (!msg.includes('调用超时') && !msg.startsWith('codex:')) {
-        codexAppServerUnsupported.add(executable);
-      }
-      // Fall back cleanly to one-shot `codex exec` below.
-    }
+  const images = (messages.at(-1)?.attachments ?? [])
+    .filter(item => item?.kind === 'image' || item?.kind === 'screenshot')
+    .map(item => item.dataUrl);
+  const binary = images.length > 0;
+  if (binary && (kind !== 'codex' || images.some(url =>
+    typeof url !== 'string' || !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(url)))) {
+    throw new Error('当前本地 CLI 接口不能传送这张图片。请使用 Codex 或支持图片的 API，或改为引用文字。');
   }
 
-  // Fast path: use pre-warmed NDJSON standby worker for agy / claude to avoid 5-6s cold starts.
-  const streamSupportKey = `${kind}::${executable}`;
-  const normalWorkerConfig = buildStreamJsonWorkerConfig(kind, executable, model, normalEffort, DEFAULT_CLI_TIMEOUT_MS);
-  const hasWarmNormalWorker = Boolean(
-    normalWorkerConfig && standbyWorkers.has(normalWorkerConfig.key) && !standbyWorkers.get(normalWorkerConfig.key)?.exited,
-  );
-  const activeWorkerConfig = sessionKey && normalWorkerConfig
-    ? normalWorkerConfig
-    : hasWarmNormalWorker
-      ? normalWorkerConfig
-      : buildStreamJsonWorkerConfig(kind, executable, model, effort, timeoutMs);
-  if (activeWorkerConfig && !streamJsonUnsupportedKeys.has(streamSupportKey)) {
+  const turn = {
+    model, effort, sessionKey, incrementalPrompt, messageCount, fullPrompt: prompt, images,
+    messageId: extra.messageId, previousId: extra.previousId, reading: Boolean(extra.documentQa || testMode),
+    timeoutMs, onDelta, signal: extra.signal, onUsage: extra.onUsage,
+    // Only a reader that opted into warm-up may reserve another process.
+    prewarm: options.prewarmCli === true && !options.cliPath?.trim() &&
+      Boolean(extra.documentQa) && kind === 'agy' && !testMode,
+  };
+  const asResult = text => ({ text, kind, executable, id: crypto.randomUUID() });
+  if (kind === 'codex' && !codexAppServerUnsupported.has(executable)) {
     try {
-      const fastText = sessionKey
-        ? await runViaPersistentSessionWorker(
-            kind,
-            executable,
-            activeWorkerConfig,
-            `${activeWorkerConfig.key}::${sessionKey}`,
-            prompt,
-            incrementalPrompt,
-            messageCount,
-            timeoutMs,
-            onDelta,
-          )
-        : await runViaStandbyWorker(kind, executable, activeWorkerConfig, prompt, timeoutMs, onDelta);
-      if (testMode && normalWorkerConfig && normalWorkerConfig.key !== activeWorkerConfig.key) {
-        // Replace test-mode prewarm with the preset's real config so the next chat turn is already warm.
-        const testWarm = standbyWorkers.get(activeWorkerConfig.key);
-        if (testWarm) {
-          standbyWorkers.delete(activeWorkerConfig.key);
-          disposeStandbyWorker(testWarm);
-        }
-        prewarmStandbyWorker(kind, executable, normalWorkerConfig);
-      }
-      return {
-        text: fastText,
-        kind,
-        executable,
-        id: crypto.randomUUID(),
-      };
-    } catch (err) {
-      const msg = String(err?.message || err || '');
-      if (!msg.includes('调用超时')) {
-        streamJsonUnsupportedKeys.add(streamSupportKey);
-      }
-      // Fall back cleanly to one-shot invocation below if stream-json stdin isn't supported.
+      return asResult(await getOrStartCodexAppServer(executable).run(turn));
+    } catch (error) {
+      if (error.code !== 'UNSUPPORTED_CLI_PROTOCOL' || extra.signal?.aborted) throw error;
+      codexAppServerUnsupported.add(executable);
+    }
+  }
+  if (binary) throw new Error('当前 Codex 版本无法传送图片，请升级 CLI 或改为引用文字。');
+
+  const streamSupportKey = kind + '::' + executable;
+  const normalConfig = buildStreamJsonWorkerConfig(kind, executable, model, normalEffort, DEFAULT_CLI_TIMEOUT_MS);
+  if (normalConfig && !streamJsonUnsupportedKeys.has(streamSupportKey)) {
+    const activeConfig = testMode && !standbyWorkers.has(normalConfig.key)
+      ? buildStreamJsonWorkerConfig(kind, executable, model, effort, timeoutMs)
+      : normalConfig;
+    try {
+      const text = await runViaWorker(kind, executable, activeConfig, turn);
+      return asResult(text);
+    } catch (error) {
+      if (error.code !== 'UNSUPPORTED_CLI_PROTOCOL' || extra.signal?.aborted) throw error;
+      streamJsonUnsupportedKeys.add(streamSupportKey);
     }
   }
 
@@ -1281,6 +880,7 @@ async function runLocalCliChat(options, messages, extra = {}) {
     const workDir = tempDir || os.tmpdir();
     const state = { streamed: '', finalText: '', assistantFallback: '', error: '' };
 
+    if (extra.signal?.aborted) throw abortError();
     const resultText = await new Promise((resolve, reject) => {
       const child = spawnCli(executable, args, {
         cwd: workDir,
@@ -1296,6 +896,7 @@ async function runLocalCliChat(options, messages, extra = {}) {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        extra.signal?.removeEventListener('abort', cancel);
         if (err) reject(err);
         else resolve(value);
       };
@@ -1309,12 +910,19 @@ async function runLocalCliChat(options, messages, extra = {}) {
         finish(new Error(`本地 CLI「${kind}」调用超时（${Math.round(timeoutMs / 1000)} 秒）。`));
       }, timeoutMs);
 
+      function cancel() {
+        try { child.kill('SIGTERM'); } catch {}
+        finish(abortError());
+      }
+      extra.signal?.addEventListener('abort', cancel, { once: true });
+      child.stdin.on('error', error => finish(error));
       child.on('error', (error) => {
         finish(new Error(`无法启动本地 CLI「${kind}」: ${error.message}`));
       });
 
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk) => {
+        if (settled) return;
         rawStdout += chunk;
         if (!parser) {
           state.streamed += chunk;
@@ -1336,6 +944,7 @@ async function runLocalCliChat(options, messages, extra = {}) {
       });
 
       child.on('close', (code) => {
+        if (settled) return;
         if (parser && stdoutBuffer.trim()) {
           const delta = parser(stdoutBuffer, state);
           if (delta && onDelta) onDelta(delta);
@@ -1358,6 +967,7 @@ async function runLocalCliChat(options, messages, extra = {}) {
         if (!state.streamed && onDelta) {
           onDelta(combined);
         }
+        if (state.usage) extra.onUsage?.(state.usage);
         if (onThinkingDelta) {
           // Reserved for future CLI reasoning channels.
         }

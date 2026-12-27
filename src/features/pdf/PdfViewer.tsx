@@ -17,7 +17,7 @@ import {
 import 'pdfjs-dist/web/pdf_viewer.css';
 import EmptyState from '../../components/EmptyState';
 import { ContextMenu, type ContextMenuEntry } from '../../components/ContextMenu';
-import { useWheelScrollDelegate } from '../../hooks/useWheelScrollDelegate';
+
 import { useThemeStore } from '../../stores/useThemeStore';
 import { PdfAnnotationPopover } from './PdfAnnotationPopover';
 import { PdfFindBar } from './PdfFindBar';
@@ -62,6 +62,8 @@ import {
   usePdfReadingHeatmap,
 } from './pdfReadingHeatmap';
 import { PdfThumbnailSidebar } from './PdfThumbnailSidebar';
+import { findQuoteFragments, highlightQuote, hitsQuote } from './pdfQuoteHighlight';
+import { headingSpanIndex, type NavigationMode, type PdfNavigationTarget, type PdfSection } from './pdfNavigation';
 import {
   arePageHostsEqual,
   ensurePageOverlayElement,
@@ -99,17 +101,14 @@ import {
   PdfViewerToolbar,
   type AnnotationEditorTool,
 } from './PdfViewerToolbar';
+import { usePdfSourceHistory } from './usePdfSourceHistory';
+import { PdfBuddyRegion, type PdfBuddyProps } from './PdfBuddyRegion';
 import {
   matchPdfTextSpansForQaTarget,
   type QaSourceHoverTarget,
 } from '../reader/qaSourceLinkage';
-import {
-  detectPdfCrossRefInSpanText,
-  resolvePdfCrossRefFromPageTexts,
-  resolvePdfCrossRefTarget,
-  type PdfPlainPageText,
-  type ResolvedPdfCrossRefTarget,
-} from './pdfCrossRefPreview';
+import { referenceIndex, type PdfPageJump } from './pdfReferenceIndex';
+import { usePdfReferences } from './usePdfReferences';
 
 GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -121,7 +120,7 @@ const PDF_READING_HEATMAP_BAR_VISIBLE_STORAGE_KEY =
   'paperquay-pdf-reading-heatmap-bar-visible-v1';
 const USER_SCROLL_RESTORE_GUARD_MS = 700;
 const SCROLL_EMIT_TRAILING_MS = 360;
-const THUMBNAIL_RENDER_IDLE_MS = 420;
+
 const OVERLAY_PAGE_RADIUS = 1;
 const PDF_VIEWER_MAX_CANVAS_PIXELS = 5_242_880;
 // Reuse the canvas during wheel zoom; redraw at full resolution after input pauses.
@@ -133,10 +132,16 @@ type BBoxPageSizeSource = Pick<
   'bboxCoordinateSystem' | 'bboxPageSize'
 > | null;
 
-interface PdfViewerProps {
+interface PdfViewerProps extends PdfBuddyProps {
   source: PdfSource;
   pdfData: Uint8Array | null;
   scrollPosition?: PdfScrollPosition | null;
+  historyHost?: HTMLDivElement | null;
+  readingPage?: number;
+  navigationId?: string;
+  onChooseSections?: (sections: import('../../types/reader').BuddySectionRange[]) => void;
+  navigationIndex?: import('../reader/buddyIndex').BuddyIndex;
+  navigationPosition?: import('../reader/buddyContext').ReadingPosition;
   readingHeatmap?: PdfReadingHeatmap | null;
   currentPdfName?: string;
   defaultSaveDirectory?: string;
@@ -162,10 +167,12 @@ interface PdfViewerProps {
   selectedAnnotationId?: string | null;
   smoothScroll: boolean;
   active?: boolean;
+  /** Visible panes share layout updates, only the focused pane owns shortcuts. */
+  visible?: boolean;
   enableReadingHeatmap?: boolean;
   softPageShadow: boolean;
   invertPdfInDarkMode?: boolean;
-  jumpToPageSignal?: { pageIndex: number; nonce: number } | null;
+  jumpToPageSignal?: PdfPageJump | null;
   onBlockHover: (block: PositionedMineruBlock | null) => void;
   onBlockSelect: (block: PositionedMineruBlock, context?: PdfBlockSelectContext) => void;
   onAddBlockToNote?: (block: PositionedMineruBlock, selection: TextSelectionPayload) => void;
@@ -233,9 +240,19 @@ function setBooleanStateIfChanged(
 }
 
 function PdfViewer({
+  onReadingPosition,
+  onPdfCrop,
+  cropRequested,
+  onCropRequestedChange,
   source,
   pdfData,
   scrollPosition = null,
+  historyHost,
+  readingPage,
+  navigationId,
+  onChooseSections,
+  navigationIndex,
+  navigationPosition,
   readingHeatmap = null,
   currentPdfName = '',
   defaultSaveDirectory = '',
@@ -261,6 +278,7 @@ function PdfViewer({
   selectedAnnotationId = null,
   smoothScroll,
   active = true,
+  visible = active,
   enableReadingHeatmap = true,
   softPageShadow,
   invertPdfInDarkMode = false,
@@ -297,7 +315,7 @@ function PdfViewer({
   const findQueryRef = useRef('');
   const findCaseSensitiveRef = useRef(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const thumbnailSidebarRef = useRef<HTMLElement | null>(null);
+
   const viewerRef = useRef<HTMLDivElement | null>(null);
   const loadingTaskRef = useRef<any>(null);
   const pdfViewerRef = useRef<any>(null);
@@ -314,6 +332,8 @@ function PdfViewer({
   const lastSelectionRef = useRef<{ text: string; emittedAt: number } | null>(null);
   const lRef = useRef(l);
   const activeRef = useRef(active);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const pageSizesRef = useRef<Record<number, PageSize>>({});
   const pageThumbnailsRef = useRef<Record<number, string>>({});
   const pageHostsRef = useRef<Record<number, PageHostState>>({});
@@ -326,12 +346,22 @@ function PdfViewer({
   const hoveredBlockIdRef = useRef<string | null>(hoveredBlockId);
   const currentPageRef = useRef(1);
   const scrollPositionRef = useRef<PdfScrollPosition | null>(scrollPosition);
+  const readingPageRef = useRef(readingPage);
+  readingPageRef.current = active ? readingPage : undefined;
   const sourceSignatureRef = useRef('');
   const restoringScrollRef = useRef(false);
   const restoredScrollKeyRef = useRef('');
   const externalScrollRestoreKeyRef = useRef('');
   const pendingScrollRestoreKeyRef = useRef('');
   const lastUserScrollAtRef = useRef(0);
+  const restoreEpoch = useRef(0);
+  const lastEmittedPositionRef = useRef<PdfScrollPosition | null>(null);
+  const beginNavigation = useCallback(() => {
+    // A deliberate jump takes priority over all deferred layout/position restores.
+    restoreEpoch.current += 1;
+    pendingScrollRestoreKeyRef.current = '';
+    lastUserScrollAtRef.current = Date.now();
+  }, []);
 
   const [editorTool, setEditorTool] = useState<AnnotationEditorTool>('none');
   const [pageCount, setPageCount] = useState(0);
@@ -357,13 +387,15 @@ function PdfViewer({
   );
   const [pageThumbnails, setPageThumbnails] = useState<Record<number, string>>({});
   const [thumbnailFocusPage, setThumbnailFocusPage] = useState(1);
+  const [aiTextLayerTick, setAiTextLayerTick] = useState(0);
+  const [navigationMode, setNavigationMode] = useState<NavigationMode>('outline');
   const [blockContextMenu, setBlockContextMenu] = useState<{
     block: PositionedMineruBlock;
     x: number;
     y: number;
     anchorClientRect?: TextSelectionPayload['anchorClientRect'];
   } | null>(null);
-  const handleThumbnailWheelCapture = useWheelScrollDelegate({ rootRef: thumbnailSidebarRef });
+
 
   useEffect(() => {
     lRef.current = l;
@@ -397,6 +429,8 @@ function PdfViewer({
     restoredScrollKeyRef.current = '';
     externalScrollRestoreKeyRef.current = '';
     pendingScrollRestoreKeyRef.current = '';
+    restoreEpoch.current += 1;
+    lastEmittedPositionRef.current = null;
     lastUserScrollAtRef.current = 0;
   }, [sourceSignature]);
 
@@ -696,6 +730,8 @@ function PdfViewer({
       top: Math.max(0, container.scrollTop),
       left: Math.max(0, container.scrollLeft),
       page,
+      readingPage: readingPageRef.current && Math.abs(readingPageRef.current - page) <= 1
+        ? readingPageRef.current : page,
       pageOffsetTop,
       pageOffsetRatio: pageHeight > 0 ? clampScrollRatio(pageOffsetTop / pageHeight) : undefined,
       pageHeight: pageHeight > 0 ? pageHeight : undefined,
@@ -744,6 +780,7 @@ function PdfViewer({
       return;
     }
 
+    lastEmittedPositionRef.current = nextPosition;
     onScrollPositionChange(nextPosition);
   }, [onScrollPositionChange, updateLocalScrollPosition]);
 
@@ -876,8 +913,10 @@ function PdfViewer({
       return;
     }
 
+    const epoch = restoreEpoch.current;
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
+        if (epoch !== restoreEpoch.current) return;
         applySavedScrollPosition({ force });
       });
     });
@@ -902,7 +941,7 @@ function PdfViewer({
   const refreshPdfViewerLayout = useCallback(() => {
     const pdfViewer = pdfViewerRef.current;
 
-    if (!activeRef.current || !pdfViewer) {
+    if (!visibleRef.current || !pdfViewer) {
       return;
     }
 
@@ -933,6 +972,11 @@ function PdfViewer({
     }
 
     const restoreKey = buildScrollRestoreKey(scrollPosition);
+    // Paper history echoes the last position on the next parent render, e.g.
+    // clicking a note link. Treating that echo as a new restore cancels the jump.
+    const emitted = lastEmittedPositionRef.current;
+    if (emitted && emitted.updatedAt === scrollPosition.updatedAt &&
+        buildScrollRestoreKey(emitted) === restoreKey) return;
 
     if (
       externalScrollRestoreKeyRef.current === restoreKey &&
@@ -951,6 +995,7 @@ function PdfViewer({
 
   const scrollToPage = useCallback(
     (pageIndex: number) => {
+      beginNavigation();
       const pageHost = pageHosts[pageIndex]?.element;
 
       if (pageHost) {
@@ -972,7 +1017,7 @@ function PdfViewer({
         window.requestAnimationFrame(syncPageHosts);
       });
     },
-    [pageHosts, smoothScroll, syncPageHosts],
+    [beginNavigation, pageHosts, smoothScroll, syncPageHosts],
   );
 
   const scrollToReadingProgress = useCallback(
@@ -1199,7 +1244,7 @@ function PdfViewer({
   useEffect(() => {
     const container = containerRef.current;
 
-    if (!active || !container || !onScrollPositionChange || !sourceSignature) {
+    if (!visible || !container || !onScrollPositionChange || !sourceSignature) {
       return undefined;
     }
 
@@ -1236,9 +1281,7 @@ function PdfViewer({
       }, SCROLL_EMIT_TRAILING_MS);
     };
 
-    const cancelPendingExternalRestore = () => {
-      pendingScrollRestoreKeyRef.current = '';
-    };
+    const cancelPendingExternalRestore = beginNavigation;
 
     container.addEventListener('wheel', cancelPendingExternalRestore, { passive: true });
     container.addEventListener('pointerdown', cancelPendingExternalRestore, { passive: true });
@@ -1264,9 +1307,10 @@ function PdfViewer({
     };
   }, [
     emitScrollPosition,
+    beginNavigation,
     hasPendingExternalScrollRestore,
     onScrollPositionChange,
-    active,
+    visible,
     sourceSignature,
     updateLocalScrollPosition,
   ]);
@@ -1462,7 +1506,9 @@ function PdfViewer({
   }, [annotationColors]);
 
   useEffect(() => {
-    localStorage.setItem(PDF_THUMBNAILS_COLLAPSED_STORAGE_KEY, String(thumbnailsCollapsed));
+    try {
+      localStorage.setItem(PDF_THUMBNAILS_COLLAPSED_STORAGE_KEY, String(thumbnailsCollapsed));
+    } catch { /* Keep the panel usable without local storage. */ }
   }, [thumbnailsCollapsed]);
 
   useEffect(() => {
@@ -1476,19 +1522,7 @@ function PdfViewer({
     pageThumbnailsRef.current = pageThumbnails;
   }, [pageThumbnails]);
 
-  useEffect(() => {
-    if (thumbnailsCollapsed) {
-      return undefined;
-    }
 
-    const timer = window.setTimeout(() => {
-      setThumbnailFocusPage(currentPage);
-    }, THUMBNAIL_RENDER_IDLE_MS);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [currentPage, thumbnailsCollapsed]);
 
   useEffect(() => {
     if (!annotationEditorReadyRef.current) {
@@ -1570,13 +1604,13 @@ function PdfViewer({
   }, [currentPdfName, defaultSaveDirectory, onSaveSuccess, originalPdfPath, saving, source]);
 
   useEffect(() => {
-    if (!active) {
+    if (!visible) {
       return undefined;
     }
 
     const observer = new ResizeObserver(() => {
       window.requestAnimationFrame(() => {
-        if (!activeRef.current) {
+        if (!visibleRef.current) {
           return;
         }
 
@@ -1587,7 +1621,7 @@ function PdfViewer({
     });
     const mutationObserver = new MutationObserver(() => {
       window.requestAnimationFrame(() => {
-        if (!activeRef.current) {
+        if (!visibleRef.current) {
           return;
         }
 
@@ -1612,13 +1646,14 @@ function PdfViewer({
 
     const container = containerRef.current;
     let fitResizeTimer = 0;
-    let lastContainerWidth = container?.clientWidth ?? 0;
+    // Fit the first visible frame too, as the pane may have resized while hidden.
+    let lastContainerWidth = 0;
     let lastContainerHeight = container?.clientHeight ?? 0;
     const containerResizeObserver =
       container && typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver((entries) => {
             const rect = entries[0]?.contentRect;
-            if (!rect || rect.width <= 0 || !activeRef.current) {
+            if (!rect || rect.width <= 0 || !visibleRef.current) {
               return;
             }
 
@@ -1645,7 +1680,7 @@ function PdfViewer({
             fitResizeTimer = window.setTimeout(() => {
               fitResizeTimer = 0;
               const pdfViewer = pdfViewerRef.current;
-              if (!activeRef.current || !pdfViewer) {
+              if (!visibleRef.current || !pdfViewer) {
                 return;
               }
               const latestMode = scaleModeRef.current;
@@ -1672,10 +1707,10 @@ function PdfViewer({
       resizeObserverRef.current = null;
       mutationObserverRef.current = null;
     };
-  }, [active, refreshPdfViewerLayout, retrySavedScrollRestore, syncPageHosts]);
+  }, [visible, refreshPdfViewerLayout, retrySavedScrollRestore, syncPageHosts]);
 
   useEffect(() => {
-    if (!active || !documentInit) {
+    if (!visible || !documentInit) {
       return undefined;
     }
 
@@ -1696,7 +1731,7 @@ function PdfViewer({
         window.cancelAnimationFrame(secondFrame);
       }
     };
-  }, [active, documentInit, refreshPdfViewerLayout]);
+  }, [visible, documentInit, refreshPdfViewerLayout]);
 
   useEffect(() => {
     editorToolRef.current = editorTool;
@@ -1918,7 +1953,7 @@ function PdfViewer({
         };
 
         handleTextLayerRendered = () => {
-          if (!hasActiveAiLinkRef.current || aiTextLayerRafRef.current !== null) {
+          if ((!hasActiveAiLinkRef.current && !activeRef.current) || aiTextLayerRafRef.current !== null) {
             return;
           }
           aiTextLayerRafRef.current = window.requestAnimationFrame(() => {
@@ -2090,9 +2125,7 @@ function PdfViewer({
       return;
     }
 
-    if (thumbnailsCollapsed) {
-      return;
-    }
+    if (thumbnailsCollapsed || navigationMode !== 'pages') return;
 
     let cancelled = false;
     let activeRenderTask: any = null;
@@ -2101,7 +2134,7 @@ function PdfViewer({
     const isCurrentDocument = () =>
       !cancelled && pdfDocumentRef.current === pdfDocument && isPdfDocumentUsable(pdfDocument);
 
-    const pageIndexes = buildThumbnailPageIndexes(pageCount, thumbnailFocusPage);
+    const pageIndexes = buildThumbnailPageIndexes(pageCount, thumbnailFocusPage, 10);
 
     setPageThumbnails((current) => {
       const nextEntries = Object.entries(current).filter(([pageIndex]) =>
@@ -2218,7 +2251,7 @@ function PdfViewer({
       }
       activePage = null;
     };
-  }, [active, documentInit, pageCount, thumbnailFocusPage, thumbnailsCollapsed]);
+  }, [active, documentInit, navigationMode, pageCount, thumbnailFocusPage, thumbnailsCollapsed]);
 
   useEffect(() => {
     if (!active || !activeHighlight || highlightScrollSignal === lastHandledHighlightSignalRef.current) {
@@ -2841,181 +2874,150 @@ function PdfViewer({
     };
   }, [active, documentInit]);
 
+  const restoreReadingPosition = useCallback((position: PdfScrollPosition) => {
+    beginNavigation();
+    const previous = scrollPositionRef.current;
+    scrollPositionRef.current = { ...position, updatedAt: Date.now() };
+    if (!applySavedScrollPosition({ force: true })) {
+      scrollPositionRef.current = previous;
+      return false;
+    }
+    readingPageRef.current = position.readingPage ?? position.page;
+    onClearAiPinnedTarget?.();
+    emitScrollPosition();
+    return true;
+  }, [applySavedScrollPosition, beginNavigation, emitScrollPosition, onClearAiPinnedTarget]);
+  const { remember, controls: sourceHistoryControls } = usePdfSourceHistory(
+    active, sourceSignature, buildCurrentScrollPosition, restoreReadingPosition,
+  );
+  const [sectionJump, setSectionJump] = useState<{ section: PdfSection; epoch: number; excerpt?: string } | null>(null);
+  const handleNavigate = useCallback((target: PdfNavigationTarget) => {
+    remember();
+    beginNavigation();
+    onClearAiPinnedTarget?.();
+    setOpenAnnotation(null);
+    setSectionJump(null);
+    if (target.kind === 'annotation') {
+      const mark = target.annotation;
+      scrollToHighlight(mark);
+      onAnnotationSelect?.(mark.id);
+      if (mark.blockType === 'buddy-note') setOpenAnnotation({ id: mark.id });
+      return;
+    }
+    if (target.kind === 'reference') {
+      const { place, ratio } = target;
+      const container = containerRef.current;
+      const host = pageHosts[place.page - 1]?.element;
+      if (container && host && ratio != null) {
+        const rect = host.getBoundingClientRect();
+        const top = container.scrollTop + rect.top - container.getBoundingClientRect().top +
+          rect.height * ratio - container.clientHeight / 2;
+        container.scrollTo({ top, behavior: smoothScroll ? 'smooth' : 'instant' });
+      } else {
+        scrollToPage(place.page - 1);
+        setSectionJump({
+          section: { page: place.page, title: place.text.split('\n')[0], depth: 0 },
+          excerpt: place.text, epoch: restoreEpoch.current,
+        });
+      }
+      return;
+    }
+    if (target.kind === 'section') {
+      const { section } = target;
+      const dest = section.destination;
+      const viewer = pdfViewerRef.current;
+      const type = dest?.[1] as { name?: string } | undefined;
+      if (dest && type?.name && /^(XYZ|Fit[BHV]?|FitB[HV]|FitR)$/.test(type.name) && viewer?.scrollPageIntoView) {
+        try {
+          viewer.scrollPageIntoView({ pageNumber: section.page, destArray: dest, ignoreDestinationZoom: true });
+          return;
+        } catch { /* Fall back to the physical page and match the title in its text layer. */ }
+      }
+      scrollToPage(section.page - 1);
+      setSectionJump({ section, epoch: restoreEpoch.current });
+      return;
+    }
+    if (target.kind === 'bookmark' && target.bookmark.ratio != null) {
+      const { page, ratio } = target.bookmark;
+      const host = pageHosts[page - 1]?.element;
+      const container = containerRef.current;
+      if (host && container) {
+        const bounds = host.getBoundingClientRect();
+        const top = container.scrollTop + bounds.top - container.getBoundingClientRect().top +
+          bounds.height * ratio - container.clientHeight / 2;
+        container.scrollTo({ top, behavior: smoothScroll ? 'smooth' : 'instant' });
+        return;
+      }
+    }
+    scrollToPage((target.kind === 'page' ? target.page : target.bookmark.page) - 1);
+  }, [beginNavigation, onAnnotationSelect, onClearAiPinnedTarget, pageHosts, remember, scrollToHighlight, scrollToPage, smoothScroll]);
+
+  // A distant page's text layer may not exist until PDF.js scrolls it into view.
+  // Resolve the heading once, or stop immediately on further user navigation.
+  useEffect(() => {
+    if (!active || !sectionJump) return;
+    if (sectionJump.epoch !== restoreEpoch.current) {
+      setSectionJump(null);
+      return;
+    }
+    const { section } = sectionJump;
+    const host = pageHosts[section.page - 1]?.element;
+    if (!host) return;
+    const layer = host.querySelector('.textLayer');
+    if (!layer) return;
+    const spans = Array.from(layer.querySelectorAll<HTMLElement>('span'))
+      .filter(span => !span.childElementCount && span.textContent?.trim());
+    if (!spans.length) return;
+    const lines = spans.map(span => span.textContent ?? '');
+    const match = sectionJump.excerpt ? findQuoteFragments(lines, sectionJump.excerpt)[0] : undefined;
+    const found = match?.index ?? headingSpanIndex(lines, section.title);
+    if (found >= 0) {
+      const hit = spans[found];
+      const container = containerRef.current;
+      if (container) {
+        const distance = hit.getBoundingClientRect().top - container.getBoundingClientRect().top;
+        const top = container.scrollTop + distance -
+          (sectionJump.excerpt ? container.clientHeight * .48 : Math.min(118, container.clientHeight * .18));
+
+        const pageTop = container.scrollTop + host.getBoundingClientRect().top - container.getBoundingClientRect().top;
+        container.scrollTo({ top: Math.max(pageTop, top), behavior: smoothScroll ? 'smooth' : 'instant' });
+      }
+      setSectionJump(null);
+    }
+  }, [active, aiTextLayerTick, pageHosts, sectionJump, smoothScroll]);
+
   const lastJumpToPageNonceRef = useRef<number | null>(null);
 
+  const references = usePdfReferences({
+    active: active && !cropRequested,
+    hoverEnabled: editorTool === 'none' && !hasLiveTextSelection,
+    containerRef, index: navigationIndex, pdf: pdfDocumentRef.current,
+    onLocate: (place, ratio) => {
+      const panel = containerRef.current?.closest('.pq-navigation-frame')?.querySelector('.pq-pdf-navigation');
+      if (panel && getComputedStyle(panel).position === 'absolute') setThumbnailsCollapsed(true);
+      handleNavigate({ kind: 'reference', place, ratio });
+    },
+    onAttach: onPdfCrop && (attachment => onPdfCrop(attachment, 'reference')),
+  });
+  const openReference = references.open;
   useEffect(() => {
-    if (!active || !jumpToPageSignal || jumpToPageSignal.nonce === lastJumpToPageNonceRef.current) {
+    if (!active || !pageCount || !jumpToPageSignal || jumpToPageSignal.nonce === lastJumpToPageNonceRef.current) {
       return;
     }
 
     lastJumpToPageNonceRef.current = jumpToPageSignal.nonce;
-    scrollToPage(Math.max(0, Math.min(Math.max(pageCount - 1, 0), jumpToPageSignal.pageIndex)));
-  }, [active, jumpToPageSignal, pageCount, scrollToPage]);
-
-  const [crossRefPreview, setCrossRefPreview] = useState<{
-    target: ResolvedPdfCrossRefTarget;
-    top: number;
-    left: number;
-    preferAbove: boolean;
-  } | null>(null);
-  const crossRefHoverTimerRef = useRef<number | null>(null);
-  const crossRefCloseTimerRef = useRef<number | null>(null);
-  const crossRefLastKeyRef = useRef<string>('');
-  const crossRefResolveSeqRef = useRef<number>(0);
-  const crossRefPlainPagesCacheRef = useRef<{ doc: any; pages: PdfPlainPageText[] } | null>(null);
-  const crossRefPlainPagesPromiseRef = useRef<Promise<PdfPlainPageText[]> | null>(null);
-
-  const loadPlainPageTextsForCrossRef = useCallback(async (): Promise<PdfPlainPageText[]> => {
-    const doc = pdfDocumentRef.current;
-    if (!doc || !isPdfDocumentUsable(doc)) {
-      return [];
-    }
-    if (crossRefPlainPagesCacheRef.current && crossRefPlainPagesCacheRef.current.doc === doc) {
-      return crossRefPlainPagesCacheRef.current.pages;
-    }
-    if (crossRefPlainPagesPromiseRef.current) {
-      return crossRefPlainPagesPromiseRef.current;
-    }
-    const promise = (async () => {
-      try {
-        const total = Math.min(Number(doc.numPages) || 0, 80);
-        const pages: PdfPlainPageText[] = [];
-        for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
-          if (pdfDocumentRef.current !== doc || !isPdfDocumentUsable(doc)) {
-            return [];
-          }
-          const page = await doc.getPage(pageNumber);
-          const textContent = await page.getTextContent();
-          const text = Array.isArray(textContent?.items)
-            ? textContent.items
-                .map((item: any) => (typeof item?.str === 'string' ? item.str : ''))
-                .join(' ')
-                .replace(/\s+/g, ' ')
-                .trim()
-            : '';
-          pages.push({ pageIndex: pageNumber - 1, text });
-        }
-        crossRefPlainPagesCacheRef.current = { doc, pages };
-        return pages;
-      } catch {
-        return [];
-      } finally {
-        crossRefPlainPagesPromiseRef.current = null;
-      }
-    })();
-    crossRefPlainPagesPromiseRef.current = promise;
-    return promise;
-  }, []);
-
-  const clearCrossRefTimers = useCallback(() => {
-    crossRefResolveSeqRef.current += 1;
-    if (crossRefHoverTimerRef.current !== null) {
-      window.clearTimeout(crossRefHoverTimerRef.current);
-      crossRefHoverTimerRef.current = null;
-    }
-    if (crossRefCloseTimerRef.current !== null) {
-      window.clearTimeout(crossRefCloseTimerRef.current);
-      crossRefCloseTimerRef.current = null;
-    }
-  }, []);
-
-  const scheduleCrossRefClose = useCallback(() => {
-    crossRefResolveSeqRef.current += 1;
-    if (crossRefCloseTimerRef.current !== null) {
-      window.clearTimeout(crossRefCloseTimerRef.current);
-    }
-    crossRefCloseTimerRef.current = window.setTimeout(() => {
-      setCrossRefPreview(null);
-      crossRefLastKeyRef.current = '';
-      crossRefCloseTimerRef.current = null;
-    }, 180);
-  }, []);
-
-  const handleContainerMouseMoveForCrossRef = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (!active || (blocks.length === 0 && !pdfDocumentRef.current) || hasActiveTextSelection()) {
+    if (jumpToPageSignal.pageIndex < 0 || jumpToPageSignal.pageIndex >= pageCount) return;
+    if (jumpToPageSignal.reference && navigationIndex && !cropRequested) {
+      const refs = referenceIndex(navigationIndex);
+      const item = refs.resolve(jumpToPageSignal.reference, jumpToPageSignal.pageIndex + 1);
+      if (item) {
+        openReference(item, refs.entries.filter(row => row.kind === item.kind));
         return;
       }
-      const rawTarget = event.target;
-      if (!(rawTarget instanceof HTMLElement)) {
-        return;
-      }
-      const span = rawTarget.closest('.textLayer span');
-      if (!(span instanceof HTMLElement) || span.classList.contains('markedContent')) {
-        if (crossRefPreview && crossRefCloseTimerRef.current === null) {
-          scheduleCrossRefClose();
-        }
-        return;
-      }
-      const spanText = span.textContent || '';
-      let detected = detectPdfCrossRefInSpanText(spanText);
-      if (!detected && /(?:fig|figure|tab|table|eq|equation|图|表|公式|\[|\]|\d)/i.test(spanText)) {
-        const prevText = span.previousElementSibling?.textContent?.slice(-24) || '';
-        const nextText = span.nextElementSibling?.textContent?.slice(0, 24) || '';
-        const combined = `${prevText} ${spanText} ${nextText}`.replace(/\s+/g, ' ').trim();
-        if (combined.length <= 120) {
-          detected = detectPdfCrossRefInSpanText(combined);
-        }
-      }
-      if (!detected) {
-        if (crossRefPreview && crossRefCloseTimerRef.current === null) {
-          scheduleCrossRefClose();
-        }
-        return;
-      }
-      const pageEl = span.closest('.page[data-page-number]');
-      const pageNumberAttr = Number(pageEl?.getAttribute('data-page-number') || '1');
-      const currentPageIdx = Number.isFinite(pageNumberAttr) && pageNumberAttr >= 1 ? pageNumberAttr - 1 : 0;
-      const key = `${currentPageIdx}:${detected.kind}:${detected.number}`;
-      if (crossRefCloseTimerRef.current !== null) {
-        window.clearTimeout(crossRefCloseTimerRef.current);
-        crossRefCloseTimerRef.current = null;
-      }
-      if (key === crossRefLastKeyRef.current && crossRefPreview) {
-        return;
-      }
-      if (crossRefHoverTimerRef.current !== null) {
-        window.clearTimeout(crossRefHoverTimerRef.current);
-      }
-      const rect = span.getBoundingClientRect();
-      const seq = (crossRefResolveSeqRef.current += 1);
-      const showResolvedTarget = (resolved: ResolvedPdfCrossRefTarget) => {
-        if (crossRefResolveSeqRef.current !== seq) {
-          return;
-        }
-        const width = 320;
-        const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left));
-        const preferAbove = rect.top > 210;
-        const top = preferAbove ? Math.max(12, rect.top - 10) : Math.min(window.innerHeight - 24, rect.bottom + 8);
-        crossRefLastKeyRef.current = key;
-        setCrossRefPreview({ target: resolved, top, left, preferAbove });
-      };
-      crossRefHoverTimerRef.current = window.setTimeout(() => {
-        crossRefHoverTimerRef.current = null;
-        const resolvedFromBlocks = blocks.length > 0
-          ? resolvePdfCrossRefTarget(detected, blocks, currentPageIdx, { totalPages: pageCount })
-          : null;
-        if (resolvedFromBlocks) {
-          showResolvedTarget(resolvedFromBlocks);
-          return;
-        }
-        void loadPlainPageTextsForCrossRef().then((plainPages) => {
-          if (crossRefResolveSeqRef.current !== seq || plainPages.length === 0) {
-            return;
-          }
-          const resolvedFromText = resolvePdfCrossRefFromPageTexts(detected, plainPages, currentPageIdx);
-          if (resolvedFromText) {
-            showResolvedTarget(resolvedFromText);
-          }
-        });
-      }, 180);
-    },
-    [active, blocks, crossRefPreview, loadPlainPageTextsForCrossRef, pageCount, scheduleCrossRefClose],
-  );
-
-  useEffect(() => {
-    return () => clearCrossRefTimers();
-  }, [clearCrossRefTimers]);
+    }
+    remember();
+    scrollToPage(jumpToPageSignal.pageIndex);
+  }, [active, jumpToPageSignal, pageCount, remember, scrollToPage, navigationIndex, cropRequested, openReference]);
 
   useEffect(() => {
     setOpenAnnotation((current) =>
@@ -3173,14 +3175,15 @@ function PdfViewer({
   const lastHandledAiJumpSignalRef = useRef(0);
   const hasActiveAiLinkRef = useRef(false);
   const aiTextLayerRafRef = useRef<number | null>(null);
-  const [aiTextLayerTick, setAiTextLayerTick] = useState(0);
+
   const [aiMatchInfo, setAiMatchInfo] = useState<{
     status: 'matched' | 'page-only' | 'pending';
     pageNumber?: number;
     pageOffset?: number;
   } | null>(null);
 
-  hasActiveAiLinkRef.current = Boolean(aiLinkedHoverTarget);
+  const invalidCitation = Boolean(pageCount && aiLinkedHoverTarget?.pageNumber && aiLinkedHoverTarget.pageNumber > pageCount);
+  hasActiveAiLinkRef.current = Boolean(aiLinkedHoverTarget) && !invalidCitation;
 
   const updateAiMatchInfo = useCallback(
     (
@@ -3216,12 +3219,11 @@ function PdfViewer({
     }
 
     const highlightedSpans: HTMLElement[] = [];
-    let retryTimer: number | null = null;
+    let clearQuote: (() => void) | undefined;
+    let fallbackTimer: number | undefined;
     const clearHighlights = () => {
-      if (retryTimer !== null) {
-        window.clearTimeout(retryTimer);
-        retryTimer = null;
-      }
+      clearQuote?.();
+      window.clearTimeout(fallbackTimer);
       for (const span of highlightedSpans) {
         span.classList.remove('pq-ai-hover-highlight', 'pq-ai-pinned-highlight');
         delete span.dataset.pqAiLinked;
@@ -3229,7 +3231,7 @@ function PdfViewer({
       highlightedSpans.length = 0;
     };
 
-    if (!aiLinkedHoverTarget) {
+    if (!active || !aiLinkedHoverTarget || invalidCitation) {
       updateAiMatchInfo(null);
       return clearHighlights;
     }
@@ -3282,9 +3284,15 @@ function PdfViewer({
     const targetPageRendered =
       !aiLinkedHoverTarget.pageNumber || pageSpansByNumber.has(aiLinkedHoverTarget.pageNumber);
 
-    const matched = matchPdfTextSpansForQaTarget(matcherInputs, aiLinkedHoverTarget, {
-      allowPageFallback: targetPageRendered,
-    });
+    // Try the verbatim phrase on the cited page before fuzzy matching.
+    const specified = matcherInputs.find(page => page.pageNumber === aiLinkedHoverTarget.pageNumber);
+    const precise = specified && aiLinkedHoverTarget.excerptText
+      ? findQuoteFragments(specified.spans, aiLinkedHoverTarget.excerptText) : [];
+    const matched = specified && precise.length
+      ? { pageNumber: specified.pageNumber, spanIndexes: precise.map(piece => piece.index), pageOffset: 0 }
+      : matchPdfTextSpansForQaTarget(matcherInputs, aiLinkedHoverTarget, {
+          allowPageFallback: targetPageRendered,
+        });
     if (matched) {
       const targetSpans = pageSpansByNumber.get(matched.pageNumber) ?? [];
       const matchedElements = matched.spanIndexes
@@ -3293,6 +3301,7 @@ function PdfViewer({
       const highlightClass =
         aiLinkMode === 'pinned' ? 'pq-ai-pinned-highlight' : 'pq-ai-hover-highlight';
 
+      clearQuote = highlightQuote(targetSpans, precise, aiLinkMode === 'pinned');
       for (const span of matchedElements) {
         span.classList.add(highlightClass);
         span.dataset.pqAiLinked = 'true';
@@ -3304,26 +3313,39 @@ function PdfViewer({
         pageOffset: matched.pageOffset ?? 0,
       });
       if (
+        aiLinkMode === 'pinned' &&
         matchedElements.length > 0 &&
         aiLinkedJumpSignal > 0 &&
         aiLinkedJumpSignal !== lastHandledAiJumpSignalRef.current
       ) {
         lastHandledAiJumpSignalRef.current = aiLinkedJumpSignal;
-        matchedElements[0].scrollIntoView({
-          behavior: smoothScroll ? 'smooth' : 'auto',
-          block: 'center',
-          inline: 'nearest',
-        });
+        const container = containerRef.current;
+        const hit = matchedElements[0];
+        const page = hit.closest('.page');
+        if (container && page) {
+          const view = container.getBoundingClientRect();
+          const rect = hit.getBoundingClientRect();
+          const pageTop = page.getBoundingClientRect().top;
+          const y = Math.max(pageTop, rect.top - container.clientHeight * .28);
+          const x = rect.left > view.right ? rect.left - view.left - 20 :
+            rect.right < view.left ? rect.right - view.right + 20 : 0;
+          container.scrollTo({
+            top: container.scrollTop + y - view.top,
+            left: container.scrollLeft + x,
+            behavior: smoothScroll ? 'smooth' : 'instant',
+          });
+        }
       }
     } else if (!targetPageRendered) {
       updateAiMatchInfo({
         status: 'pending',
         pageNumber: aiLinkedHoverTarget.pageNumber,
       });
-      retryTimer = window.setTimeout(() => {
-        retryTimer = null;
-        setAiTextLayerTick((prev) => prev + 1);
-      }, 220);
+      // textlayerrendered re-runs the match. Scanned pages and offscreen
+      // citations may never emit it, so stop waiting without a polling loop.
+      fallbackTimer = window.setTimeout(() => {
+        updateAiMatchInfo({ status: 'page-only', pageNumber: aiLinkedHoverTarget.pageNumber });
+      }, 1600);
     } else {
       updateAiMatchInfo({
         status: 'page-only',
@@ -3337,6 +3359,8 @@ function PdfViewer({
     aiLinkedBlockIds,
     aiLinkedHoverTarget,
     aiLinkedJumpSignal,
+    invalidCitation,
+    active,
     aiTextLayerTick,
     pageHosts,
     smoothScroll,
@@ -3401,6 +3425,7 @@ function PdfViewer({
     setStringStateIfChanged(setZoomLabel, `${Math.round(clampedScale * 100)}%`);
   };
 
+  const displayPage = active && readingPage && readingPage <= pageCount ? readingPage : currentPage;
   const openBuddyAnnotation = openAnnotation
     ? annotations.find(
         (item) =>
@@ -3418,10 +3443,15 @@ function PdfViewer({
       data-dark-invert={invertPdfInDarkMode && resolvedTheme === 'dark' ? 'true' : 'false'}
     >
       <PdfViewerToolbar
+        cropRequested={cropRequested}
+        onToggleCrop={onPdfCrop && onCropRequestedChange ? () => {
+          setEditorTool('none');
+          onCropRequestedChange(!cropRequested);
+        } : undefined}
         activeColorTool={activeColorTool}
         annotationColors={annotationColors}
         canShowReadingHeatmapBar={canShowReadingHeatmapBar}
-        currentPage={currentPage}
+        currentPage={displayPage}
         documentError={documentError}
         editorTool={editorTool}
         enableReadingHeatmap={enableReadingHeatmap}
@@ -3464,25 +3494,52 @@ function PdfViewer({
         zoomLabel={zoomLabel}
       />
 
-      <div className="relative flex min-h-0 flex-1">
+      <div className="pq-navigation-frame relative flex min-h-0 flex-1">
         <PdfThumbnailSidebar
-          ref={thumbnailSidebarRef}
-          collapsed={thumbnailsCollapsed}
+          key={navigationId || sourceSignature}
+
+          active={active && !cropRequested}
+          collapsed={thumbnailsCollapsed || Boolean(cropRequested)}
+          setCollapsed={setThumbnailsCollapsed}
+          documentId={navigationId || sourceSignature || currentPdfName}
+          pdf={pdfDocumentRef.current}
+          index={navigationIndex}
+          onChooseSections={onChooseSections}
+          position={navigationPosition}
+          mode={navigationMode}
+          onModeChange={setNavigationMode}
+          annotations={annotations}
           pageCount={pageCount}
-          currentPage={currentPage}
+          currentPage={displayPage}
           pageThumbnails={pageThumbnails}
-          onToggleCollapsed={() => setThumbnailsCollapsed((current) => !current)}
-          onScrollToPage={scrollToPage}
-          onWheelCapture={handleThumbnailWheelCapture}
-          l={l}
+          onThumbnailFocus={setThumbnailFocusPage}
+          onNavigate={handleNavigate}
+          onPreview={references.open}
+
         />
 
         <div className="relative min-h-0 flex-1">
-          {aiLinkMode === 'pinned' && aiLinkedHoverTarget ? (
-            <div className="pq-fade-in absolute left-1/2 top-2.5 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-[var(--pq-radius-md)] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-elevated)] px-2.5 py-1 text-pq-xs text-[var(--pq-text)] shadow-[var(--pq-shadow-popover)]">
+          <PdfBuddyRegion
+            containerRef={containerRef}
+            page={currentPage}
+            active={active}
+            textVersion={aiTextLayerTick}
+            cropRequested={cropRequested}
+            onCropRequestedChange={onCropRequestedChange}
+            onPdfCrop={onPdfCrop}
+            onReadingPosition={onReadingPosition}
+          />
+          {!cropRequested && sourceHistoryControls && (historyHost
+            ? createPortal(sourceHistoryControls, historyHost)
+            : <div className="absolute bottom-3 left-3 z-20 rounded-md bg-[var(--pq-surface-elevated)] p-1 shadow-[var(--pq-shadow-popover)]">
+                {sourceHistoryControls}
+              </div>)}
+          {!cropRequested && aiLinkMode === 'pinned' && aiLinkedHoverTarget ? (
+            <div className="pq-fade-in absolute left-1/2 top-2.5 z-30 flex max-w-[94%] -translate-x-1/2 items-center gap-1.5 rounded-[var(--pq-radius-md)] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-elevated)] px-2.5 py-1 text-pq-xs text-[var(--pq-text)] shadow-[var(--pq-shadow-popover)]">
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--pq-accent)]" />
-              <span className="whitespace-nowrap font-medium">
+              <span className="min-w-0 truncate font-medium">
                 {(() => {
+                  if (invalidCitation) return l('引用页码超出范围', 'Page outside this PDF') + ' · p.' + aiLinkedHoverTarget.pageNumber;
                   const displayPage = aiMatchInfo?.pageNumber ?? aiLinkedHoverTarget.pageNumber;
                   const base = displayPage
                     ? l(`Buddy 对应 · 第 ${displayPage} 页`, `Buddy link · p.${displayPage}`)
@@ -3506,7 +3563,7 @@ function PdfViewer({
                   {l('定位中…', 'Locating…')}
                 </span>
               ) : null}
-              {onJumpBackToBuddy ? (
+              {onJumpBackToBuddy && aiPinnedMessageId ? (
                 <button
                   type="button"
                   onClick={() => onJumpBackToBuddy(aiPinnedMessageId)}
@@ -3555,26 +3612,21 @@ function PdfViewer({
 
         <div
           ref={containerRef}
+          data-cropping={cropRequested || undefined}
           className={cn(
             'pdf-annotation-scroll absolute inset-0 overflow-auto px-5 pt-5',
             showReadingHeatmapBar ? 'pb-24' : 'pb-5',
           )}
-          onMouseMove={handleContainerMouseMoveForCrossRef}
-          onMouseLeave={scheduleCrossRefClose}
-          onWheel={() => {
-            if (crossRefPreview) {
-              setCrossRefPreview(null);
-              crossRefLastKeyRef.current = '';
-            }
-          }}
+          onMouseMove={references.move}
+          onMouseLeave={references.leave}
           onMouseUp={active ? () => scheduleSelectionCommit() : undefined}
           onKeyUp={active ? () => scheduleSelectionCommit() : undefined}
           onClick={(event) => {
-            if (!onJumpBackToBuddy) return;
+            if (!onJumpBackToBuddy || !aiPinnedMessageId) return;
             const sel = window.getSelection();
             if (sel && !sel.isCollapsed) return;
             const hit = (event.target as HTMLElement | null)?.closest('[data-pq-ai-linked="true"]');
-            if (hit) {
+            if (hit && hitsQuote(hit, event.clientX, event.clientY)) {
               onJumpBackToBuddy(aiPinnedMessageId);
             }
           }}
@@ -3712,48 +3764,7 @@ function PdfViewer({
         />
       ) : null}
 
-      {crossRefPreview && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              onMouseEnter={clearCrossRefTimers}
-              onMouseLeave={scheduleCrossRefClose}
-              style={{
-                top: `${crossRefPreview.top}px`,
-                left: `${crossRefPreview.left}px`,
-                transform: crossRefPreview.preferAbove ? 'translateY(-100%)' : undefined,
-              }}
-              className="pq-popover-in fixed z-[9995] w-[320px] max-w-[calc(100vw-24px)] rounded-[var(--pq-radius-lg)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-3 text-left shadow-[var(--pq-shadow-dialog)]"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] px-1.5 py-0.5 text-pq-xs font-semibold text-[var(--pq-accent)]">
-                  {crossRefPreview.target.title}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    scrollToPage(crossRefPreview.target.pageIndex);
-                    setCrossRefPreview(null);
-                    crossRefLastKeyRef.current = '';
-                  }}
-                  className="rounded-[var(--pq-radius-sm)] px-2 py-0.5 text-pq-xs font-medium text-[var(--pq-accent)] transition hover:bg-[var(--pq-accent-soft)]"
-                >
-                  {l('跳转到此页', 'Jump to page')}
-                </button>
-              </div>
-              {crossRefPreview.target.imageUrl ? (
-                <img
-                  src={crossRefPreview.target.imageUrl}
-                  alt={crossRefPreview.target.title}
-                  className="mt-2 max-h-36 w-full rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] object-contain"
-                />
-              ) : null}
-              <p className="mt-2 line-clamp-5 text-pq-sm leading-[1.55] text-[var(--pq-text-muted)]">
-                {crossRefPreview.target.snippet}
-              </p>
-            </div>,
-            document.body,
-          )
-        : null}
+      {references.surface}
     </div>
   );
 }

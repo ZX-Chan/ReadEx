@@ -6,6 +6,8 @@ import {
   loadPdfBinary,
   listLocalDirectoryFiles,
   localPathExists,
+  prewarmReaderCli,
+  readLocalBinaryFile,
   readLocalTextFile,
   readLocalTextFileIfExists,
   runMineruCloudParse,
@@ -17,6 +19,7 @@ import {
 } from '../../services/library';
 import {
   createNote as createStoredNote,
+  getNote as getStoredNote,
   deleteNote as deleteStoredNote,
   listNotes as listStoredNotes,
   type NoteMutationOptions,
@@ -43,7 +46,14 @@ import {
   resolveReaderLensPrompt,
   type ReaderLensKey,
 } from './readerBuddyTools';
-import { resolveLocalRag } from '../../services/localRag';
+import type { DiscussionLink } from '../literature/readingResume';
+import { useBuddyDraft } from './useBuddyDraft';
+import { readerPrompt } from './buddyPrompts';
+import type { ReadingPosition } from './buddyContext';
+import { excerptAttachedPdf } from './buddyIndex';
+import { useBuddyReading } from './useBuddyReading';
+import type { ReadingMaterial } from './readingNote';
+import { hasNoteEditorDraft } from '../notes/noteEditorUtils';
 import { summarizeDocumentOpenAICompatible } from '../../services/summary';
 import {
   emitJumpToNoteAnchor,
@@ -78,6 +88,8 @@ import {
 } from './paperTaskState';
 import type {
   AssistantPanelKey,
+  BuddyScope,
+  BuddySectionRange,
   DocumentChatAttachment,
   DocumentChatCitation,
   DocumentChatMessage,
@@ -116,6 +128,7 @@ import {
   savePaperHistory,
 } from '../../utils/paperHistory';
 import { getFileNameFromPath } from '../../utils/text';
+import type { PdfPageJump, PaperReference } from '../pdf/pdfReferenceIndex';
 import { getPdfSourceSignature } from '../pdf/pdfDocumentSource';
 import {
   buildAttachmentFromPath,
@@ -151,19 +164,19 @@ import {
 } from '../notes/noteUtils';
 import {
   chunkItems,
-  DEFAULT_READER_QA_PROMPT_EN,
-  DEFAULT_READER_QA_PROMPT_ZH,
   getModelRuntimeConfig,
   isModelPresetConfigured,
   pickLocaleText,
   resolveModelPreset,
+  resolveModelReasoningCapability,
 } from './readerShared';
-import type { LocalRagResolution } from './readerQaContext';
-import { buildQaContext, formatQaContextStatus } from './readerQaContext';
+import type { DocumentChatQaContext } from '../../types/reader';
+import { buildQaContext, cliImageIssue, formatBuddyIssue, formatQaContextStatus } from './readerQaContext';
 import { useDocumentTranslation } from './useDocumentTranslation';
 import {
   buildPendingNoteAnchorInsert,
   buildNoteAnchorJumpDetail,
+  findPaperReadingNote,
   buildNoteAnchorPdfHighlightTarget,
   buildNotePdfHighlightTarget,
   buildReaderNotesEditorSourceId,
@@ -236,8 +249,10 @@ interface DocumentReaderTabProps {
   tabId: string;
   document: WorkspaceItem;
   isActive: boolean;
+  isVisible: boolean;
+  discussionLink: DiscussionLink | null;
+  onDiscussionOpened: () => void;
   settings: ReaderSettings;
-  embeddingApiKey: string;
   zoteroLocalDataDir: string;
   mineruApiToken: string;
   translationApiKey: string;
@@ -256,28 +271,9 @@ interface DocumentReaderTabProps {
   translationTargetLanguageLabel: string;
   assistantActivePanel: AssistantPanelKey;
   setAssistantActivePanel: StateSetter<AssistantPanelKey>;
+  overlayAssistant: boolean;
   assistantDetached: boolean;
   setAssistantDetached: StateSetter<boolean>;
-  qaSessions: DocumentChatSession[];
-  setQaSessions: StateSetter<DocumentChatSession[]>;
-  selectedQaSessionId: string;
-  setSelectedQaSessionId: StateSetter<string>;
-  qaInput: string;
-  setQaInput: StateSetter<string>;
-  qaAttachments: DocumentChatAttachment[];
-  setQaAttachments: StateSetter<DocumentChatAttachment[]>;
-  selectedQaPresetId: string;
-  setSelectedQaPresetId: StateSetter<string>;
-  qaRagEnabled: boolean;
-  setQaRagEnabled: StateSetter<boolean>;
-  qaAnswerRenderMode: DocumentChatRenderMode;
-  setQaAnswerRenderMode: StateSetter<DocumentChatRenderMode>;
-  qaReasoningEffort: ModelReasoningEffort;
-  setQaReasoningEffort: StateSetter<ModelReasoningEffort>;
-  qaRunningSessionIds: string[];
-  setQaRunningSessionIds: StateSetter<string[]>;
-  qaError: string;
-  setQaError: StateSetter<string>;
   notes: Note[];
   setNotes: StateSetter<Note[]>;
   activeNoteId: string | null;
@@ -300,8 +296,10 @@ function DocumentReaderTab({
   tabId,
   document,
   isActive,
+  isVisible,
+  discussionLink,
+  onDiscussionOpened,
   settings,
-  embeddingApiKey,
   zoteroLocalDataDir,
   mineruApiToken,
   translationApiKey,
@@ -320,28 +318,9 @@ function DocumentReaderTab({
   translationTargetLanguageLabel,
   assistantActivePanel,
   setAssistantActivePanel,
+  overlayAssistant,
   assistantDetached,
   setAssistantDetached,
-  qaSessions,
-  setQaSessions,
-  selectedQaSessionId,
-  setSelectedQaSessionId,
-  qaInput,
-  setQaInput,
-  qaAttachments,
-  setQaAttachments,
-  selectedQaPresetId,
-  setSelectedQaPresetId,
-  qaRagEnabled,
-  setQaRagEnabled,
-  qaAnswerRenderMode,
-  setQaAnswerRenderMode,
-  qaReasoningEffort,
-  setQaReasoningEffort,
-  qaRunningSessionIds,
-  setQaRunningSessionIds,
-  qaError,
-  setQaError,
   notes,
   setNotes,
   activeNoteId,
@@ -378,17 +357,27 @@ function DocumentReaderTab({
     qaSessions: DocumentChatSession[];
     selectedQaSessionId: string;
   } | null>(null);
+  // Own the conversation and drafts in the document tab, including during split view.
+  const [qaSessions, setQaSessions] = useState<DocumentChatSession[]>(() => [createQaSession(locale)]);
+  const [selectedQaSessionId, setSelectedQaSessionId] = useState(() => qaSessions[0].id);
+  const {
+    qaInput, setQaInput, qaAttachments, setQaAttachments, qaError, setQaError, discardDraft,
+    scope, setScope, sections: chosenSections, setSections, loadingAttachments, setLoadingAttachments,
+  } = useBuddyDraft(selectedQaSessionId);
+  const [selectedQaPresetId, setSelectedQaPresetId] = useState(settings.qaActivePresetId);
+  const [qaRagEnabled, setQaRagEnabled] = useState(false);
+  const [qaAnswerRenderMode, setQaAnswerRenderMode] = useState<DocumentChatRenderMode>('markdown');
+  const [qaReasoningEffort, setQaReasoningEffort] = useState<ModelReasoningEffort>(
+    () => getModelRuntimeConfig(settings, 'qa').reasoningEffort ?? 'auto',
+  );
+  const [qaRunningSessionIds, setQaRunningSessionIds] = useState<string[]>([]);
+
   const qaSessionsRef = useRef(qaSessions);
   const selectedQaSessionIdRef = useRef(selectedQaSessionId);
   const selectedQaPresetIdRef = useRef(selectedQaPresetId);
   const autoTranslatedSelectionKeyRef = useRef('');
   const autoSummarySourceKeyRef = useRef('');
   const pendingHistoryActiveBlockIdRef = useRef<string | null>(null);
-  const pdfTextCacheRef = useRef<{
-    key: string;
-    text: string;
-  } | null>(null);
-  const pdfTextPendingRef = useRef<Promise<string> | null>(null);
   const localeRef = useRef(locale);
   const lRef = useRef(l);
 
@@ -400,7 +389,7 @@ function DocumentReaderTab({
   const pdfReadingHeatmapsRef = useRef<Record<string, PdfReadingHeatmap>>({});
   const currentPdfPageRef = useRef<number>(1);
   const [currentPdfPage, setCurrentPdfPage] = useState(1);
-  const [jumpToPageSignal, setJumpToPageSignal] = useState<{ pageIndex: number; nonce: number } | null>(null);
+  const [jumpToPageSignal, setJumpToPageSignal] = useState<PdfPageJump | null>(null);
   const [pinningMessageId, setPinningMessageId] = useState<string | null>(null);
   const [readerLens, setReaderLens] = useState<ReaderLensKey>('default');
   const [mineruPath, setMineruPath] = useState('');
@@ -510,6 +499,34 @@ function DocumentReaderTab({
     isModelPresetConfigured(translationModelPreset);
   const summaryConfigured = isModelPresetConfigured(summaryModelPreset);
   const qaConfigured = isModelPresetConfigured(activeQaPreset);
+  const shouldWarm = settings.prewarmReaderCli && isActive && hasDocument && workspaceStage === 'reading' &&
+    (assistantActivePanel === 'chat' || assistantDetached) && qaConfigured &&
+    activeQaPreset?.apiMode === 'local_cli' && !activeQaPreset.cliPath?.trim() &&
+    (activeQaPreset.cliKind === 'codex' || activeQaPreset.cliKind === 'agy');
+  useEffect(() => {
+    if (!shouldWarm || !activeQaPreset) return;
+    // Debounce tab and preset switches. Refresh on a deliberate return to the
+    // composer after the idle timeout, never per keystroke or PDF scroll.
+    let last = -Infinity;
+    const start = () => {
+      if (performance.now() - last < 240000 || window.document.visibilityState === 'hidden') return;
+      last = performance.now();
+      const brief = (readerLens === 'brief' || scope === 'passage') && qaReasoningEffort === 'auto' &&
+        resolveModelReasoningCapability(activeQaPreset).levels.includes('low');
+      void prewarmReaderCli(activeQaPreset, brief ? 'low' : qaReasoningEffort);
+    };
+    const timer = window.setTimeout(start, 650);
+    const onFocus = (event: FocusEvent) => {
+      if (event.target instanceof Element && event.target.closest('.pq-assistant-composer textarea')) start();
+    };
+    window.document.addEventListener('focusin', onFocus);
+    window.document.addEventListener('visibilitychange', start);
+    return () => {
+      window.clearTimeout(timer);
+      window.document.removeEventListener('focusin', onFocus);
+      window.document.removeEventListener('visibilitychange', start);
+    };
+  }, [activeQaPreset, qaReasoningEffort, readerLens, scope, shouldWarm]);
   const aiConfigured = summaryConfigured || qaConfigured;
   const screenshotBusy = capturingScreenshot;
   const {
@@ -586,7 +603,7 @@ function DocumentReaderTab({
       force = false,
     ) => {
       if (
-        (!isActive && !force) ||
+        (!isVisible && !force) ||
         !currentDocument.workspaceId ||
         !pdfSource ||
         qaHistoryReadyWorkspaceRef.current !== currentDocument.workspaceId
@@ -621,7 +638,7 @@ function DocumentReaderTab({
       activeBlockId,
       annotations,
       currentDocument,
-      isActive,
+      isVisible,
       mineruPath,
       paperSummary,
       paperSummarySourceKey,
@@ -647,9 +664,6 @@ function DocumentReaderTab({
     }
 
     pdfScrollPositionsRef.current = next;
-    const nextPage = Math.max(1, position.page || 1);
-    currentPdfPageRef.current = nextPage;
-    setCurrentPdfPage((prev) => (prev === nextPage ? prev : nextPage));
     saveCurrentPaperHistory(next, pdfReadingHeatmapsRef.current);
   }, [saveCurrentPaperHistory]);
   const handlePdfReadingHeatmapChange = useCallback((heatmap: PdfReadingHeatmap) => {
@@ -1111,11 +1125,11 @@ function DocumentReaderTab({
       openDocumentRequestIdRef.current = requestId;
       setLoading(true);
       setError('');
-
+      setStatusMessage(openingStatus);
       try {
         let resolvedSource = source;
         let resolvedPdfPath = source.kind === 'local-path' ? source.path : '';
-        let nextStatus = openingStatus;
+        let nextStatus = '';
         const resolvedItem =
           source.kind === 'local-path' ? { ...item, localPdfPath: source.path } : item;
 
@@ -1689,54 +1703,75 @@ function DocumentReaderTab({
     settings.mineruCacheDir,
   ]);
 
-  const indexedPdfKeysRef = useRef<Set<string>>(new Set());
+  const pdfTextKey = pdfScrollSourceKey ? currentDocument.workspaceId + '::' + pdfScrollSourceKey : '';
+  const loadCachedPdfDocumentText = useMemo(() => {
+    // A different PDF gets its own promise. A slow extraction from the previous
+    // file must never populate the new document's context.
+    let pending: Promise<string> | undefined;
+    return () => {
+      if (!pdfSource) return Promise.resolve('');
+      if (!pending) {
+        pending = loadPdfBinary(pdfSource)
+          .then(bytes => bytes ? extractPdfTextByPdfJs(bytes, { preserveLines: true }) : '')
+          .then(text => {
+            const prefix = 'native-library:';
+            if (text.trim() && currentDocument.workspaceId.startsWith(prefix)) {
+              void indexLibraryPaperText(currentDocument.workspaceId.slice(prefix.length), text).catch(() => {});
+            }
+            return text;
+          })
+          .catch(error => {
+            pending = undefined;
+            throw error;
+          });
+      }
+      return pending;
+    };
+  }, [currentDocument.workspaceId, pdfTextKey, pdfSource]);
 
-  const loadCachedPdfDocumentText = useCallback(async () => {
-    if (!pdfSource) {
-      return '';
-    }
+  const [cropRequested, setCropRequested] = useState(false);
+  const requestCrop = useCallback(() => {
+    if (overlayAssistant) setAssistantActivePanel(null);
+    setWorkspaceStage('reading');
+    setCropRequested(true);
+  }, [overlayAssistant, setAssistantActivePanel]);
+  const chooseSections = useCallback((ranges: BuddySectionRange[]) => {
+    setSections(ranges);
+    setScope(ranges.length ? 'sections' : 'auto');
+    setQaError('');
+    if (ranges.length) setAssistantActivePanel('chat');
+  }, [setAssistantActivePanel, setQaError, setScope, setSections]);
+  const systemPromptFor = useCallback((mode: BuddyScope) => {
+    return readerPrompt(mode, settings.uiLanguage, settings.buddyPrompts?.readerQa);
+  }, [settings.buddyPrompts?.readerQa, settings.uiLanguage]);
+  const inspectReference = useCallback(({ page, kind, number }: PaperReference) => {
+    setWorkspaceStage('reading');
+    setJumpToPageSignal({ pageIndex: page - 1, nonce: Date.now() + Math.random(), reference: { kind, number } });
+  }, []);
+  const { controls: buddyControls, prepare: prepareBuddy, index: buddyIndex, setViewport } = useBuddyReading({
+    sourceKey: pdfTextKey,
+    currentPage: currentPdfPage,
+    active: isActive,
+    sessionId: selectedQaSessionId,
+    scope, setScope, sections: chosenSections, chooseSections,
+    title: currentDocument.title,
+    loadText: loadCachedPdfDocumentText,
+    question: qaInput,
+    history: qaMessages,
+    streaming: selectedQaSessionLoading,
+    loadingAttachments,
+    attachments: qaAttachments,
+    lens: resolveReaderLensPrompt(readerLens, settings.uiLanguage, settings.buddyPrompts?.lenses),
+    systemPromptFor,
+    onCrop: requestCrop, inspectReference,
+  });
 
-    const sourceForText = pdfSource;
-    const cacheKey = `${currentDocument.workspaceId}::${getPdfSourceSignature(pdfSource, pdfPath || currentPdfName)}`;
-
-    if (pdfTextCacheRef.current?.key === cacheKey) {
-      return pdfTextCacheRef.current.text;
-    }
-
-    if (!pdfTextPendingRef.current) {
-      pdfTextPendingRef.current = loadPdfBinary(sourceForText)
-        .then((bytes) => (bytes ? extractPdfTextByPdfJs(bytes) : ''))
-        .then((text) => {
-          pdfTextCacheRef.current = {
-            key: cacheKey,
-            text,
-          };
-          if (text.trim() && currentDocument.workspaceId && !indexedPdfKeysRef.current.has(cacheKey)) {
-            indexedPdfKeysRef.current.add(cacheKey);
-            void indexLibraryPaperText(currentDocument.workspaceId, text);
-          }
-          return text;
-        })
-        .finally(() => {
-          pdfTextPendingRef.current = null;
-        });
-    }
-
-    return pdfTextPendingRef.current;
-  }, [currentDocument.workspaceId, currentPdfName, pdfPath, pdfSource]);
-
-  // Quietly index the opened PDF into SQLite FTS5 for offline full-text search.
-  useEffect(() => {
-    if (!pdfSource || !currentDocument.workspaceId) return undefined;
-    const cacheKey = `${currentDocument.workspaceId}::${getPdfSourceSignature(pdfSource, pdfPath || currentPdfName)}`;
-    if (indexedPdfKeysRef.current.has(cacheKey)) return undefined;
-    const timer = window.setTimeout(() => {
-      void loadCachedPdfDocumentText().catch(() => {
-        // Best-effort offline indexing.
-      });
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [currentDocument.workspaceId, currentPdfName, loadCachedPdfDocumentText, pdfPath, pdfSource]);
+  const handleReadingPosition = useCallback((position: ReadingPosition) => {
+    currentPdfPageRef.current = position.page;
+    setCurrentPdfPage(position.page);
+    setViewport(prev => prev?.page === position.page && prev.needle === position.needle &&
+      Math.abs((prev.ratio ?? 0) - (position.ratio ?? 0)) < .002 ? prev : position);
+  }, [setViewport]);
 
   const resolveSummaryRequest = useCallback(async () => {
     if (!pdfSource) {
@@ -1766,99 +1801,6 @@ function DocumentReaderTab({
   }, [
     loadCachedPdfDocumentText,
     pdfSource,
-    summaryBlockInputs,
-  ]);
-
-  const resolveQaRequest = useCallback(async () => {
-    let pdfDocumentText = '';
-
-    if (!pdfSource) {
-      throw new Error(
-        lRef.current(
-          '请先加载 PDF，再进行文档问答。',
-          'Load a PDF first before starting document QA.',
-        ),
-      );
-    }
-
-    pdfDocumentText = await loadCachedPdfDocumentText();
-
-    if (!pdfDocumentText.trim()) {
-      throw new Error(
-        lRef.current(
-          '当前 PDF 未提取到可用文本，请确认 PDF 包含可读取的文本层。',
-          'No usable text was extracted from the current PDF. Please confirm the PDF has a readable text layer.',
-        ),
-      );
-    }
-
-    const ragEnabledForQa =
-      qaRagEnabled && settings.localRagEnabled && settings.ragSourceMode !== 'off';
-
-    let ragResolution: LocalRagResolution =
-      ragEnabledForQa
-        ? {
-            kind: 'missing-embedding-config' as const,
-          }
-        : {
-            kind: 'disabled' as const,
-          };
-
-    if (
-      ragEnabledForQa &&
-      currentDocument &&
-      embeddingApiKey.trim() &&
-      settings.embeddingBaseUrl.trim() &&
-      settings.embeddingModel.trim()
-    ) {
-      ragResolution = await resolveLocalRag({
-        item: currentDocument,
-        settings,
-        embedding: {
-          baseUrl: settings.embeddingBaseUrl,
-          apiKey: embeddingApiKey.trim(),
-          model: settings.embeddingModel,
-          dimensions: settings.embeddingDimensions,
-          timeoutSeconds: settings.embeddingRequestTimeoutSeconds,
-        },
-        question: qaInput.trim(),
-        excerptText: selectedExcerpt?.text,
-        mineruBlocks: [],
-        mineruDocumentText: '',
-        pdfDocumentText,
-      });
-
-      if (ragResolution.kind === 'retrieved') {
-        return {
-          blocks: summaryBlockInputs,
-          documentText: ragResolution.documentText,
-          qaContext: buildQaContext({
-            origin: 'local-rag',
-            rag: ragResolution,
-          }),
-          citations: ragResolution.citations,
-        };
-      }
-    }
-
-    return {
-      blocks: summaryBlockInputs,
-      documentText: pdfDocumentText,
-      qaContext: buildQaContext({
-        origin: 'pdf-text',
-        rag: ragResolution,
-      }),
-      citations: [],
-    };
-  }, [
-    currentDocument,
-    embeddingApiKey,
-    loadCachedPdfDocumentText,
-    pdfSource,
-    qaInput,
-    qaRagEnabled,
-    selectedExcerpt?.text,
-    settings,
     summaryBlockInputs,
   ]);
 
@@ -2104,8 +2046,9 @@ function DocumentReaderTab({
         : current,
     );
     resetSelectedExcerptTranslationState();
+    setAssistantActivePanel('chat');
     setStatusMessage(lRef.current('已作为引用加入 Buddy', 'Attached quote to Buddy'));
-  }, [resetSelectedExcerptTranslationState, selectedExcerpt, setQaAttachments]);
+  }, [resetSelectedExcerptTranslationState, selectedExcerpt, setAssistantActivePanel, setQaAttachments]);
 
   const handleClearSelectedExcerpt = useCallback(() => {
     lastCapturedSelectionRef.current = null;
@@ -2296,9 +2239,7 @@ function DocumentReaderTab({
 
     setQaSessions((current) => [...current, nextSession]);
     setSelectedQaSessionId(nextSession.id);
-    setQaInput('');
-    setQaAttachments([]);
-    setQaError('');
+
     setStatusMessage(lRef.current('已创建新会话', 'Created a new chat session'));
   }, []);
 
@@ -2315,9 +2256,7 @@ function DocumentReaderTab({
       }
 
       setSelectedQaSessionId(nextSession.id);
-      setQaInput('');
-      setQaAttachments([]);
-      setQaError('');
+
       setStatusMessage(
         lRef.current(`已切换到会话：${nextSession.title}`, `Switched to session: ${nextSession.title}`),
       );
@@ -2347,12 +2286,10 @@ function DocumentReaderTab({
         current === sessionId ? nextSelection.selectedSessionId : current,
       );
 
-      setQaInput('');
-      setQaAttachments([]);
-      setQaError('');
+      discardDraft(sessionId);
       setStatusMessage(lRef.current('已删除会话', 'Deleted the chat session'));
     },
-    [qaRunningSessionIds, qaSessions],
+    [discardDraft, qaRunningSessionIds, qaSessions],
   );
 
   const handleQaPresetChange = useCallback(
@@ -2373,8 +2310,11 @@ function DocumentReaderTab({
   );
 
   const handleRemoveAttachment = useCallback((attachmentId: string) => {
+    if (scope === 'attachments' && qaAttachments.length === 1 && qaAttachments[0].id === attachmentId) {
+      setScope('auto');
+    }
     setQaAttachments((current) => current.filter((attachment) => attachment.id !== attachmentId));
-  }, []);
+  }, [qaAttachments, scope, setQaAttachments, setScope]);
 
   const reloadNotes = useCallback(async () => {
     setNotesLoading(true);
@@ -2404,6 +2344,16 @@ function DocumentReaderTab({
       setNotesLoading(false);
     }
   }, [setActiveNoteId, setNotes, setNotesError, setNotesLoading]);
+
+  const handleJumpToPdfPage = useCallback((pageNumber: number) => {
+    if (!Number.isFinite(pageNumber) || pageNumber < 1) return;
+    setWorkspaceStage('reading');
+    if (overlayAssistant) setAssistantActivePanel(null);
+    setJumpToPageSignal({
+      pageIndex: Math.max(0, Math.round(pageNumber) - 1),
+      nonce: Date.now() + Math.random(),
+    });
+  }, [overlayAssistant, setAssistantActivePanel]);
 
   const handleSelectNote = useCallback((note: Note) => {
     setActiveNoteId(note.id);
@@ -2473,6 +2423,23 @@ function DocumentReaderTab({
       typeof detail.pageIndex === 'number' && Number.isFinite(detail.pageIndex)
         ? Math.max(0, Math.trunc(detail.pageIndex))
         : null;
+    if (detail.sourceType === 'ai-chat' && pageIndex !== null && !detail.pdfLocation?.bbox) {
+      setSelectedAnnotationId(null);
+      setActiveNoteId(detail.noteId);
+      setAssistantActivePanel('notes');
+      setActivePdfHighlight(null);
+      setAiHoveredTarget(null);
+      const excerptText = detail.previewText?.trim();
+      setAiPinnedTarget(excerptText ? {
+        pageNumber: pageIndex + 1,
+        blockIds: [], matchKind: 'quote', excerptText,
+        label: detail.anchorLabel,
+      } : null);
+      handleJumpToPdfPage(pageIndex + 1);
+      if (excerptText) setAiLinkedJumpSignal(signal => signal + 1);
+      return true;
+    }
+
     const pageHighlightTarget: PdfHighlightTarget | null =
       pageIndex !== null
         ? {
@@ -2513,7 +2480,7 @@ function DocumentReaderTab({
       ),
     );
     return true;
-  }, [activateBlock, flatBlocks, setActiveNoteId, setAssistantActivePanel]);
+  }, [activateBlock, flatBlocks, handleJumpToPdfPage, setActiveNoteId, setAssistantActivePanel]);
 
   const handleJumpToNoteAnchor = useCallback((note: Note, anchor: NoteAnchor) => {
     const targetWorkspaceId = resolveNoteAnchorWorkspaceId(note, anchor);
@@ -2594,7 +2561,7 @@ function DocumentReaderTab({
         sortReaderNotes(current.map((note) => (note.id === updated.id ? updated : note))),
       );
       setReaderNoteExternalUpdate((current) => (current?.id === updated.id ? null : current));
-      setActiveNoteId(updated.id);
+      if (!options.sourceId) setActiveNoteId(updated.id);
       setStatusMessage(lRef.current('已保存笔记', 'Saved note'));
     } catch (nextError) {
       setNotesError(
@@ -2608,20 +2575,9 @@ function DocumentReaderTab({
     return savedNote;
   }, [readerNoteEditorSourceId]);
 
-  const livingNote = useMemo(() => {
-    const paperNotes = notes.filter(
-      (note) =>
-        note.paperId === currentDocument.workspaceId ||
-        note.paperId === currentDocument.itemKey ||
-        note.linkedPaperIds?.includes(currentDocument.workspaceId) ||
-        note.linkedPaperIds?.includes(currentDocument.itemKey),
-    );
-    return (
-      paperNotes.find((note) => /精读|reading note/i.test(note.title)) ??
-      paperNotes[0] ??
-      null
-    );
-  }, [currentDocument.itemKey, currentDocument.workspaceId, notes]);
+  const livingNote = useMemo(() => findPaperReadingNote(
+    notes, currentDocument.workspaceId, currentDocument.itemKey,
+  ), [currentDocument.itemKey, currentDocument.workspaceId, notes]);
 
   const handleAddSelectionToNote = useCallback(async (excerptOverride?: SelectedExcerpt) => {
     const excerpt = excerptOverride ?? selectedExcerpt;
@@ -2751,18 +2707,6 @@ function DocumentReaderTab({
     setActiveNoteId((current) => current ?? note.id);
   }, [setActiveNoteId, setNotes]);
 
-  const handleJumpToPdfPage = useCallback((pageNumber: number) => {
-    if (!Number.isFinite(pageNumber) || pageNumber < 1) {
-      return;
-    }
-
-    setWorkspaceStage('reading');
-    setJumpToPageSignal({
-      pageIndex: Math.max(0, Math.round(pageNumber) - 1),
-      nonce: Date.now() + Math.random(),
-    });
-  }, []);
-
   const qaAttachmentsRef = useRef(qaAttachments);
   qaAttachmentsRef.current = qaAttachments;
 
@@ -2778,150 +2722,84 @@ function DocumentReaderTab({
     [setQaAttachments],
   );
 
-  const handleSaveAssistantMessageAsNote = useCallback(
-    (message: DocumentChatMessage) => {
-      const session =
-        qaSessions.find((item) => item.messages.some((sessionMessage) => sessionMessage.id === message.id)) ??
-        activeQaSession;
-      const messageIndex = session?.messages.findIndex((sessionMessage) => sessionMessage.id === message.id) ?? -1;
-      const precedingUser =
-        messageIndex >= 0
-          ? [...(session?.messages.slice(0, messageIndex) ?? [])]
-              .reverse()
-              .find((sessionMessage) => sessionMessage.role === 'user' && sessionMessage.content.trim()) ?? null
-          : null;
-      const question = precedingUser?.content.trim() ?? '';
-      const answer = message.content.trim();
+  const handlePdfCrop = useCallback((attachment: DocumentChatAttachment, origin?: 'reference') => {
+    // An isolated caption or crop should not send the surrounding paper by
+    // default. Keep explicit reading scopes and in-progress comparisons intact.
+    if (origin === 'reference' && scope === 'auto' && !buddyControls.pinned &&
+        !qaInput.trim() && !qaAttachmentsRef.current.length) setScope('attachments');
+    handleAddCustomAttachment(attachment);
+    setCropRequested(false);
+    setAssistantActivePanel('chat');
+    setQaError('');
+    setSelectedExcerpt(null);
+  }, [buddyControls.pinned, handleAddCustomAttachment, qaInput, scope, setAssistantActivePanel, setQaError, setScope]);
 
-      if (!answer) {
-        setStatusMessage(lRef.current('这条 AI 回复还没有可保存的内容', 'This AI reply has no content to save yet'));
+  const readingNoteBusy = useRef(false);
+
+  const saveReadingMaterial = useCallback(async (material: ReadingMaterial) => {
+    if (readingNoteBusy.current) return;
+    const t = lRef.current;
+    const paperId = currentDocument.workspaceId;
+    readingNoteBusy.current = true;
+    try {
+      // Read the current stored copy. Another editor or a just-closed sidebar
+      // may have committed an edit since the chat was opened.
+      const [{ buildReadingNote, appendReadingNote }, target] = await Promise.all([
+        import('./readingNote'),
+        livingNote ? getStoredNote(livingNote.id)
+          : listStoredNotes({ paperId, limit: 1000 }).then(items =>
+              findPaperReadingNote(items, paperId, currentDocument.itemKey)),
+      ]);
+      if (livingNote && !target) {
+        await reloadNotes();
+        setStatusMessage(t('笔记已移除，请再试一次', 'The note was removed. Please try again.'));
         return;
       }
-
-      const quoteAttachment = precedingUser?.attachments?.find((a) => a.kind === 'quote' || a.pdfLocation?.pageNumber);
-      const pageNum = quoteAttachment?.pdfLocation?.pageNumber ?? currentPdfPageRef.current;
-      const sectionHeading = pageNum
-        ? `### ${lRef.current(`要点 · p.${pageNum}`, `Takeaway · p.${pageNum}`)}`
-        : `### ${lRef.current('要点', 'Takeaway')}`;
-      const snippet = [
-        sectionHeading,
-        question ? `> ${lRef.current('疑惑：', 'Doubt: ')}${question.replace(/\n+/g, ' ')}` : '',
-        answer,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-
-      if (livingNote) {
-        const existingBody = (livingNote.content || livingNote.contentText || '').trimEnd();
-        const nextContent = existingBody ? `${existingBody}\n\n---\n\n${snippet}` : snippet;
-        void handleUpdateNote(livingNote.id, {
-          content: nextContent,
-          contentJson: null,
-        });
-        setStatusMessage(
-          lRef.current(
-            `已追加至「${livingNote.title}」`,
-            `Appended to "${livingNote.title}"`,
-          ),
-        );
+      if (target && hasNoteEditorDraft(readerNoteEditorSourceId, target.id)) {
+        handleSelectNote(target);
+        setStatusMessage(t('精读笔记有未保存的修改，请先保存，再追加回答',
+          'Save your pending edits to the reading note before appending this answer.'));
         return;
       }
+      const addition = buildReadingNote({
+        paperId, title: currentDocument.title, index: buddyIndex, english: locale === 'en-US',
+      }, material, target);
+      if (!addition) {
+        if (target) {
+          handleSelectNote(target);
+          setStatusMessage(t('已在精读笔记中，未重复添加', 'Already in the reading note.'));
+        } else setStatusMessage(t('暂无可保存的回答', 'No answer to save yet.'));
+        return;
+      }
+      const saved = target
+        ? await handleUpdateNote(target.id, appendReadingNote(target, addition))
+        : await handleCreateNote(addition);
+      if (!saved) {
+        setStatusMessage(t('笔记保存失败，原回答已保留，可重试', 'Could not save the note. The answer is still here.'));
+        return;
+      }
+      handleSelectNote(saved);
+      setStatusMessage(target
+        ? t('已追加至「' + saved.title + '」', 'Appended to ' + saved.title)
+        : t('已保存为精读笔记', 'Saved as a reading note'));
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : t('保存笔记失败', 'Failed to save note'));
+    } finally {
+      readingNoteBusy.current = false;
+    }
+  }, [buddyIndex, currentDocument.itemKey, currentDocument.title, currentDocument.workspaceId,
+    handleCreateNote, handleSelectNote, handleUpdateNote, livingNote, locale, readerNoteEditorSourceId, reloadNotes]);
 
-      const shortPaperTitle =
-        currentDocument.title.length > 26
-          ? `${currentDocument.title.slice(0, 26)}…`
-          : currentDocument.title;
-      void handleCreateNote({
-        paperId: currentDocument.workspaceId,
-        type: 'ai-chat',
-        title: lRef.current(`《${shortPaperTitle}》精读笔记`, `${shortPaperTitle} — Reading Note`),
-        content: snippet,
-        excerpt: question || undefined,
-        pdfLocation: quoteAttachment?.pdfLocation?.pageNumber
-          ? {
-              pageNumber: quoteAttachment.pdfLocation.pageNumber,
-              bbox: quoteAttachment.pdfLocation.bbox,
-              bboxCoordinateSystem: quoteAttachment.pdfLocation.bboxCoordinateSystem,
-              bboxPageSize: quoteAttachment.pdfLocation.bboxPageSize,
-            }
-          : selectedExcerpt?.pdfLocation ?? null,
-        aiChatId: session?.id ?? selectedQaSessionId,
-        aiChatMessageIds: [message.id],
-        tags: ['Buddy'],
-        color: '#dbeafe',
-      });
-    },
-    [
-      activeQaSession,
-      currentDocument.title,
-      currentDocument.workspaceId,
-      handleCreateNote,
-      handleUpdateNote,
-      livingNote,
-      qaSessions,
-      selectedExcerpt?.pdfLocation,
-      selectedQaSessionId,
-    ],
-  );
+  const handleSaveAssistantMessageAsNote = useCallback((message: DocumentChatMessage) => {
+    const session = qaSessions.find(item => item.messages.some(entry => entry.id === message.id));
+    if (session && message.content.trim() && !qaRunningSessionIds.includes(session.id)) {
+      void saveReadingMaterial({ session, answer: message });
+    }
+  }, [qaRunningSessionIds, qaSessions, saveReadingMaterial]);
 
   const handleSaveQaSessionAsNote = useCallback(() => {
-    const session = activeQaSession;
-    if (!session || session.messages.length === 0) {
-      setStatusMessage(lRef.current('当前会话还没有可保存的对话内容', 'No conversation messages to save yet'));
-      return;
-    }
-    const stripInlineAnchors = (text: string) =>
-      text.replace(/\[\[p\.(\d+)\|([^\]]+)\]\]/g, '（p.$1）').trim();
-    const sections: string[] = [];
-    let turnIndex = 0;
-    for (const msg of session.messages) {
-      const clean = stripInlineAnchors(msg.content || '');
-      if (!clean) continue;
-      if (msg.role === 'user') {
-        turnIndex += 1;
-        sections.push(`### Q${turnIndex}\n\n> ${clean.replace(/\n+/g, '\n> ')}`);
-      } else {
-        sections.push(clean);
-      }
-    }
-    if (sections.length === 0) {
-      setStatusMessage(lRef.current('当前会话还没有可保存的对话内容', 'No conversation messages to save yet'));
-      return;
-    }
-    const body = [
-      `## ${lRef.current('AI 对话记录', 'AI Chat Session')}：${session.title || currentDocument.title}`,
-      ...sections,
-    ].join('\n\n');
-    if (livingNote) {
-      const existingBody = (livingNote.content || livingNote.contentText || '').trimEnd();
-      const nextContent = existingBody ? `${existingBody}\n\n---\n\n${body}` : body;
-      void handleUpdateNote(livingNote.id, {
-        content: nextContent,
-        contentJson: null,
-      });
-      setStatusMessage(
-        lRef.current(
-          `已将整段对话追加至「${livingNote.title}」`,
-          `Appended session to "${livingNote.title}"`,
-        ),
-      );
-      return;
-    }
-    const shortPaperTitle =
-      currentDocument.title.length > 26
-        ? `${currentDocument.title.slice(0, 26)}…`
-        : currentDocument.title;
-    void handleCreateNote({
-      paperId: currentDocument.workspaceId,
-      type: 'ai-chat',
-      title: lRef.current(`《${shortPaperTitle}》精读笔记`, `${shortPaperTitle} — Reading Note`),
-      content: body,
-      aiChatId: session.id,
-      tags: ['Buddy'],
-      color: '#dbeafe',
-    });
-    setStatusMessage(lRef.current('已将整段对话保存为精读笔记', 'Saved full chat session as reading note'));
-  }, [activeQaSession, currentDocument.title, currentDocument.workspaceId, handleCreateNote, handleUpdateNote, livingNote]);
+    if (activeQaSession && !selectedQaSessionLoading) void saveReadingMaterial({ session: activeQaSession });
+  }, [activeQaSession, saveReadingMaterial, selectedQaSessionLoading]);
 
   const handleUpdateAnnotation = useCallback((annotationId: string, nextNote: string) => {
     setAnnotations((current) =>
@@ -2964,60 +2842,8 @@ function DocumentReaderTab({
       return;
     }
 
-    const lines = items.map((item) => {
-      const pageNum = item.pageIndex + 1;
-      const label =
-        item.blockType === 'user-highlight'
-          ? lRef.current('高亮', 'Highlight')
-          : item.blockType === 'user-underline'
-            ? lRef.current('下划线', 'Underline')
-            : lRef.current('批注', 'Pin');
-      const quote = item.quote?.replace(/\s+/g, ' ').trim();
-      const noteText = item.note?.trim();
-      const parts = [`- **p.${pageNum} · ${label}**`];
-      if (quote) parts.push(`  > ${quote}`);
-      if (noteText) parts.push(`  ${noteText}`);
-      return parts.join('\n');
-    });
-
-    const heading = `### ${lRef.current('高亮与批注汇总', 'Highlights & Annotations')} (${items.length})`;
-    const snippet = `${heading}\n\n${lines.join('\n\n')}`;
-
-    if (livingNote) {
-      const existingBody = (livingNote.content || livingNote.contentText || '').trimEnd();
-      const nextContent = existingBody ? `${existingBody}\n\n---\n\n${snippet}` : snippet;
-      void handleUpdateNote(livingNote.id, {
-        content: nextContent,
-        contentJson: null,
-      });
-      setStatusMessage(
-        lRef.current(
-          `已汇入 ${items.length} 条标记至「${livingNote.title}」`,
-          `Exported ${items.length} mark(s) to "${livingNote.title}"`,
-        ),
-      );
-      return;
-    }
-
-    const shortPaperTitle =
-      currentDocument.title.length > 26
-        ? `${currentDocument.title.slice(0, 26)}…`
-        : currentDocument.title;
-    void handleCreateNote({
-      paperId: currentDocument.workspaceId,
-      type: 'standalone',
-      title: lRef.current(`《${shortPaperTitle}》精读笔记`, `${shortPaperTitle} — Reading Note`),
-      content: snippet,
-      tags: ['高亮汇总'],
-      color: '#fef3c7',
-    });
-    setStatusMessage(
-      lRef.current(
-        `已新建笔记并汇入 ${items.length} 条标记`,
-        `Created reading note with ${items.length} mark(s)`,
-      ),
-    );
-  }, [annotations, currentDocument.title, currentDocument.workspaceId, handleCreateNote, handleUpdateNote, livingNote]);
+    void saveReadingMaterial({ marks: items });
+  }, [annotations, saveReadingMaterial]);
 
   const handleMarkSelection = useCallback(
     (kind: 'highlight' | 'underline', color: string) => {
@@ -3055,7 +2881,7 @@ function DocumentReaderTab({
   const tabRootRef = useRef<HTMLDivElement | null>(null);
 
   const handlePinAssistantMessageToPdf = useCallback(
-    async (message: DocumentChatMessage) => {
+    async (message: DocumentChatMessage, distill = false) => {
       if (pinningMessageId) {
         return;
       }
@@ -3077,7 +2903,8 @@ function DocumentReaderTab({
       }
 
       const quoteWithBbox = precedingUser?.attachments?.find(
-        (attachment) => attachment.kind === 'quote' && attachment.pdfLocation?.bbox && attachment.pdfLocation?.pageNumber,
+        (attachment) => (attachment.kind === 'quote' || attachment.kind === 'screenshot') &&
+          attachment.pdfLocation?.bbox && attachment.pdfLocation?.pageNumber,
       );
       const anyWithPage = precedingUser?.attachments?.find(
         (attachment) => attachment.pdfLocation?.pageNumber,
@@ -3233,6 +3060,7 @@ function DocumentReaderTab({
         (resolvedPinPageIndex !== null ? resolvedPinPageIndex + 1 : null) ??
         resolvedTarget?.pageNumber ??
         anyWithPage?.pdfLocation?.pageNumber ??
+        message.qaContext?.reading?.page ??
         currentPdfPageRef.current ??
         1;
       const targetPageIndex = Math.max(0, targetPageNumber - 1);
@@ -3245,12 +3073,11 @@ function DocumentReaderTab({
         resolvedPinBlockId = activeBlock.blockId;
       }
 
-      setPinningMessageId(message.id);
-      setStatusMessage(lRef.current('正在提炼批注要点…', 'Distilling PDF annotation…'));
-
       let distilledNote = '';
       try {
-        if (activeQaPreset && qaConfigured) {
+        if (distill && activeQaPreset && qaConfigured) {
+          setPinningMessageId(message.id);
+          setStatusMessage(lRef.current('正在提炼批注要点…', 'Distilling PDF annotation…'));
           const prompt = buildAnnotationSummaryPrompt({
             question: question || lRef.current('理解这段内容', 'Understand this passage'),
             answer,
@@ -3260,6 +3087,7 @@ function DocumentReaderTab({
           });
           distilledNote = (
             await askDocumentOpenAICompatible({
+              purpose: 'margin-note',
               baseUrl: activeQaPreset.baseUrl,
               apiKey: activeQaPreset.apiKey.trim(),
               model: activeQaPreset.model,
@@ -3271,7 +3099,7 @@ function DocumentReaderTab({
               reasoningEffort: 'low',
               responseLanguage: settings.uiLanguage === 'en-US' ? 'English' : 'Simplified Chinese',
               title: currentDocument.title,
-              documentText: prompt,
+              documentText: '',
               blocks: [],
               messages: [{ id: `pin-prompt-${Date.now()}`, role: 'user', content: prompt, createdAt: Date.now() }],
             })
@@ -3342,6 +3170,7 @@ function DocumentReaderTab({
       qaConfigured,
       qaSessions,
       selectedExcerpt,
+      settings.buddyPrompts?.marginAnnotation,
       settings.uiLanguage,
     ],
   );
@@ -3682,21 +3511,40 @@ function DocumentReaderTab({
     [aiPinnedTarget, qaMessages, qaSessions, selectedQaSessionId],
   );
 
+  useEffect(() => {
+    if (!isActive || !discussionLink || !pdfSource ||
+        qaHistoryReadyWorkspaceRef.current !== discussionLink.workspaceId) return;
+    const { sessionId, messageId } = discussionLink;
+    const session = qaSessions.find(s => s.id === sessionId);
+    if (session?.messages.some(m => m.id === messageId)) {
+      handleLocateBuddyMessage(messageId, sessionId);
+    }
+    onDiscussionOpened();
+  }, [isActive, discussionLink, pdfSource, qaSessions, handleLocateBuddyMessage, onDiscussionOpened]);
+
   const handleClearAiPinnedTarget = useCallback(() => {
+    setActivePdfHighlight(current => current?.blockId?.startsWith('quote:') ? null : current);
     setAiPinnedTarget(null);
     setAiHoveredTarget(null);
   }, []);
 
   const selectedExcerptBuddyMatch = useMemo(
-    () =>
-      selectedExcerpt
-        ? findBuddyMatchesForPdfSelection(
-            qaMessages,
-            selectedExcerpt.pdfLocation?.pageNumber,
-            selectedExcerpt.text,
-          )
-        : null,
-    [qaMessages, selectedExcerpt],
+    () => {
+      if (!selectedExcerpt) return null;
+      const ordered = [...qaSessions].sort((a, b) => b.updatedAt - a.updatedAt);
+      let best: (NonNullable<ReturnType<typeof findBuddyMatchesForPdfSelection>> & { sessionId: string }) | null = null;
+      for (const session of ordered) {
+        const match = findBuddyMatchesForPdfSelection(
+          session.messages, selectedExcerpt.pdfLocation?.pageNumber, selectedExcerpt.text,
+        );
+        if (match && (!best || match.score > best.score ||
+          (match.score === best.score && session.id === selectedQaSessionId))) {
+          best = { ...match, sessionId: session.id };
+        }
+      }
+      return best;
+    },
+    [qaSessions, selectedExcerpt, selectedQaSessionId],
   );
 
   useEffect(() => {
@@ -3706,6 +3554,7 @@ function DocumentReaderTab({
 
   useEffect(() => {
     setCurrentPdfPage(1);
+    setJumpToPageSignal(null);
   }, [pdfPath]);
 
   useEffect(() => {
@@ -3723,15 +3572,16 @@ function DocumentReaderTab({
       ) {
         return;
       }
-      setAiPinnedTarget(null);
-      setAiHoveredTarget(null);
+      handleClearAiPinnedTarget();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isActive, aiPinnedTarget]);
+  }, [isActive, aiPinnedTarget, handleClearAiPinnedTarget]);
 
   const handleSelectQaAttachments = useCallback(
     async (kind: 'image' | 'file') => {
+      if (loadingAttachments) return;
+      setLoadingAttachments(true);
       try {
         const paths = await selectChatAttachmentPaths(kind);
 
@@ -3744,19 +3594,30 @@ function DocumentReaderTab({
           return;
         }
 
-        const attachments = await Promise.all(
-          paths.map(async (path) => {
-            const attachment = await buildAttachmentFromPath(path, kind, localeRef.current);
-            if (kind === 'image') {
-              return {
-                ...attachment,
-                pdfLocation: { pageNumber: currentPdfPageRef.current },
-              };
+        const attachments: DocumentChatAttachment[] = [];
+        // Read files one at a time so multiple large PDFs don't multiply peak memory.
+        for (const path of paths) {
+          if (/\.pdf$/i.test(path)) {
+            const name = getFileNameFromPath(path);
+            const bytes = await readLocalBinaryFile(path);
+            const excerpt = excerptAttachedPdf(await extractPdfTextByPdfJs(bytes, { preserveLines: true }));
+            if (!excerpt.text) {
+              throw new Error(name + lRef.current(' 没有可读文本，请打开后框选原文。', ' has no text layer. Open it and select a region.'));
             }
-            return attachment;
-          }),
-        );
+            attachments.push({
+              id: crypto.randomUUID(), kind: 'file', name, filePath: path, size: bytes.byteLength,
+              mimeType: 'application/pdf', textContent: excerpt.text,
+              summary: lRef.current('PDF 节选 · ', 'PDF excerpts · ') + excerpt.pages.map(n => 'p.' + n).join(', '),
+            });
+          } else {
+            const attachment = await buildAttachmentFromPath(path, kind, localeRef.current);
+            attachments.push(kind === 'image'
+              ? { ...attachment, pdfLocation: { pageNumber: currentPdfPageRef.current } }
+              : attachment);
+          }
+        }
 
+        setQaError('');
         setQaAttachments((current) => appendUniqueChatAttachments(current, attachments));
         setStatusMessage(
           lRef.current(`已添加 ${attachments.length} 个附件`, `Added ${attachments.length} attachment(s)`),
@@ -3765,9 +3626,11 @@ function DocumentReaderTab({
         setQaError(
           nextError instanceof Error ? nextError.message : lRef.current('加载问答附件失败', 'Failed to load chat attachments'),
         );
+      } finally {
+        setLoadingAttachments(false);
       }
     },
-    [],
+    [loadingAttachments, setLoadingAttachments, setQaAttachments, setQaError],
   );
 
   const handleCaptureSystemScreenshotNative = useCallback(async () => {
@@ -3816,15 +3679,28 @@ function DocumentReaderTab({
     } finally {
       setCapturingScreenshot(false);
     }
-  }, [capturingScreenshot]);
+  }, [capturingScreenshot, setQaAttachments, setQaError]);
 
-  const activeQaRequestIdBySessionRef = useRef<Map<string, string>>(new Map());
+  const activeQaRequestIdBySessionRef = useRef(new Map<string, string>());
+  const pendingQaTurns = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const turns = pendingQaTurns.current;
+    const requests = activeQaRequestIdBySessionRef.current;
+    setQaRunningSessionIds(current => current.length ? [] : current);
+    return () => {
+      for (const turn of turns.values()) turn.abort();
+      for (const id of requests.values()) void cancelDocumentQaStream(id);
+      turns.clear();
+      requests.clear();
+    };
+  }, [pdfTextKey]);
 
   const handleStopQa = useCallback(() => {
     const sessionId = activeQaSession?.id ?? selectedQaSessionId;
     if (!sessionId) {
       return;
     }
+    pendingQaTurns.current.get(sessionId)?.abort();
     const requestId = activeQaRequestIdBySessionRef.current.get(sessionId);
     if (!requestId) {
       return;
@@ -3846,8 +3722,19 @@ function DocumentReaderTab({
         return;
       }
 
-      const previousSelectedSessionId = selectedQaSessionId;
+      if (pendingQaTurns.current.has(currentSession.id)) return;
       const lastUserMsg = nextMessages[nextMessages.length - 1];
+      const imageIssue = cliImageIssue(activeQaPreset, lastUserMsg?.attachments, lRef.current);
+      if (imageIssue) {
+        setQaError(imageIssue);
+        return;
+      }
+      const started = performance.now();
+      const local = activeQaPreset.apiMode === 'local_cli';
+      const turn = new AbortController();
+      pendingQaTurns.current.set(currentSession.id, turn);
+      const ownsSession = () => pendingQaTurns.current.get(currentSession.id) === turn &&
+        qaHistoryReadyWorkspaceRef.current === currentDocument.workspaceId;
       const nextAssistantMessage = createChatMessage('assistant', '', {
         modelId: activeQaPreset.id,
         modelLabel: activeQaPreset.label,
@@ -3870,6 +3757,7 @@ function DocumentReaderTab({
       if (options.clearComposer) {
         setQaInput('');
         setQaAttachments([]);
+        if (scope === 'full' || scope === 'attachments' || scope === 'sections') setScope('auto');
       }
       setQaRunningSessionIds((current) =>
         current.includes(currentSession.id) ? current : [...current, currentSession.id],
@@ -3880,29 +3768,32 @@ function DocumentReaderTab({
       let streamedReasoning = '';
 
       try {
-        const qaRequest = await resolveQaRequest();
-
-        if (qaRequest.documentText === '__never__') {
-          throw new Error(
-            lRef.current(
-              '请先加载 PDF，再进行文档问答。',
-              'Load a PDF first before asking questions.',
-            ),
-          );
-        }
+        const plan = await prepareBuddy(nextMessages, turn.signal);
+        turn.signal.throwIfAborted();
+        if (!ownsSession()) return;
+        if (plan.issue) throw new Error(formatBuddyIssue(plan.issue, lRef.current));
+        let qaContext: DocumentChatQaContext = {
+          ...buildQaContext({ origin: 'pdf-text' }),
+          reading: plan.reading,
+        };
+        const storedMessages = [
+          ...nextMessages.slice(0, -1),
+          { ...lastUserMsg, qaContext },
+        ];
+        const outgoingMessages = [
+          ...plan.history,
+          { ...lastUserMsg, content: plan.content, attachments: plan.attachments },
+        ];
 
         const updateStreamingAnswer = (answer: string) => {
-          if (qaHistoryReadyWorkspaceRef.current !== currentDocument.workspaceId) {
-            return;
-          }
+          if (!ownsSession()) return;
 
           streamedAnswer = answer;
           const updatedAssistantMessage: DocumentChatMessage = {
             ...nextAssistantMessage,
             content: answer,
             reasoningContent: streamedReasoning || undefined,
-            qaContext: qaRequest.qaContext,
-            citations: qaRequest.citations,
+            qaContext: { ...qaContext },
             createdAt: Date.now(),
           };
 
@@ -3911,28 +3802,12 @@ function DocumentReaderTab({
               ...pendingSession,
               updatedAt: updatedAssistantMessage.createdAt,
               messages: [
-                ...nextMessages,
+                ...storedMessages,
                 updatedAssistantMessage,
               ],
             }),
           );
         };
-
-        const lensHint = resolveReaderLensPrompt(
-          readerLens,
-          settings.uiLanguage,
-          settings.buddyPrompts?.lenses,
-        );
-        const outgoingMessages = lensHint
-          ? nextMessages.slice(-12).map((msg, idx, arr) =>
-              idx === arr.length - 1 && msg.role === 'user'
-                ? { ...msg, content: `${lensHint}\n\n${msg.content}` }
-                : msg,
-            )
-          : nextMessages.slice(-12);
-        const customReaderQaPrompt =
-          settings.buddyPrompts?.readerQa?.trim() ||
-          (settings.uiLanguage === 'en-US' ? DEFAULT_READER_QA_PROMPT_EN : DEFAULT_READER_QA_PROMPT_ZH);
 
         const answer = await askDocumentOpenAICompatibleStream(
           {
@@ -3943,25 +3818,35 @@ function DocumentReaderTab({
             cliKind: activeQaPreset.cliKind,
             cliPath: activeQaPreset.cliPath,
             answerRenderMode: qaAnswerRenderMode,
+            conversationId: currentSession.id,
+            ...(local && { prewarmCli: settings.prewarmReaderCli }),
             temperature: getModelRuntimeConfig(settings, 'qa').temperature,
-            reasoningEffort: qaReasoningEffort,
+            reasoningEffort: (readerLens === 'brief' || plan.reading.scope === 'passage') && qaReasoningEffort === 'auto' &&
+              resolveModelReasoningCapability(activeQaPreset).levels.includes('low') ? 'low' : qaReasoningEffort,
             reasoningMode: activeQaPreset.reasoningMode,
             reasoningMeta: activeQaPreset.reasoningMeta,
             responseLanguage: settings.uiLanguage === 'en-US' ? 'English' : 'Simplified Chinese',
-            customSystemPrompt: customReaderQaPrompt,
-            title: currentDocument.title,
-            authors: currentDocument.creators || undefined,
-            year: currentDocument.year || undefined,
-            excerptText: selectedExcerpt?.text || undefined,
-            documentText: qaRequest.documentText,
-            blocks: qaRequest.blocks,
+            customSystemPrompt: plan.systemPrompt,
+            title: plan.reading.scope === 'attachments' ? '' : currentDocument.title,
+            documentText: plan.documentText,
+            blocks: [],
             messages: outgoingMessages,
           },
           {
+            signal: turn.signal,
             onRequestId: (requestId) => {
               activeQaRequestIdBySessionRef.current.set(currentSession.id, requestId);
             },
-            onDelta: (_delta, fullText) => updateStreamingAnswer(fullText),
+            onUsage: usage => {
+              qaContext = { ...qaContext, usage: { ...qaContext.usage, ...usage } };
+              if (streamedAnswer) updateStreamingAnswer(streamedAnswer);
+            },
+            onDelta: (_delta, fullText) => {
+              if (local && !qaContext.timing && fullText.trim()) {
+                qaContext = { ...qaContext, timing: { firstTokenMs: Math.round(performance.now() - started) } };
+              }
+              updateStreamingAnswer(fullText);
+            },
             onReasoningDelta: (_delta, fullReasoning) => {
               streamedReasoning = fullReasoning;
               updateStreamingAnswer(streamedAnswer);
@@ -3970,50 +3855,47 @@ function DocumentReaderTab({
               if (partialText && partialText !== streamedAnswer) {
                 updateStreamingAnswer(partialText);
               }
-              if (qaHistoryReadyWorkspaceRef.current === currentDocument.workspaceId) {
+              if (ownsSession()) {
                 setStatusMessage(lRef.current('已停止生成', 'Generation stopped'));
               }
             },
           },
         );
 
-        if (answer !== streamedAnswer) {
+        if (!answer.trim() && !streamedAnswer.trim()) throw new Error(lRef.current('模型未返回正文，请重试。', 'No answer returned. Please retry.'));
+        if (qaContext.timing && !turn.signal.aborted) {
+          qaContext = { ...qaContext, timing: { ...qaContext.timing, durationMs: Math.round(performance.now() - started) } };
+        }
+        if (answer !== streamedAnswer || qaContext.timing) {
           updateStreamingAnswer(answer);
         }
 
-        if (qaHistoryReadyWorkspaceRef.current === currentDocument.workspaceId) {
-          setStatusMessage(formatQaContextStatus(qaRequest.qaContext, lRef.current));
+        if (ownsSession()) {
+          setStatusMessage(turn.signal.aborted ? lRef.current('已停止生成', 'Generation stopped') :
+            formatQaContextStatus(qaContext, lRef.current));
         }
       } catch (nextError) {
-        const sessionStillActive =
-          qaHistoryReadyWorkspaceRef.current === currentDocument.workspaceId;
+        const sessionStillActive = ownsSession();
 
         if (!streamedAnswer.trim() && sessionStillActive) {
-          const restoredSession: DocumentChatSession = options.clearComposer
-            ? {
-                ...options.previousSession,
-                title: buildQaSessionTitle(localeRef.current, nextMessages),
-                createdAt: options.previousSession.createdAt || lastUserMsg?.createdAt || Date.now(),
-                updatedAt: lastUserMsg?.createdAt || Date.now(),
-                messages: nextMessages,
-              }
-            : options.previousSession;
-
-          setQaSessions((current) => updateQaSession(current, restoredSession));
-          setSelectedQaSessionId((current) =>
-            current === currentSession.id ? previousSelectedSessionId : current,
-          );
-          if (options.clearComposer && options.previousAttachments) {
-            setQaAttachments(options.previousAttachments);
+          setQaSessions((current) => updateQaSession(current, options.previousSession));
+          if (options.clearComposer) {
+            setQaInput(current => current || lastUserMsg.content);
+            if (scope === 'attachments' || scope === 'sections') setScope(current => current === 'auto' ? scope : current);
+            setQaAttachments(current => appendUniqueChatAttachments(current, options.previousAttachments ?? []));
           }
         }
 
         if (sessionStillActive) {
-          setQaError(nextError instanceof Error ? nextError.message : lRef.current('文档问答失败', 'Document QA failed'));
+          if (turn.signal.aborted) setStatusMessage(lRef.current('已停止生成', 'Generation stopped'));
+          else setQaError(nextError instanceof Error ? nextError.message : lRef.current('文档问答失败', 'Document QA failed'));
         }
       } finally {
-        activeQaRequestIdBySessionRef.current.delete(currentSession.id);
-        setQaRunningSessionIds((current) => current.filter((sessionId) => sessionId !== currentSession.id));
+        if (pendingQaTurns.current.get(currentSession.id) === turn) {
+          pendingQaTurns.current.delete(currentSession.id);
+          activeQaRequestIdBySessionRef.current.delete(currentSession.id);
+          setQaRunningSessionIds((current) => current.filter((sessionId) => sessionId !== currentSession.id));
+        }
       }
     },
     [
@@ -4023,9 +3905,12 @@ function DocumentReaderTab({
       qaConfigured,
       qaReasoningEffort,
       readerLens,
-      resolveQaRequest,
-      selectedExcerpt?.text,
-      selectedQaSessionId,
+      scope,
+      setScope,
+      prepareBuddy,
+      setQaInput,
+      setQaAttachments,
+      setQaError,
       settings,
     ],
   );
@@ -4033,7 +3918,7 @@ function DocumentReaderTab({
   const handleSubmitQa = useCallback(async (inputOverride?: string) => {
     const question = (inputOverride ?? qaInput).trim();
 
-    if (!currentDocument || !question) {
+    if (!currentDocument || !question || loadingAttachments || capturingScreenshot) {
       return;
     }
 
@@ -4078,6 +3963,8 @@ function DocumentReaderTab({
     onOpenPreferences,
     qaConfigured,
     qaInput,
+    loadingAttachments,
+    capturingScreenshot,
     qaRunningSessionIds,
     runQaStreamTurn,
   ]);
@@ -4185,7 +4072,7 @@ function DocumentReaderTab({
   useEffect(() => {
     const workspaceId = currentDocument.workspaceId;
 
-    if (!isActive || !workspaceId) {
+    if (!workspaceId) {
       qaHistoryReadyWorkspaceRef.current = '';
       qaHistoryExpectedRef.current = null;
       return;
@@ -4207,17 +4094,20 @@ function DocumentReaderTab({
     setQaSessions(restoredQa.qaSessions);
     setSelectedQaSessionId(restoredQa.selectedQaSessionId);
     setSelectedQaPresetId(restoredQa.selectedQaPresetId);
-    setQaInput('');
-    setQaAttachments([]);
+    discardDraft();
     setQaRunningSessionIds([]);
-    setQaError('');
-  }, [currentDocument.workspaceId, isActive]);
+  }, [currentDocument.workspaceId, discardDraft]);
+
+  useEffect(() => {
+    if (qaModelPresets.length && !qaModelPresets.some(p => p.id === selectedQaPresetId)) {
+      setSelectedQaPresetId(qaModelPresets.find(p => p.id === settings.qaActivePresetId)?.id ?? qaModelPresets[0].id);
+    }
+  }, [qaModelPresets, selectedQaPresetId, settings.qaActivePresetId]);
 
   useEffect(() => {
     const expected = qaHistoryExpectedRef.current;
 
     if (
-      !isActive ||
       !expected ||
       expected.workspaceId !== currentDocument.workspaceId ||
       qaSessions !== expected.qaSessions ||
@@ -4228,7 +4118,7 @@ function DocumentReaderTab({
 
     qaHistoryReadyWorkspaceRef.current = expected.workspaceId;
     qaHistoryExpectedRef.current = null;
-  }, [currentDocument.workspaceId, isActive, qaSessions, selectedQaSessionId]);
+  }, [currentDocument.workspaceId, qaSessions, selectedQaSessionId]);
 
   useEffect(() => {
     if (!currentDocument.workspaceId || !pdfSource) {
@@ -4442,13 +4332,12 @@ function DocumentReaderTab({
 
   useEffect(() => {
     if (
-      !isActive ||
       qaHistoryReadyWorkspaceRef.current !== currentDocument.workspaceId
     ) {
       return undefined;
     }
 
-    const timer = window.setTimeout(saveCurrentPaperHistory, 300);
+    const timer = window.setTimeout(() => forceSaveCurrentPaperHistoryRef.current(), 300);
     return () => window.clearTimeout(timer);
   }, [
     currentDocument.workspaceId,
@@ -4460,10 +4349,6 @@ function DocumentReaderTab({
   ]);
 
   useEffect(() => {
-    if (!isActive) {
-      return undefined;
-    }
-
     const handleBeforeUnload = () => forceSaveCurrentPaperHistoryRef.current();
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => {
@@ -4555,6 +4440,7 @@ function DocumentReaderTab({
         onQuoteAttachmentClick: handleQuoteAttachmentClick,
         onClearAiPinnedTarget: handleClearAiPinnedTarget,
         currentPdfPage,
+        buddyControls,
         activePinnedAnchorKey: aiPinnedTarget?.anchorKey ?? null,
         activePinnedMessageId: aiPinnedTarget?.messageId ?? null,
         buddyLocateSignal,
@@ -4574,8 +4460,8 @@ function DocumentReaderTab({
         annotationCount: exportableAnnotationCount,
         onExportAnnotationsToNote: handleExportAnnotationsToNote,
         onSaveAssistantMessageAsNote: handleSaveAssistantMessageAsNote,
-        onPinAssistantMessageToPdf: (message) => {
-          void handlePinAssistantMessageToPdf(message);
+        onPinAssistantMessageToPdf: (message, distill) => {
+          void handlePinAssistantMessageToPdf(message, distill);
         },
         pinningMessageId,
         onJumpToPdfPage: handleJumpToPdfPage,
@@ -4583,7 +4469,7 @@ function DocumentReaderTab({
         onLoadPdfText: loadCachedPdfDocumentText,
         readerLens,
         onReaderLensChange: (nextLens) => setReaderLens(nextLens as ReaderLensKey),
-        hasLivingNote: Boolean(livingNote),
+        livingNoteMessageIds: livingNote?.aiChatMessageIds,
         currentWorkspaceId: currentDocument.workspaceId,
         selectedExcerpt,
         selectedExcerptTranslation,
@@ -4641,6 +4527,7 @@ function DocumentReaderTab({
       handleQuoteAttachmentClick,
       handleClearAiPinnedTarget,
       currentPdfPage,
+      buddyControls,
       aiPinnedTarget?.anchorKey,
       aiPinnedTarget?.messageId,
       buddyLocateSignal,
@@ -4692,9 +4579,7 @@ function DocumentReaderTab({
     }
 
     lastDocumentSignatureRef.current = signature;
-    pdfTextCacheRef.current = null;
-    pdfTextPendingRef.current = null;
-    setQaRagEnabled(true);
+    setQaRagEnabled(false);
     void openDocumentItem();
   }, [document.attachmentKey, document.workspaceId, openDocumentItem]);
 
@@ -4865,9 +4750,10 @@ function DocumentReaderTab({
   }, [bridgeState, onBridgeStateChange, tabId]);
 
   return (
-    <div ref={tabRootRef} className="relative h-full min-h-0" hidden={!isActive}>
+    <div ref={tabRootRef} className="relative h-full min-h-0" hidden={!isVisible}>
       <ReaderWorkspace
         active={isActive}
+        visible={isVisible}
         currentDocument={currentDocument}
         selectedSectionTitle={
           currentDocument.source === 'standalone'
@@ -4923,6 +4809,17 @@ function DocumentReaderTab({
         onClearAiPinnedTarget={handleClearAiPinnedTarget}
         onJumpBackToBuddy={handleLocateBuddyMessage}
         currentPdfPage={currentPdfPage}
+        buddyControls={buddyControls}
+        onReadingPosition={handleReadingPosition}
+        cropRequested={cropRequested}
+        onCropRequestedChange={setCropRequested}
+        onPdfCrop={handlePdfCrop}
+        buddyIndex={buddyIndex}
+        readerLens={readerLens}
+        onReaderLensChange={assistantSidebarProps.onReaderLensChange}
+        onLoadPdfText={loadCachedPdfDocumentText}
+        onPinAssistantMessageToPdf={assistantSidebarProps.onPinAssistantMessageToPdf}
+        pinningMessageId={pinningMessageId}
         activePinnedAnchorKey={aiPinnedTarget?.anchorKey ?? null}
         activePinnedMessageId={aiPinnedTarget?.messageId ?? null}
         buddyLocateSignal={buddyLocateSignal}
@@ -4933,7 +4830,7 @@ function DocumentReaderTab({
             ? () =>
                 handleLocateBuddyMessage(
                   selectedExcerptBuddyMatch.messageId,
-                  undefined,
+                  selectedExcerptBuddyMatch.sessionId,
                   selectedExcerptBuddyMatch.anchorKey,
                 )
             : undefined
@@ -5028,7 +4925,7 @@ function DocumentReaderTab({
         summaryConfigured={summaryConfigured}
         qaConfigured={qaConfigured}
         selectionTranslationConfigured={selectionTranslationConfigured}
-        assistantDetached={assistantDetached}
+        assistantDetached={assistantDetached && isActive}
         leftSidebarCollapsed={false}
         onToggleLeftSidebar={() => undefined}
         onAttachAssistant={handleAttachAssistant}

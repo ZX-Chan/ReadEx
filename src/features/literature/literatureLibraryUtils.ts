@@ -359,6 +359,7 @@ export function metadataUpdateForPaper(
   paper: LiteraturePaper,
   metadata: MetadataLookupResult,
 ): UpdatePaperRequest | null {
+  if (metadata.reviewReason) return null;
   const request: UpdatePaperRequest = {
     paperId: paper.id,
   };
@@ -374,6 +375,7 @@ export function metadataUpdateForPaper(
     if (!normalized || normalized === currentValue?.trim()) {
       return;
     }
+    if (currentValue?.trim() && key !== 'title') return;
 
     if (
       key === 'title' &&
@@ -399,7 +401,8 @@ export function metadataUpdateForPaper(
     const nextAuthors = metadata.authors.map((author) => author.trim()).filter(Boolean);
 
     if (
-      nextAuthors.length > 0 &&
+      nextAuthors.length > currentAuthors.length &&
+      currentAuthors.every((name, index) => name.toLowerCase() === nextAuthors[index]?.toLowerCase()) &&
       nextAuthors.join('\n').toLocaleLowerCase() !== currentAuthors.join('\n').toLocaleLowerCase()
     ) {
       request.authors = nextAuthors;

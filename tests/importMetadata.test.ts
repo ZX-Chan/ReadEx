@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  importLookupRequest,
+  sameImportIdentity,
   mergeLocalPdfMetadataIntoDraft,
   mergeRemoteMetadataIntoDraft,
   titleFromPdfPath,
@@ -85,4 +87,49 @@ test('mergeRemoteMetadataIntoDraft can replace a filename-derived title', () => 
   const merged = mergeRemoteMetadataIntoDraft(draft, remote);
 
   assert.equal(merged.title, 'A Review of Task Allocation Methods for UAVs');
+});
+
+test('imports use an arXiv URL for verification and never synthesize an identifier', () => {
+  const draft = mergeLocalPdfMetadataIntoDraft(createDraft(),{
+    title:null,authors:[],year:null,publication:null,doi:null,firstPageText:null,
+    url:'https://arxiv.org/abs/2501.12345',
+  });
+  const lookup = importLookupRequest(draft);
+  assert.equal(lookup.url,draft.url);
+  assert.equal(lookup.title,null);
+  assert.equal(lookup.doi,null);
+  assert.ok(!JSON.stringify(lookup).includes('uav-review'));
+  const corrected = {...draft,title:'A Study of Paper Search in Digital Libraries'};
+  assert.equal(importLookupRequest(corrected).title,corrected.title);
+  assert.ok(!sameImportIdentity(draft, corrected));
+  assert.ok(!sameImportIdentity(draft, {...draft,doi:'10.1234/manual'}));
+  assert.ok(sameImportIdentity(draft, {...draft,categoryId:'favorite'}));
+});
+
+test('upgrading a verified preprint keeps the formal venue and DOI together', () => {
+  const draft=createDraft({title:'A Study of Paper Search in Digital Libraries',year:'2024',
+    doi:'10.48550/arxiv.2405.00001',url:'https://arxiv.org/abs/2405.00001',publication:'arXiv'});
+  const remote:MetadataLookupResult={kind:'published',title:draft.title,authors:['Casey Blake'],year:'2025',
+    publication:'Example Symposium',doi:'10.1234/record',url:'https://doi.org/10.1234/record',
+    abstractText:null,source:'crossref'};
+  const result=mergeRemoteMetadataIntoDraft(draft,remote);
+  assert.equal(result.publication,remote.publication);
+  assert.equal(result.year,remote.year);
+  assert.equal(result.doi,remote.doi);
+  assert.equal(result.url,remote.url);
+  const custom={...draft,url:'https://example.org/custom'};
+  assert.equal(mergeRemoteMetadataIntoDraft(custom,remote).url,custom.url);
+  assert.equal(mergeRemoteMetadataIntoDraft(draft,{...remote,reviewReason:'venue'}),draft);
+  const formal={...draft,doi:'10.1234/other'};
+  assert.equal(mergeRemoteMetadataIntoDraft(formal,remote),formal);
+});
+
+test('imports expand a verified legacy venue and keep explicitly chosen titles', () => {
+  const draft=createDraft({title:'How to Find a Paper in a Library',publication:'FSE',doi:'10.1145/1234567'});
+  const remote:MetadataLookupResult={kind:'published',title:'Unwanted new title',authors:[],year:'2025',
+    publication:'ACM International Conference on the Foundations of Software Engineering (FSE)',
+    doi:draft.doi,url:null,abstractText:null,source:'crossref',match:{doi:true,arxiv:false,title:'exact',author:null,year:true}};
+  const result=mergeRemoteMetadataIntoDraft(draft,remote);
+  assert.equal(result.publication,remote.publication);
+  assert.equal(result.title,draft.title);
 });

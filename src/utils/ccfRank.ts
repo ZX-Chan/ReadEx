@@ -1,8 +1,11 @@
+import { venueSeries, type VenueKind } from '../../electron/backend/venueHomonyms.mjs';
+import { isMainTrack, proceedings, separateTrack } from '../../electron/backend/proceedings.mjs';
 import { CCF_2026_DATA } from './ccf2026Data.ts';
 
 export type CcfTier = 'A' | 'B' | 'C';
 
 export interface CcfMatch {
+  kind: 'c' | 'j';
   tier: CcfTier;
   coreRank?: 'A*';
   shortName: string;
@@ -24,12 +27,22 @@ const EXTRA_ALIASES: ReadonlyArray<[string, string]> = [
   ['acm sigsac conference on computer and communications security', 'CCS'],
   ['acm sigsac', 'CCS'],
   ['ieee s&p', 'S&P'],
+  ['acm special interest group on management of data conference', 'SIGMOD'],
+  ['acm sigmod international conference on management of data', 'SIGMOD'],
+  ['acm sigmod-sigact-sigart conference on principles of database systems', 'PODS'],
+  ['acm sigmod-sigact-sigai symposium on principles of database systems', 'PODS'],
+  ['acm foundations of software engineering', 'FSE'],
+  ['acm conference on computer supported cooperative work', 'CSCW'],
+  ['real time systems symposium', 'RTSS'],
+  ['international symposium on distributed computing', 'DISC'],
+  ['international conference on multimedia', 'ACM MM'],
+  ['acm fse', 'FSE'],
+  ['acm sigplan international conference on functional programming', 'ICFP'],
+  ['ieee/acm international conference on computer-aided design', 'ICCAD'],
+  ['international conference on very large databases', 'VLDB'],
   ['ieee sp', 'S&P'],
   ['oakland', 'S&P'],
   ['usenix sec', 'USENIX Security'],
-  ['usenix annual technical conference', 'ATC'],
-  ['usenix atc', 'ATC'],
-  ['acm sigops atc', 'ATC'],
   ['proceedings of the vldb endowment', 'VLDB'],
   ['proc. vldb endow.', 'VLDB'],
   ['proc. vldb endow', 'VLDB'],
@@ -43,7 +56,6 @@ const EXTRA_ALIASES: ReadonlyArray<[string, string]> = [
   ['chi conference on human factors in computing systems', 'CHI'],
   ['esec/fse', 'FSE'],
   ['foundations of software engineering', 'FSE'],
-  ['software engineering principles', 'FSE'],
   ['imwut', 'UbiComp'],
   ['popets', 'PETS'],
   ['supercomputing', 'SC'],
@@ -76,6 +88,15 @@ const EXTRA_ALIASES: ReadonlyArray<[string, string]> = [
   ['ieee/acm international conference on software engineering', 'ICSE'],
   ['ieee/acm international symposium on microarchitecture', 'MICRO'],
   ['ieee/acm transactions on networking', 'TON'],
+  ['ieee/acm transactions on audio, speech and language processing', 'TASLP'],
+  ['information retrieval journal', 'Discover Computing'],
+  ['ir', 'Discover Computing'],
+  ['ieee virtual reality', 'VR'],
+  ['casa', 'CASAXR'],
+  ['international conference on computer animation and social agents', 'CASAXR'],
+  ['fitee', 'EITEE'],
+  ['frontiers of information technology & electronic engineering', 'EITEE'],
+  ['rta', 'FSCD'],
   ['ieee/ifip international conference on dependable systems and networks', 'DSN'],
   ['acm/ieee design automation conference', 'DAC'],
   ['ieee/acm design automation conference', 'DAC'],
@@ -101,47 +122,13 @@ const EXTRA_ALIASES: ReadonlyArray<[string, string]> = [
   ['proceedings of the ieee', 'Proc. IEEE'],
 ];
 
-const NON_MAIN_VENUE_PATTERN =
-  /\b(?:workshops?|companion|extended\s+abstracts|doctoral\s+consortium|poster\s+session|demo\s+track|findings(?:\s+of|\s+@|\s*:)|seip|seet|nier|industry\s+track|industrial\s+track|adjunct|late[- ]breaking|short\s+papers?|tutorial\s+summary)\b/i;
+export function isNonMainVenue(venue: string): boolean {
+  return separateTrack(venue) !== null;
+}
 
 // Umbrella journal-proceedings titles whose real conference lives in the Crossref issue field.
 const UMBRELLA_VENUE_PATTERN =
   /^(?:proceedings of the acm on (?:software engineering|programming languages|management of data|networking)|proc\.\s*acm\s*(?:softw\.\s*eng|program\.\s*lang)\.?|pacmse|pacmpl|pacm\s*pl|pacm\s*se)$/i;
-
-// Guard against broad phrase prefixes swallowing distinct conferences.
-const FORBIDDEN_NEXT_WORD_BY_SHORT: Record<string, RegExp> = {
-  'ACM MM': /^\s*(?:retrieval|and\s+expo|expo|systems?|modeling|computing|communications?|applications?|tools?|workshops?|security|signal|processing|journal|transactions|asia)\b/i,
-  'CCS': /^\s*(?:workshops?|asia)\b/i,
-  'SOSP': /^\s*(?:workshops?)\b/i,
-  'ICSE': /^\s*(?:companion|workshops?|nier|seip|seet|industry)\b/i,
-  'ASE': /^\s*(?:workshops?|companion|nier|demo)\b/i,
-  'FSE': /^\s*(?:workshops?|companion|industry)\b/i,
-  'ISSTA': /^\s*(?:workshops?|companion|demo)\b/i,
-  'PLDI': /^\s*(?:workshops?|companion)\b/i,
-  'POPL': /^\s*(?:workshops?|companion)\b/i,
-  'OOPSLA': /^\s*(?:workshops?|companion)\b/i,
-  'CVPR': /^\s*(?:workshops?|findings)\b/i,
-  'ICCV': /^\s*(?:workshops?|findings)\b/i,
-  'ACL': /^\s*(?:workshops?|findings|demo|student|tutorial)\b/i,
-  'EMNLP': /^\s*(?:workshops?|findings|demo|industry|system)\b/i,
-  'NeurIPS': /^\s*(?:workshops?|datasets\s+and\s+benchmarks)\b/i,
-  'CHI': /^\s*(?:extended\s+abstracts|companion|workshops?|late[- ]breaking)\b/i,
-  'S&P': /^\s*(?:workshops?)\b/i,
-  'IEEE S&P': /^\s*(?:workshops?)\b/i,
-  'SIGMOD': /^\s*(?:companion|workshops?|record)\b/i,
-  'KDD': /^\s*(?:workshops?|companion)\b/i,
-  'SIGIR': /^\s*(?:workshops?|companion)\b/i,
-  'WWW': /^\s*(?:companion|workshops?)\b/i,
-  'DAC': /^\s*(?:workshops?)\b/i,
-  'MS': /^\s*(?:conference|symposium|workshop|mmsys)\b/i,
-};
-
-// Ambiguous short acronyms that must only match as standalone venue tokens (never inside long unknown titles).
-const STRICT_ACRONYM_ONLY = new Set([
-  'ai', 'cc', 'cf', 'cl', 'cn', 'cp', 'dc', 'er', 'fc', 'fg', 'fm', 'gi', 'im', 'ir', 'is',
-  'kr', 'mm', 'ms', 'pg', 'pr', 're', 'rv', 'sc', 'sp', 'tc', 'tg', 'tr', 'vi', 'vr', 'wi',
-  'sec', 'ase', 'fse', 'www', 'tcc', 'cscw',
-]);
 
 // Preferred display short names for venues with empty abbr in the raw catalog.
 const DISPLAY_SHORT_NAME_OVERRIDES: Record<string, string> = {
@@ -159,26 +146,24 @@ const DISPLAY_SHORT_NAME_OVERRIDES: Record<string, string> = {
 function normalizeVenue(value: string): string {
   return value
     .toLowerCase()
-    .replace(/&amp;/g, '&')
+    .replace(/&(?:amp;)?/g, ' and ')
+    .replace(/\bconf\b/g, 'conference').replace(/\bsymp\b/g, 'symposium')
     .replace(/\b(?:19|20)\d{2}\b/g, ' ')
     .replace(/\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninetieth)(?:[- ]?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth))?\b/g, ' ')
     .replace(/\b\d+(?:st|nd|rd|th)\b/g, ' ')
     .replace(/\b(?:volume|vol\.?|part|issue|no\.?)\s*\d+\b/g, ' ')
-    .replace(/\b(?:proceedings|proc\.?|conference|conf\.?|symposium|symp\.?|international|intl\.?|annual|meeting|on|of|the|for|in|and|long|short|papers?)\b/g, ' ')
+    .replace(/\b(?:proceedings|proc\.?|international|intl\.?|annual|on|of|the|for|in|long|short|papers?)\b/g, ' ')
     .replace(/[()[\]{}:;,._/\\|'’"-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function makeMatch(tier: CcfTier, abbr: string, fullName: string): CcfMatch {
+function makeMatch(tier: CcfTier, abbr: string, fullName: string, kind: 'c' | 'j'): CcfMatch {
   const overrideShort = DISPLAY_SHORT_NAME_OVERRIDES[fullName.toLowerCase()] || DISPLAY_SHORT_NAME_OVERRIDES[abbr.toLowerCase()];
   const shortName = overrideShort || abbr || fullName;
   const coreRank = tier === 'B' && CORE_A_STAR_CCF_B_SHORT_NAMES.has(abbr.toUpperCase()) ? 'A*' : undefined;
   return {
+    kind,
     tier,
     ...(coreRank ? { coreRank } : {}),
     shortName,
@@ -186,161 +171,68 @@ function makeMatch(tier: CcfTier, abbr: string, fullName: string): CcfMatch {
   };
 }
 
-const EXACT_FULL_NAME_MAP = new Map<string, CcfMatch>();
-const EXACT_ABBR_MAP = new Map<string, CcfMatch>();
-const FULL_NAME_PHRASE_MATCHERS: Array<{ pattern: RegExp; match: CcfMatch; length: number; kind: 'c' | 'j' }> = [];
-const ACRONYM_PHRASE_MATCHERS: Array<{ pattern: RegExp; match: CcfMatch; length: number }> = [];
-const MATCH_BY_SHORT = new Map<string, CcfMatch>();
+const typedNames = new Map<string, CcfMatch>();
+const exactNames = new Map<string, CcfMatch>();
+const normalizedNames = new Map<string, CcfMatch | null>();
+const abbreviations = new Map<string, CcfMatch>();
+const tierPriority: Record<CcfTier, number> = { A: 3, B: 2, C: 1 };
 
-const TIER_PRIORITY: Record<CcfTier, number> = { A: 3, B: 2, C: 1 };
-
-// When duplicate abbreviations exist (e.g. FSE = SE conf A vs crypto conf B; ASE/WWW/CSCW = conf A vs journal B),
-// bare abbreviations resolve to the higher-tier venue while full names always disambiguate accurately.
-for (const [tier, rawAbbr, fullName, kind] of CCF_2026_DATA) {
-  const match = makeMatch(tier, rawAbbr, fullName);
-  const fullLower = fullName.toLowerCase().trim();
-  const fullNorm = normalizeVenue(fullLower);
-
-  EXACT_FULL_NAME_MAP.set(fullLower, match);
-  if (fullNorm) {
-    EXACT_FULL_NAME_MAP.set(fullNorm, match);
-  }
-
-  if (rawAbbr) {
-    const abbrLower = rawAbbr.toLowerCase().trim();
-    const existingAbbr = EXACT_ABBR_MAP.get(abbrLower);
-    if (!existingAbbr || TIER_PRIORITY[match.tier] > TIER_PRIORITY[existingAbbr.tier]) {
-      EXACT_ABBR_MAP.set(abbrLower, match);
-    }
-    const existingShort = MATCH_BY_SHORT.get(rawAbbr.toUpperCase());
-    if (!existingShort || TIER_PRIORITY[match.tier] > TIER_PRIORITY[existingShort.tier]) {
-      MATCH_BY_SHORT.set(rawAbbr.toUpperCase(), match);
-    }
-    const existingDisplay = MATCH_BY_SHORT.get(match.shortName.toUpperCase());
-    if (!existingDisplay || TIER_PRIORITY[match.tier] > TIER_PRIORITY[existingDisplay.tier]) {
-      MATCH_BY_SHORT.set(match.shortName.toUpperCase(), match);
-    }
-
-    if (abbrLower.length >= 3 && !STRICT_ACRONYM_ONLY.has(abbrLower)) {
-      ACRONYM_PHRASE_MATCHERS.push({
-        pattern: new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(abbrLower)}(?:$|[^a-z0-9])`, 'i'),
-        match,
-        length: abbrLower.length,
-      });
-    }
-  }
-
-  if (fullLower.length >= 10) {
-    FULL_NAME_PHRASE_MATCHERS.push({
-      pattern: new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(fullLower)}(?:$|[^a-z0-9])`, 'i'),
-      match,
-      length: fullLower.length,
-      kind,
-    });
-  }
+function registerName(name: string, match: CcfMatch) {
+  const full = name.toLowerCase().trim();
+  if (!exactNames.has(full)) exactNames.set(full, match);
+  const key = normalizeVenue(name);
+  if (!key) return;
+  if (!normalizedNames.has(key)) normalizedNames.set(key, match);
+  else if (normalizedNames.get(key)?.fullName !== match.fullName) normalizedNames.set(key, null);
 }
 
-// Register curated extra aliases.
-for (const [rawAlias, targetShort] of EXTRA_ALIASES) {
-  const target = MATCH_BY_SHORT.get(targetShort.toUpperCase());
-  if (!target) continue;
-  const aliasLower = rawAlias.toLowerCase().trim();
-  EXACT_FULL_NAME_MAP.set(aliasLower, target);
-  const aliasNorm = normalizeVenue(aliasLower);
-  if (aliasNorm && !EXACT_FULL_NAME_MAP.has(aliasNorm)) {
-    EXACT_FULL_NAME_MAP.set(aliasNorm, target);
-  }
-  if (aliasLower.length >= 10) {
-    FULL_NAME_PHRASE_MATCHERS.push({
-      pattern: new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(aliasLower)}(?:$|[^a-z0-9])`, 'i'),
-      match: target,
-      length: aliasLower.length,
-      kind: 'c',
-    });
-  } else if (aliasLower.length >= 3 && !STRICT_ACRONYM_ONLY.has(aliasLower)) {
-    ACRONYM_PHRASE_MATCHERS.push({
-      pattern: new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(aliasLower)}(?:$|[^a-z0-9])`, 'i'),
-      match: target,
-      length: aliasLower.length,
-    });
+for (const [tier, abbr, fullName, kind] of CCF_2026_DATA) {
+  const match = makeMatch(tier, abbr, fullName, kind);
+  typedNames.set(kind + ':' + fullName, match);
+  registerName(fullName, match);
+  for (const label of [abbr, match.shortName]) {
+    if (!label) continue;
+    const key = label.toLowerCase().trim();
+    const old = abbreviations.get(key);
+    if (!old || tierPriority[tier] > tierPriority[old.tier]) abbreviations.set(key, match);
   }
 }
-
-// Sort longest first so specific full names (e.g. "International Conference on Automated Software Engineering")
-// beat shorter journal names (e.g. "Automated Software Engineering").
-FULL_NAME_PHRASE_MATCHERS.sort((a, b) => b.length - a.length || (a.kind === 'c' ? -1 : 1));
-ACRONYM_PHRASE_MATCHERS.sort((a, b) => b.length - a.length);
-
-function matchesWithGuard(matcher: { pattern: RegExp; match: CcfMatch }, text: string): boolean {
-  const exec = matcher.pattern.exec(text);
-  if (!exec) return false;
-  const forbidden = FORBIDDEN_NEXT_WORD_BY_SHORT[matcher.match.shortName];
-  if (forbidden) {
-    const trailing = text.slice(exec.index + exec[0].length).trimStart();
-    if (forbidden.test(trailing)) return false;
-  }
-  return true;
+for (const [alias, label] of EXTRA_ALIASES) {
+  const target = abbreviations.get(label.toLowerCase());
+  if (target) registerName(alias, target);
 }
 
-export function lookupCcfRank(venue: string | null | undefined): CcfMatch | null {
-  const raw = String(venue ?? '')
-    .replace(/&amp;/g, '&')
-    .trim();
-  if (!raw) return null;
-  if (UMBRELLA_VENUE_PATTERN.test(raw)) return null;
-  if (NON_MAIN_VENUE_PATTERN.test(raw)) return null;
-
-  const lower = raw.toLowerCase();
-  const normalized = normalizeVenue(raw);
-
-  // 1. Exact full-name or normalized full-name match.
-  const exactFull = EXACT_FULL_NAME_MAP.get(lower);
-  if (exactFull) return exactFull;
-  if (normalized) {
-    const exactNorm = EXACT_FULL_NAME_MAP.get(normalized);
-    if (exactNorm) return exactNorm;
+export function lookupCcfRank(venue: string | null | undefined, kind?: VenueKind | null): CcfMatch | null {
+  const raw = String(venue ?? '').replace(/&amp;/gi, '&').replace(/\s+/g, ' ').trim().toLowerCase();
+  // A PACMPL journal record is C. An unspecified volume may represent
+  // a separate POPL, PLDI, OOPSLA or ICFP issue. Resolve the issue first.
+  if (kind === 'journal' && /^(?:proceedings of the acm on programming languages|proc\. acm program\. lang\.?|pacm\s*pl)$/i.test(raw)) {
+    return abbreviations.get('pacmpl') ?? null;
   }
-
-  // 2. Exact abbreviation match (with optional year/ACM/IEEE prefix, e.g. "ICLR 2026", "IEEE S&P").
-  const strippedAbbr = lower
-    .replace(/\b(?:19|20)\d{2}\b/g, '')
-    .replace(/'\d{2}\b/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const exactAbbr = EXACT_ABBR_MAP.get(lower) ?? EXACT_ABBR_MAP.get(strippedAbbr);
-  if (exactAbbr) return exactAbbr;
-
-  // 3. Full-name phrase match (longest first, respects non-main-conference trailing guards).
-  for (const matcher of FULL_NAME_PHRASE_MATCHERS) {
-    if (matchesWithGuard(matcher, lower)) {
-      return matcher.match;
-    }
+  if (!raw || UMBRELLA_VENUE_PATTERN.test(raw) ||
+      /^(?:arxiv|biorxiv|medrxiv|corr|ssrn|preprint|chemrxiv)\b/i.test(raw)) return null;
+  const series = venueSeries(raw, kind);
+  if (series === null) return null;
+  if (series) return series.ccfName ? typedNames.get((series.kind === 'journal' ? 'j:' : 'c:') + series.ccfName) ?? null : null;
+  const direct = exactNames.get(raw);
+  if (direct) return direct; // Includes workshops listed in their own right.
+  if (isNonMainVenue(raw)) return null;
+  const volume = proceedings(raw);
+  if (volume) return isMainTrack(volume.track) ? abbreviations.get(volume.code.toLowerCase()) ?? null : null;
+  const clean = raw.replace(/\b(?:19|20)\d{2}\b|['’]\d{2}\b/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^proceedings of (?:the )?(?:\d+(?:st|nd|rd|th) )?(?=[a-z][a-z0-9&/+.-]{1,15}$)/, '');
+  const short = abbreviations.get(clean) ?? exactNames.get(clean);
+  if (short) return short;
+  const title = clean.replace(/\s*\([a-z&/\d '’-]{2,28}\)\s*$/, '').trim();
+  const matched = exactNames.get(title) ?? normalizedNames.get(normalizeVenue(title));
+  if (matched) return matched;
+  // Strip publisher prefixes only. A word embedded in an unrelated venue
+  // (e.g. GROUP in "Special Interest Group") is never an acronym match.
+  const withoutPublisher = title.replace(/^(?:(?:ieee|acm|cvf)[/\s]+)+/, '');
+  if (withoutPublisher !== title) {
+    return exactNames.get(withoutPublisher) ?? abbreviations.get(withoutPublisher) ??
+      normalizedNames.get(normalizeVenue(withoutPublisher)) ?? null;
   }
-  if (normalized) {
-    for (const matcher of FULL_NAME_PHRASE_MATCHERS) {
-      if (matchesWithGuard(matcher, normalized)) {
-        return matcher.match;
-      }
-    }
-  }
-
-  // 4. Explicit parenthetical or standalone unambiguous acronym (length >= 3).
-  for (const matcher of ACRONYM_PHRASE_MATCHERS) {
-    if (matchesWithGuard(matcher, raw)) {
-      return matcher.match;
-    }
-  }
-
-  // 5. Strict 2-letter acronyms only when explicitly tagged (e.g., "(SC)", "IEEE S&P", "USENIX ...").
-  const parenAcronym = raw.match(/\(([A-Za-z&]{2,6})(?:\s*'?\d{2,4})?\)\s*$/);
-  if (parenAcronym) {
-    const token = parenAcronym[1].toLowerCase();
-    const match = EXACT_ABBR_MAP.get(token);
-    if (match && !['cc', 'pr', 'ai', 'ir', 'is', 'ms', 're'].includes(token)) {
-      return match;
-    }
-  }
-
   return null;
 }
 

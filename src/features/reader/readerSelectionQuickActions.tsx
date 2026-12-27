@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { findTermOccurrences, type BuddyIndex } from './buddyIndex';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useLocaleText } from '../../i18n/uiLanguage';
@@ -137,6 +138,8 @@ export interface SelectionQuickActionsProps {
   onAddSelectionToNote: () => void;
   onMarkSelection?: (kind: 'highlight' | 'underline', color: string) => void;
   onTranslateSelectedExcerpt: () => void;
+  buddyIndex?: BuddyIndex;
+  onJumpToTerm?: (attachment: import('../../types/reader').DocumentChatAttachment) => void;
   onLocateInBuddy?: () => void;
   onClearSelectedExcerpt: () => void;
 }
@@ -159,11 +162,18 @@ export function SelectionQuickActions({
   onAddSelectionToNote,
   onMarkSelection,
   onTranslateSelectedExcerpt,
+  buddyIndex,
+  onJumpToTerm,
   onLocateInBuddy,
   onClearSelectedExcerpt,
 }: SelectionQuickActionsProps) {
   const l = useLocaleText();
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [showTerm, setShowTerm] = useState(false);
+  const term = selectedExcerpt?.text.trim() ?? '';
+  useEffect(() => setShowTerm(false), [selectedExcerpt]);
+  const occurrences = useMemo(() => showTerm && buddyIndex ? findTermOccurrences(buddyIndex, term) : [],
+    [buddyIndex, showTerm, term]);
   const [popoverSize, setPopoverSize] = useState({
     width: FALLBACK_POPOVER_WIDTH,
     height: FALLBACK_POPOVER_HEIGHT,
@@ -369,6 +379,23 @@ export function SelectionQuickActions({
           </div>
         ) : null}
 
+        {showTerm ? (
+          <div className="pq-term-sources">
+            {occurrences.length ? occurrences.map((item, i) => (
+              <button key={i} type="button" onClick={() => {
+                onClearSelectedExcerpt();
+                onJumpToTerm?.({
+                  id: 'term-' + item.page, kind: 'quote', mimeType: 'text/plain', name: term,
+                  pdfLocation: { pageNumber: item.page }, textContent: item.quote, size: item.quote.length,
+                });
+              }}>
+                <strong>{'p.' + item.page} · {i === 0 ? l('首次出现', 'First mention') :
+                  item.definition ? l('可能的定义', 'Possible definition') : l('相关原文', 'Mention')}</strong>
+                <span>{item.quote}</span>
+              </button>
+            )) : <p>{l('没有找到完全匹配的原文', 'No exact matches found')}</p>}
+          </div>
+        ) : null}
         {onMarkSelection && selectedExcerpt.pdfLocation?.bbox ? (
           <div className="mt-2 flex items-center gap-1.5 border-t border-[var(--pq-border-subtle)] pt-2">
             <span className="mr-0.5 text-pq-xs text-[var(--pq-text-faint)]">
@@ -398,7 +425,12 @@ export function SelectionQuickActions({
           </div>
         ) : null}
 
-        <div className="mt-2 flex items-center gap-1.5 border-t border-[var(--pq-border-subtle)] pt-2">
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[var(--pq-border-subtle)] pt-2">
+          {onJumpToTerm && buddyIndex && term.length > 0 && term.length <= 100 && (
+            <button type="button" className="pq-button h-7 px-2 text-pq-sm" aria-expanded={showTerm}
+              title={l('在本地查找术语首次出现和定义', 'Find first use and definitions locally')}
+              onClick={() => setShowTerm(v => !v)}>{l('溯源', 'Trace')}</button>
+          )}
           <button
             type="button"
             onClick={onAppendSelectedExcerptToQa}

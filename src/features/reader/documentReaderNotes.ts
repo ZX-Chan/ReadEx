@@ -123,6 +123,14 @@ export function sortReaderNotes(notes: Note[]): Note[] {
   return [...notes].sort((left, right) => right.updatedAt - left.updatedAt);
 }
 
+export function findPaperReadingNote(notes: Note[], workspaceId: string, itemKey: string) {
+  const direct = notes.filter(note => !note.deletedAt && note.paperId &&
+    (note.paperId === workspaceId || note.paperId === itemKey));
+  return direct.find(note => /精读笔记|reading note/i.test(note.title)) ??
+    direct.find(note => note.tags.includes('Buddy') || (note.type === 'ai-chat' && note.aiChatMessageIds.length > 0)) ??
+    null;
+}
+
 export function resolveReaderNoteAnchorTarget(
   notes: Note[],
   activeNoteId: string | null,

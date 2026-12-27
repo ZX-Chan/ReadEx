@@ -65,6 +65,23 @@ test('libraryDatabaseStore supports fulltext FTS5/CJK search, save preservation,
       savedViews: [{ id: 'v1', name: 'CCF A' }],
     });
 
+    // References belong to the DOI. A delayed reply cannot restore the old
+    // references after the DOI or paper has changed.
+    const record = library.papers[0];
+    const firstDoi = '10.1234/example';
+    Object.assign(record,{doi:firstDoi});
+    store.save(library);
+    const refs = [{title:'An earlier related study', doi:'10.1234/cited'}];
+    store.saveReferences('p1',refs,firstDoi);
+    Object.assign(record,{doi:'https://doi.org/10.1234/EXAMPLE',userNote:'edited'});
+    store.save(library);
+    assert.equal(store.loadReferences('p1').length,1);
+    Object.assign(record,{doi:'10.1234/replacement'});
+    store.save(library);
+    assert.throws(()=>store.saveReferences('p1',refs,firstDoi),/METADATA_CHANGED/);
+    assert.deepEqual(store.loadReferences('p1'),[]);
+    assert.deepEqual(store.listIndexedPaperIds().sort(), ['p1','p2']);
+
     // Deleting a paper from the library automatically prunes its fulltext entry on save
     store.save({ ...library, papers: [library.papers[0]] });
     assert.deepEqual(store.listIndexedPaperIds(), ['p1']);

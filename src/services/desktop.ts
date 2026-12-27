@@ -1,5 +1,5 @@
 import { invoke } from '../platform/electron/core';
-import type { PdfSource } from '../types/reader';
+import type { PdfSource, QaModelPreset, ModelReasoningEffort } from '../types/reader';
 
 export interface AppDefaultPaths {
   executableDir: string;
@@ -336,6 +336,16 @@ export interface DetectedLocalCliTool {
   kind: 'agy' | 'claude' | 'codex' | 'pi' | 'opencode' | 'hermes';
   available: boolean;
   path: string;
+}
+
+/** No keys, paper content or draft text are part of a prewarm request. */
+export async function prewarmReaderCli(preset: QaModelPreset, reasoningEffort: ModelReasoningEffort) {
+  if (preset.apiMode !== 'local_cli' || preset.cliPath?.trim() ||
+      (preset.cliKind !== 'codex' && preset.cliKind !== 'agy')) return;
+  const { apiMode, cliKind, model, reasoningMode, reasoningMeta } = preset;
+  await invoke<void>('prewarm_reader_cli', {
+    options: { apiMode, cliKind, model, reasoningMode, reasoningMeta, reasoningEffort },
+  }).catch(() => { /* A cold start remains available on submit. */ });
 }
 
 export async function detectLocalCliTools(): Promise<DetectedLocalCliTool[]> {

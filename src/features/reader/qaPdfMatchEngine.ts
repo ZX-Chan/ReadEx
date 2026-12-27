@@ -116,7 +116,8 @@ export function injectQaSourceAnchorLinks(content: string): string {
       if (!Number.isFinite(pageNumber) || pageNumber < 1 || !quote) {
         return '';
       }
-      const encoded = encodeURIComponent(quote.slice(0, 120));
+      // Encode parentheses so a formula in a quote cannot close the Markdown link.
+      const encoded = encodeURIComponent(quote).replace(/\(/g, '%28').replace(/\)/g, '%29');
       return ` [p.${pageNumber}](#pq-src-${pageNumber}-${encoded})`;
     },
   );

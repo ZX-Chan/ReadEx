@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react
 import { Minimize2 } from 'lucide-react';
 import BlockViewer from '../blocks/BlockViewer';
 import PdfViewer from '../pdf/PdfViewer';
+import type { PdfPageJump } from '../pdf/pdfReferenceIndex';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import { ReaderWorkspaceOverview } from './readerWorkspaceOverview';
@@ -42,6 +43,7 @@ import type {
 
 interface ReaderWorkspaceProps {
   active: boolean;
+  visible: boolean;
   currentDocument: ReaderWorkspaceDocument;
   selectedSectionTitle: string;
   currentPdfName: string;
@@ -92,6 +94,17 @@ interface ReaderWorkspaceProps {
   onClearAiPinnedTarget?: () => void;
   onJumpBackToBuddy?: (messageId?: string, sessionId?: string) => void;
   currentPdfPage?: number;
+  buddyControls: import('./useBuddyReading').BuddyControls;
+  buddyIndex?: import('./buddyIndex').BuddyIndex;
+  onReadingPosition: (position: import('./buddyContext').ReadingPosition) => void;
+  cropRequested: boolean;
+  onCropRequestedChange: (enabled: boolean) => void;
+  onPdfCrop: (attachment: DocumentChatAttachment, origin?: 'reference') => void;
+  readerLens: string;
+  onReaderLensChange?: (nextLens: string) => void;
+  onLoadPdfText: () => Promise<string>;
+  onPinAssistantMessageToPdf?: (message: DocumentChatMessage, distill?: boolean) => void;
+  pinningMessageId?: string | null;
   activePinnedAnchorKey?: string | null;
   activePinnedMessageId?: string | null;
   buddyLocateSignal?: { messageId: string; anchorKey?: string; nonce: number } | null;
@@ -105,7 +118,7 @@ interface ReaderWorkspaceProps {
   enablePdfReadingHeatmap: boolean;
   softPageShadow: boolean;
   invertPdfInDarkMode?: boolean;
-  jumpToPageSignal?: { pageIndex: number; nonce: number } | null;
+  jumpToPageSignal?: PdfPageJump | null;
   compactReading: boolean;
   showBlockMeta: boolean;
   hidePageDecorationsInBlockView: boolean;
@@ -195,7 +208,11 @@ interface ReaderWorkspaceProps {
   showLibraryToggle?: boolean;
 }
 
-function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean; headerCollapsed: boolean }) {
+function ReadingStage(props: ReaderWorkspaceProps & {
+  immersiveReading: boolean;
+  headerCollapsed: boolean;
+  historyHost: HTMLDivElement | null;
+}) {
   const l = useLocaleText();
   const {
     blocks,
@@ -386,6 +403,12 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
                 source={pdfSource}
                 pdfData={pdfData}
                 scrollPosition={pdfScrollPosition}
+                historyHost={props.historyHost}
+                readingPage={props.currentPdfPage}
+                navigationPosition={props.buddyControls.viewport}
+                navigationIndex={props.buddyIndex}
+                onChooseSections={props.buddyControls.chooseSections}
+                navigationId={currentDocument.workspaceId}
                 readingHeatmap={pdfReadingHeatmap}
                 currentPdfName={currentPdfName}
                 defaultSaveDirectory={pdfAnnotationSaveDirectory}
@@ -409,6 +432,7 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
                 highlightScrollSignal={pdfHighlightSignal}
                 smoothScroll={smoothScroll}
                 active={active}
+                visible={props.visible}
                 enableReadingHeatmap={enablePdfReadingHeatmap}
                 softPageShadow={softPageShadow}
                 invertPdfInDarkMode={invertPdfInDarkMode}
@@ -424,6 +448,10 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
                 onAnnotationDelete={onDeleteAnnotation}
                 onTextSelect={handlePdfTextSelect}
                 onScrollPositionChange={onPdfScrollPositionChange}
+                onReadingPosition={props.onReadingPosition}
+                cropRequested={props.cropRequested}
+                onCropRequestedChange={props.onCropRequestedChange}
+                onPdfCrop={props.onPdfCrop}
                 onReadingHeatmapChange={onPdfReadingHeatmapChange}
                 onSaveSuccess={onPdfAnnotationSaveSuccess}
               />
@@ -492,6 +520,8 @@ function ReadingStage(props: ReaderWorkspaceProps & { immersiveReading: boolean;
         onMarkSelection={onMarkSelection}
         onTranslateSelectedExcerpt={onTranslateSelectedExcerpt}
         onLocateInBuddy={onLocateSelectionInBuddy}
+        buddyIndex={props.buddyIndex}
+        onJumpToTerm={props.onQuoteAttachmentClick}
         onClearSelectedExcerpt={onClearSelectedExcerpt}
       />
     </div>
@@ -529,6 +559,7 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
   const sourceLabel =
     formatReaderDocumentSource(l, currentDocument, selectedSectionTitle);
   const [immersiveReading, setImmersiveReading] = useState(false);
+  const [historyHost, setHistoryHost] = useState<HTMLDivElement | null>(null);
   const [headerCollapsed, setHeaderCollapsed] = useState(() =>
     loadStoredBoolean(WORKSPACE_HEADER_COLLAPSED_STORAGE_KEY, false),
   );
@@ -578,6 +609,14 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
     onQuoteAttachmentClick: props.onQuoteAttachmentClick,
     onClearAiPinnedTarget: props.onClearAiPinnedTarget,
     currentPdfPage: props.currentPdfPage,
+    buddyControls: props.buddyControls,
+    documentWorkspaceId: currentDocument.workspaceId,
+    documentTitle: currentDocument.title,
+    readerLens: props.readerLens,
+    onReaderLensChange: props.onReaderLensChange,
+    onLoadPdfText: props.onLoadPdfText,
+    onPinAssistantMessageToPdf: props.onPinAssistantMessageToPdf,
+    pinningMessageId: props.pinningMessageId,
     activePinnedAnchorKey: props.activePinnedAnchorKey,
     activePinnedMessageId: props.activePinnedMessageId,
     buddyLocateSignal: props.buddyLocateSignal,
@@ -672,6 +711,7 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
           {...props}
           immersiveReading={immersiveReading}
           headerCollapsed={headerCollapsed}
+          historyHost={historyHost}
         />
       )}
 
@@ -698,12 +738,14 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
 
       {!immersiveReading ? (
         <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-4 py-1.5 text-pq-xs text-[var(--pq-text-faint)] sm:px-5">
-          <div className="min-w-0 truncate">
-            {loading || translating ? statusMessage || l('正在处理中...', 'Processing...') : statusMessage}
+          <div ref={setHistoryHost} className="-my-1 shrink-0 empty:hidden" />
+          <div className="min-w-0 flex-1 truncate">
+            {loading || translating ? statusMessage || l('正在处理中...', 'Processing...') :
+              statusMessage || props.buddyControls.preview?.reading.heading || l('选中文本可翻译、溯源或提问', 'Select text to translate, trace a term or ask Buddy')}
           </div>
-          <div className="hidden shrink-0 items-center gap-4 lg:flex text-[var(--pq-text-faint)]">
+          <div className="hidden min-w-0 items-center gap-4 overflow-hidden whitespace-nowrap lg:flex text-[var(--pq-text-faint)]">
             <span>{activeBlockSummary}</span>
-            <span>{l('点击 [p.N] 双向定位 · Esc 清除', 'Click [p.N] to link · Esc to clear')}</span>
+            <span>{l('Alt + 拖动框选', 'Alt + drag to capture')}</span>
             <span>Ctrl + {l('滚轮缩放', 'Scroll to zoom')}</span>
           </div>
         </footer>

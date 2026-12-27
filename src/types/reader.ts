@@ -19,6 +19,8 @@ export interface PdfScrollPosition {
   top: number;
   left: number;
   page: number;
+  /** Centered page for display. The top anchor above preserves exact scroll offsets. */
+  readingPage?: number;
   pageOffsetTop: number;
   pageOffsetRatio?: number;
   pageHeight?: number;
@@ -194,6 +196,7 @@ export interface OpenAICompatibleTestResult {
   model: string;
   responseModel?: string;
   latencyMs: number;
+  firstTokenMs?: number;
   message: string;
 }
 
@@ -452,9 +455,45 @@ export type DocumentChatQaContextState =
   | "empty"
   | "failed";
 
+export type BuddyScope = "auto" | "passage" | "page" | "section" | "sections" | "full" | "attachments";
+
+/** Inclusive start and exclusive end in the tab-local PDF text index. */
+export interface BuddySectionRange {
+  title: string;
+  startPage: number;
+  start: number;
+  endPage: number;
+  end: number;
+}
+
+export interface BuddyReadingContext {
+  scope: BuddyScope;
+  passageNumber?: number;
+  sections?: BuddySectionRange[];
+  page: number;
+  offset: number;
+  heading?: string;
+  pages: number[];
+  source: "viewport" | "previous" | "explicit" | "attachment" | "pinned";
+  paperTokens: number;
+  historyTokens: number;
+  estimatedInput: number;
+  imageCount: number;
+  truncated: boolean;
+}
+
+export interface ChatTokenUsage {
+  input?: number;
+  output?: number;
+  cached?: number;
+}
+
 export interface DocumentChatQaContext {
   origin: DocumentChatQaContextOrigin;
   retrievalState: DocumentChatQaContextState;
+  reading?: BuddyReadingContext;
+  usage?: ChatTokenUsage;
+  timing?: { firstTokenMs: number; durationMs?: number };
   retrievedChunkCount?: number;
   indexedChunkCount?: number;
   totalChunkCount?: number;
@@ -562,6 +601,9 @@ export interface OpenAICompatibleSummaryOptions {
 }
 
 export interface OpenAICompatibleQaOptions {
+  purpose?: 'library-search' | 'margin-note' | 'matrix' | 'related-work';
+  conversationId?: string;
+  prewarmCli?: boolean;
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -670,6 +712,7 @@ export type LibraryColumnKey =
   | `custom:${string}`;
 
 export interface BuddyLensPrompts {
+  brief: string;
   reviewer: string;
   reproduce: string;
   'related-work': string;
@@ -750,6 +793,7 @@ export interface ReaderSettings {
   translationTargetLanguage: string;
   translationDisplayMode: TranslationDisplayMode;
   qaActivePresetId: string;
+  prewarmReaderCli: boolean;
 }
 
 export interface ReaderSecrets {

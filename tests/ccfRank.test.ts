@@ -8,8 +8,13 @@ test('CCF 2026 7th edition key upgrades and downgrades are accurate', () => {
   assert.equal(lookupCcfRank('Proceedings of the Thirty-Fourth International Joint Conference on Artificial Intelligence')?.tier, 'B');
   assert.equal(lookupCcfRank('Proceedings of the 61st ACM/IEEE Design Automation Conference')?.tier, 'A');
   assert.equal(lookupCcfRank('CAV')?.tier, 'A');
+  assert.equal(lookupCcfRank('Proceedings of CAV 2025')?.tier, 'A');
+  assert.equal(lookupCcfRank('Proceedings of the 37th CAV 2025')?.tier, 'A');
+  assert.equal(lookupCcfRank('Proceedings of CAV Workshop 2025'), null);
+  assert.equal(lookupCcfRank('Proceedings of FSE 2025'), null);
   assert.equal(lookupCcfRank('ISSTA')?.tier, 'A');
-  assert.equal(lookupCcfRank('FSE')?.tier, 'A');
+  assert.equal(lookupCcfRank('FSE'), null);
+  assert.equal(lookupCcfRank('ACM FSE')?.tier, 'A');
   assert.equal(lookupCcfRank('ACM Transactions on Design Automation of Electronic Systems')?.tier, 'B');
   assert.equal(lookupCcfRank('Pattern Recognition')?.tier, 'B');
   assert.equal(lookupCcfRank('IEEE Transactions on Mobile Computing')?.tier, 'A');

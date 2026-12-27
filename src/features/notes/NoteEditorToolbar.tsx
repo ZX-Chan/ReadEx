@@ -6,6 +6,8 @@ import { useEditorState } from '@tiptap/react';
 import {
   Bold,
   ChevronDown,
+  ChevronUp,
+  Ellipsis,
   Code,
   Code2,
   FileText,
@@ -41,6 +43,8 @@ import {
   type NoteTemplate,
 } from './noteEditorUtils';
 
+import { useLocaleText } from '../../i18n/uiLanguage';
+
 const TOOLBAR_TEXT = {
   editorLoading: 'Loading editor...',
   linkPrompt: '\u8f93\u5165\u94fe\u63a5\u5730\u5740',
@@ -68,6 +72,7 @@ function getFloatingMenuPosition(anchor: HTMLElement, width: number, height: num
 }
 
 interface ToolbarButtonProps {
+  primary?: boolean;
   active?: boolean;
   buttonRef?: React.Ref<HTMLButtonElement>;
   disabled?: boolean;
@@ -76,10 +81,13 @@ interface ToolbarButtonProps {
   children: React.ReactNode;
 }
 
-function ToolbarButton({ active, buttonRef, disabled, title, onClick, children }: ToolbarButtonProps) {
+function ToolbarButton({ primary, active, buttonRef, disabled, title, onClick, children }: ToolbarButtonProps) {
   return (
     <button
       ref={buttonRef}
+      data-primary-tool={primary || undefined}
+      aria-label={title}
+      aria-pressed={active}
       type="button"
       title={title}
       disabled={disabled}
@@ -165,7 +173,9 @@ const HIGHLIGHT_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
   { label: '杏橙', value: '#fed7aa' },
 ];
 
-export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
+export function NoteEditorToolbar({ editor, compact = false }: { editor: Editor | null; compact?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const l = useLocaleText();
   const [tableOpen, setTableOpen] = useState(false);
   const [tableSize, setTableSize] = useState({ rows: 3, cols: 3 });
   const [tableMenuPosition, setTableMenuPosition] = useState<{ left: number; top: number } | null>(null);
@@ -311,46 +321,47 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
   };
 
   return (
-    <div ref={toolbarRef} className="relative flex min-h-10 flex-wrap items-center gap-1 border-b border-[var(--pq-border)] bg-[var(--pq-surface)] px-3 py-1.5">
-      <ToolbarButton title="Undo" disabled={!editorState.canUndo} onClick={() => chain().undo().run()}>
+    <div ref={toolbarRef} data-compact-toolbar={compact && !expanded || undefined}
+      className="relative flex min-h-10 flex-wrap items-center gap-x-0.5 gap-y-1 border-b border-[var(--pq-border)] bg-[var(--pq-surface)] px-3 py-1.5">
+      <ToolbarButton primary title={l('撤销', 'Undo')} disabled={!editorState.canUndo} onClick={() => chain().undo().run()}>
         <Undo2 className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Redo" disabled={!editorState.canRedo} onClick={() => chain().redo().run()}>
+      <ToolbarButton primary title={l('重做', 'Redo')} disabled={!editorState.canRedo} onClick={() => chain().redo().run()}>
         <Redo2 className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
       <Divider />
-      <ToolbarButton title="Paragraph" active={editorState.isParagraph} onClick={() => chain().setParagraph().run()}>
+      <ToolbarButton title={l('正文', 'Paragraph')} active={editorState.isParagraph} onClick={() => chain().setParagraph().run()}>
         <Pilcrow className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Heading 1" active={editorState.isHeading1} onClick={() => chain().toggleHeading({ level: 1 }).run()}>
+      <ToolbarButton title={l('一级标题', 'Heading 1')} active={editorState.isHeading1} onClick={() => chain().toggleHeading({ level: 1 }).run()}>
         <Heading1 className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Heading 2" active={editorState.isHeading2} onClick={() => chain().toggleHeading({ level: 2 }).run()}>
+      <ToolbarButton primary title={l('二级标题', 'Heading 2')} active={editorState.isHeading2} onClick={() => chain().toggleHeading({ level: 2 }).run()}>
         <Heading2 className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Heading 3" active={editorState.isHeading3} onClick={() => chain().toggleHeading({ level: 3 }).run()}>
+      <ToolbarButton title={l('三级标题', 'Heading 3')} active={editorState.isHeading3} onClick={() => chain().toggleHeading({ level: 3 }).run()}>
         <Heading3 className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
       <Divider />
-      <ToolbarButton title="Bold" active={editorState.isBold} onClick={() => chain().toggleBold().run()}>
+      <ToolbarButton primary title={l('加粗', 'Bold')} active={editorState.isBold} onClick={() => chain().toggleBold().run()}>
         <Bold className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Italic" active={editorState.isItalic} onClick={() => chain().toggleItalic().run()}>
+      <ToolbarButton primary title={l('斜体', 'Italic')} active={editorState.isItalic} onClick={() => chain().toggleItalic().run()}>
         <Italic className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Underline" active={editorState.isUnderline} onClick={() => chain().toggleUnderline().run()}>
+      <ToolbarButton title={l('下划线', 'Underline')} active={editorState.isUnderline} onClick={() => chain().toggleUnderline().run()}>
         <Underline className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Strike" active={editorState.isStrike} onClick={() => chain().toggleStrike().run()}>
+      <ToolbarButton title={l('删除线', 'Strike')} active={editorState.isStrike} onClick={() => chain().toggleStrike().run()}>
         <Strikethrough className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Inline code" active={editorState.isInlineCode} onClick={() => chain().toggleCode().run()}>
+      <ToolbarButton title={l('行内代码', 'Inline code')} active={editorState.isInlineCode} onClick={() => chain().toggleCode().run()}>
         <Code className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
       <button
         type="button"
-        title="文字颜色"
-        aria-label="文字颜色"
+        title={l('文字颜色', 'Text colour')}
+        aria-label={l('文字颜色', 'Text colour')}
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
@@ -374,8 +385,9 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
       </button>
       <button
         type="button"
-        title="高亮背景色"
-        aria-label="高亮背景色"
+        data-primary-tool
+        title={l('高亮背景色', 'Highlight')}
+        aria-label={l('高亮背景色', 'Highlight')}
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
@@ -398,32 +410,32 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
         />
       </button>
       <ToolbarButton
-        title="清除格式"
+        title={l('清除格式', 'Clear formatting')}
         onClick={() => chain().unsetAllMarks().run()}
       >
         <RemoveFormatting className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
       <Divider />
-      <ToolbarButton title="Bullet list" active={editorState.isBulletList} onClick={() => chain().toggleBulletList().run()}>
+      <ToolbarButton primary title={l('无序列表', 'Bullet list')} active={editorState.isBulletList} onClick={() => chain().toggleBulletList().run()}>
         <List className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Ordered list" active={editorState.isOrderedList} onClick={() => chain().toggleOrderedList().run()}>
+      <ToolbarButton title={l('有序列表', 'Ordered list')} active={editorState.isOrderedList} onClick={() => chain().toggleOrderedList().run()}>
         <ListOrdered className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Task list" active={editorState.isTaskList} onClick={() => chain().toggleTaskList().run()}>
+      <ToolbarButton primary title={l('任务列表', 'Task list')} active={editorState.isTaskList} onClick={() => chain().toggleTaskList().run()}>
         <ListChecks className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Quote" active={editorState.isBlockquote} onClick={() => chain().toggleBlockquote().run()}>
+      <ToolbarButton primary title={l('引用', 'Quote')} active={editorState.isBlockquote} onClick={() => chain().toggleBlockquote().run()}>
         <Quote className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Code block" active={editorState.isCodeBlock} onClick={() => chain().toggleCodeBlock().run()}>
+      <ToolbarButton title={l('代码块', 'Code block')} active={editorState.isCodeBlock} onClick={() => chain().toggleCodeBlock().run()}>
         <Code2 className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="分割线" onClick={() => chain().setHorizontalRule().run()}>
+      <ToolbarButton title={l('分割线', 'Divider')} onClick={() => chain().setHorizontalRule().run()}>
         <Minus className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
       <Divider />
-      <ToolbarButton title="Component" onClick={insertComponentBlock}>
+      <ToolbarButton title={l('插入组件', 'Component')} onClick={insertComponentBlock}>
         <FileText className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
       <div className="relative">
@@ -437,10 +449,10 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
             setTableOpen(false);
             setTemplateOpen((open) => !open);
           }}
-          title="Templates"
+          title={l('模板', 'Templates')}
         >
           <FileText className="h-3.5 w-3.5" strokeWidth={1.8} />
-          <span>Template</span>
+          <span>{l('模板', 'Template')}</span>
           <ChevronDown className="h-3 w-3" strokeWidth={1.8} />
         </button>
         {templateOpen ? (
@@ -467,7 +479,7 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
       <div className="relative">
         <ToolbarButton
           buttonRef={tableButtonRef}
-          title="Table"
+          title={l('表格', 'Table')}
           active={tableOpen}
           onClick={toggleTableMenu}
         >
@@ -513,15 +525,29 @@ export function NoteEditorToolbar({ editor }: { editor: Editor | null }) {
           document.body,
         ) : null}
       </div>
-      <ToolbarButton title="Math" onClick={() => openInputMenu('math')}>
+      <ToolbarButton primary title={l('公式', 'Math')} onClick={() => openInputMenu('math')}>
         <Sigma className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Link" active={editorState.isLink} onClick={() => openInputMenu('link')}>
+      <ToolbarButton primary title={l('链接', 'Link')} active={editorState.isLink} onClick={() => openInputMenu('link')}>
         <Link2 className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
-      <ToolbarButton title="Image" onClick={() => openInputMenu('image')}>
+      <ToolbarButton title={l('图片', 'Image')} onClick={() => openInputMenu('image')}>
         <ImageIcon className="h-3.5 w-3.5" strokeWidth={1.8} />
       </ToolbarButton>
+      {compact && (
+        <button type="button" className="pq-icon-button ml-auto h-7 w-7" data-primary-tool
+          data-note-more-tools aria-expanded={expanded}
+          title={expanded ? l('收起格式工具', 'Fewer formatting tools') : l('更多格式工具', 'More formatting tools')}
+          onClick={() => {
+            setTemplateOpen(false);
+            setTableOpen(false);
+            setColorMenu(null);
+            setInputMenu(null);
+            setExpanded(value => !value);
+          }}>
+          {expanded ? <ChevronUp size={15} /> : <Ellipsis size={16} />}
+        </button>
+      )}
       <input
         ref={imageInputRef}
         type="file"

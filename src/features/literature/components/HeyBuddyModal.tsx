@@ -4,15 +4,19 @@ import { BookOpenText, LocateFixed, Sparkles, X } from 'lucide-react';
 import { emitOpenPreferences } from '../../../app/appEvents';
 import { ModelPresetPicker } from '../../../components/ModelPresetPicker';
 import { useLocaleText } from '../../../i18n/uiLanguage';
-import { loadPdfBinary } from '../../../services/desktop';
-import { listLibraryPapers } from '../../../services/library';
+import { loadPdfBinary, prewarmReaderCli } from '../../../services/desktop';
+import { listLibraryPapers, searchLibraryFulltext } from '../../../services/library';
+import { createHeyCatalog, heyPdfExcerpt } from '../heyCatalog';
+import { tokenPrefix } from '../../reader/buddyIndex';
 import { askDocumentOpenAICompatible } from '../../../services/qa';
 import { readReaderConfigFile, writeReaderConfigFile } from '../../../services/readerConfig';
 import { extractPdfTextByPdfJs } from '../../../services/summarySource';
 import type { LiteraturePaper } from '../../../types/library';
 import type { QaModelPreset, ReaderConfigFile, ReaderSecrets, ReaderSettings } from '../../../types/reader';
-import { ccfBadgeClassName, formatVenueShortName, lookupCcfRank } from '../../../utils/ccfRank';
-import { cn } from '../../../utils/cn';
+import { displayVenueName, lookupVenueRankings } from '../../../utils/venueRankings';
+import { lookupJournalRank } from '../../../utils/journalRank';
+import { useJournalRanks } from '../useJournalRanks';
+import { VenueBadges } from './VenueBadges';
 import { loadCustomFieldValues } from '../../../utils/customColumns';
 import {
   DEFAULT_HEY_SPOTLIGHT_PROMPT_EN,
@@ -30,6 +34,7 @@ import {
   SETTINGS_UPDATED_EVENT,
 } from '../../reader/readerShared';
 import { paperPdfPath } from '../literatureUi';
+import { HeySearchComposer } from './HeySearchComposer';
 
 interface HeyBuddyModalProps {
   open: boolean;
@@ -54,6 +59,9 @@ interface HeyTurn {
   role: 'user' | 'assistant';
   content: string;
   matchedPaperIds?: string[];
+  candidateCount?: number;
+  checkedCount?: number;
+  libraryCount?: number;
   reasons?: Record<string, string>;
   followUpQuestion?: string;
 }
@@ -107,11 +115,11 @@ async function resolveHeyModelPreset(preferredPresetId?: string): Promise<{
 function buildCompactCatalog(
   papers: LiteraturePaper[],
   customColumns: ReaderSettings['libraryCustomColumns'],
-): string {
+) {
   const customMap = loadCustomFieldValues();
   return papers
     .map((p) => {
-      const parts: string[] = [p.id, p.title];
+      const parts: string[] = [p.title];
       if (p.translatedTitle) parts.push(`zh:${p.translatedTitle}`);
       const authorStr = (p.authors ?? [])
         .slice(0, 2)
@@ -119,7 +127,11 @@ function buildCompactCatalog(
         .join(', ');
       if (authorStr) parts.push(`by:${authorStr}`);
       if (p.year) parts.push(String(p.year));
-      if (p.publication) parts.push(p.publication.slice(0, 32));
+      if (p.publication) {
+        const venue = lookupVenueRankings(p.publication, p);
+        const name = displayVenueName(venue.shortName, 'zh-CN');
+        parts.push((name === venue.shortName ? name : name + ' ' + venue.shortName).slice(0, 40));
+      }
       const tagStr = (p.tags ?? []).map((t) => t.name).join('/');
       if (tagStr) parts.push(`tags:${tagStr}`);
       const pFields = customMap[p.id];
@@ -136,9 +148,8 @@ function buildCompactCatalog(
       } else if (p.aiSummary) {
         parts.push(`sum:${p.aiSummary.replace(/\s+/g, ' ').slice(0, 100)}`);
       }
-      return parts.join(' | ');
-    })
-    .join('\n');
+      return { id: p.id, text: parts.join(' | ').replace(/\s+/g, ' ').trim() };
+    });
 }
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
@@ -210,32 +221,6 @@ function parseHeyDecision(raw: string, validIds: Set<string>): HeyDecision {
   return { status, answer, matchedPaperIds, reasons, needFullTextPaperIds, followUpQuestion };
 }
 
-function buildHeySystemPrompt(locale: 'zh-CN' | 'en-US', customPrompt?: string): string {
-  const langRule = locale === 'en-US' ? 'Respond in English inside JSON fields.' : 'JSON 里的说明文字用简洁自然的简体中文。';
-  const customBlock = customPrompt?.trim()
-    ? `\n\nAdditional user instructions (keep the exact JSON schema above):\n${customPrompt.trim()}`
-    : '';
-  return [
-    'You are ReadEx Buddy running inside the Library spotlight search (/hey).',
-    'You autonomously decide what context to inspect from the user’s local paper library to find papers or answer their question.',
-    langRule,
-    'Return ONLY a single JSON object (no markdown commentary outside JSON) with this exact schema:',
-    '{',
-    '  "status": "found" | "need_more_info" | "not_found",',
-    '  "answer": "1-2 concise sentences summarizing the result",',
-    '  "matchedPaperIds": ["exact paper id from catalog"],',
-    '  "reasons": { "paperId": "why it matches in <= 24 words" },',
-    '  "needFullTextPaperIds": ["up to 4 candidate paper ids whose PDF body text you want to read next if metadata/abstract is insufficient"],',
-    '  "followUpQuestion": "if not confident yet and full text was already checked (or no plausible candidates), ask 1 crisp clarifying question"',
-    '}',
-    'Rules:',
-    '- Only use paper IDs that exist verbatim in the provided catalog. Never invent papers or IDs.',
-    '- If the user asks about a detail likely buried inside a paper (datasets, equations, ablation, specific terms) and you have 1-4 plausible candidates not yet in FULL_TEXT_CONTEXT, put them in needFullTextPaperIds and leave matchedPaperIds empty so the host fetches their PDF text automatically.',
-    '- If you can answer confidently from the catalog (or FULL_TEXT_CONTEXT), set status="found" and fill matchedPaperIds + reasons.',
-    '- If truly unclear, ask one short targeted followUpQuestion so the user can narrow it down right here.',
-  ].join('\n') + customBlock;
-}
-
 export function HeyBuddyModal({
   open,
   initialQuery,
@@ -246,6 +231,7 @@ export function HeyBuddyModal({
 }: HeyBuddyModalProps) {
   const l = useLocaleText();
   const locale = l('zh-CN', 'en-US') as 'zh-CN' | 'en-US';
+  const journalIndex = useJournalRanks(open);
   const [turns, setTurns] = useState<HeyTurn[]>([]);
   const [input, setInput] = useState('');
   const [busyPhase, setBusyPhase] = useState<'idle' | 'scanning' | 'reading-pdf'>('idle');
@@ -262,10 +248,37 @@ export function HeyBuddyModal({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
   const inspectedFullTextRef = useRef<Map<string, string>>(new Map());
-  const catalogRef = useRef<{ papers: LiteraturePaper[]; json: string; validIds: Set<string> } | null>(null);
-  const selectedPresetIdRef = useRef('');
+  // Share a single in-flight library read when Enter follows a local lookup.
+  // Closing the dialog releases the local index. Never keep it in settings.
+  const catalogRef = useRef<Promise<{
+    papers: Map<string, LiteraturePaper>;
+    select: ReturnType<typeof createHeyCatalog>;
+  }> | null>(null);
+  const loadCatalog = useCallback(() => {
+    if (catalogRef.current) return catalogRef.current;
+    const result = listLibraryPapers({ limit: 5000, sortBy: 'updatedAt', sortDirection: 'desc' })
+      .then(rows => ({
+        papers: new Map(rows.map(p => [p.id, p])),
+        select: createHeyCatalog(buildCompactCatalog(rows, loadSettings().libraryCustomColumns)),
+      }));
+    catalogRef.current = result;
+    result.catch(() => { if (catalogRef.current === result) catalogRef.current = null; });
+    return result;
+  }, []);
+  const matchLocal = useCallback(async (query: string) => {
+    const { select, papers } = await loadCatalog();
+    return select.quickMatch(query).map(id => papers.get(id)).filter((p): p is LiteraturePaper => !!p);
+  }, [loadCatalog]);
   const sessionNonceRef = useRef(0);
+  const pending = useRef<AbortController>();
+  const resetPending = useCallback(() => {
+    sessionNonceRef.current += 1;
+    pending.current?.abort();
+    pending.current = undefined;
+  }, []);
+  const selectedPresetIdRef = useRef('');
   const lastAutoQueryRef = useRef('');
+  useEffect(() => resetPending, [resetPending]);
 
   useEffect(() => {
     const handleMove = (event: PointerEvent) => {
@@ -299,6 +312,25 @@ export function HeyBuddyModal({
     };
   }, []);
 
+  // A reply can grow the floating window after the user dragged it to an edge.
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!open || !card || !pos) return;
+    const contain = () => {
+      if (dragRef.current) return;
+      const x = Math.min(pos.x, Math.max(8, window.innerWidth - card.offsetWidth - 8));
+      const y = Math.min(pos.y, Math.max(8, window.innerHeight - card.offsetHeight - 8));
+      if (x !== pos.x || y !== pos.y) setPos({ x, y });
+    };
+    const observer = new ResizeObserver(contain);
+    observer.observe(card);
+    window.addEventListener('resize', contain);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', contain);
+    };
+  }, [open, pos]);
+
   const handleCardPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (
       event.button !== 0 ||
@@ -323,7 +355,7 @@ export function HeyBuddyModal({
       return undefined;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229) {
         onClose();
       }
     };
@@ -350,9 +382,11 @@ export function HeyBuddyModal({
   const runHeyQuery = useCallback(
     async (userText: string, priorTurns: HeyTurn[]) => {
       const trimmed = userText.trim();
-      if (!trimmed) return;
+      if (!trimmed || pending.current) return;
 
       const nonce = sessionNonceRef.current;
+      const controller = new AbortController();
+      pending.current = controller;
       const userTurn: HeyTurn = {
         id: `u-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
         role: 'user',
@@ -377,39 +411,44 @@ export function HeyBuddyModal({
         selectedPresetIdRef.current = preset.id;
         setSelectedPresetId(preset.id);
 
-        if (!catalogRef.current) {
-          const allPapers = await listLibraryPapers({ limit: 5000, sortBy: 'updatedAt', sortDirection: 'desc' });
-          if (sessionNonceRef.current !== nonce) return;
-          const map = new Map(allPapers.map((p) => [p.id, p]));
-          setPaperMap(map);
-          catalogRef.current = {
-            papers: allPapers,
-            json: buildCompactCatalog(allPapers, settings.libraryCustomColumns),
-            validIds: new Set(allPapers.map((p) => p.id)),
-          };
+        const catalog = await loadCatalog();
+        if (sessionNonceRef.current !== nonce) return;
+        setPaperMap(catalog.papers);
+        const previous = priorTurns[priorTurns.length - 1]?.matchedPaperIds ?? [];
+        const clues = priorTurns.filter(t => t.role === 'user').slice(-2).map(t => t.content);
+        const query = [trimmed, ...clues.reverse()].join(' ');
+        const bodyHits = trimmed.length >= 2 ? await searchLibraryFulltext(trimmed, 10) : [];
+        if (sessionNonceRef.current !== nonce) return;
+        const { validIds, text, total } = catalog.select(query, bodyHits, previous);
+        if (!validIds.size) {
+          setError(l('文库里还没有文献，请先导入 PDF。', 'Import a paper before searching the library.'));
+          return;
         }
-
-        const catalog = catalogRef.current;
-        const conversationText = nextTurns
-          .map((t) => `${t.role === 'user' ? 'User' : 'Buddy'}: ${t.content}${t.followUpQuestion ? ` (${t.followUpQuestion})` : ''}`)
+        const conversationText = nextTurns.slice(-5)
+          .map(t => (t.role === 'user' ? 'User: ' : 'Buddy: ') + (t === userTurn ? t.content :
+            tokenPrefix([t.content, t.followUpQuestion].filter(Boolean).join(' '), 180)))
           .join('\n');
 
-        const callModel = async (extraFullText: string) => {
+        const callModel = async (extraFullText: string, checked?: Set<string>) => {
+          // A PDF check needs only the candidates actually read, not another
+          // copy of the original catalog, abstracts and full-text matches.
+          const allowed = checked ?? validIds;
+          const lines = checked ? [...checked].map(id =>
+            id + ' | ' + tokenPrefix(catalog.papers.get(id)?.title ?? '', 70)).join('\n') : text;
           const contextDoc = [
-            `LIBRARY_CATALOG (${catalog.papers.length} papers, format: id | title | ...):\n${catalog.json}`,
-            extraFullText ? `\nFULL_TEXT_CONTEXT:\n${extraFullText}` : '',
-          ]
-            .filter(Boolean)
-            .join('\n');
-
+            'LIBRARY_CATALOG (' + allowed.size + ' candidates out of ' + total + ', id | title | ...):\n' + lines,
+            extraFullText ? '\nFULL_TEXT_CONTEXT (selected excerpts only):\n' + extraFullText : '',
+            checked ? 'Verification complete. Answer now. Return needFullTextPaperIds as [].' : '',
+          ].filter(Boolean).join('\n');
           let timeoutId = 0;
           const timeoutPromise = new Promise<never>((_, reject) => {
             timeoutId = window.setTimeout(() => {
+              controller.abort();
               reject(
                 new Error(
                   l(
-                    `模型响应超时（45s），可在「设置 → AI 模型 → /hey 检索」换更快的非思考模型。`,
-                    'Timed out after 45s. Try a faster model in Settings → AI Models → /hey Search.',
+                    `模型响应超时（45s），可在「设置 → AI 模型 → hey 检索」换更快的非思考模型。`,
+                    'Timed out after 45s. Try a faster model in Settings → AI Models → hey Search.',
                   ),
                 ),
               );
@@ -419,6 +458,10 @@ export function HeyBuddyModal({
           try {
             const raw = await Promise.race([
               askDocumentOpenAICompatible({
+                purpose: 'library-search',
+                customSystemPrompt: settings.buddyPrompts?.heySpotlight?.trim() ||
+                  (locale === 'en-US' ? DEFAULT_HEY_SPOTLIGHT_PROMPT_EN : DEFAULT_HEY_SPOTLIGHT_PROMPT_ZH),
+                prewarmCli: settings.prewarmReaderCli,
                 baseUrl: preset.baseUrl,
                 apiKey: preset.apiKey.trim(),
                 model: preset.model,
@@ -436,25 +479,26 @@ export function HeyBuddyModal({
                   {
                     id: `hey-msg-${Date.now()}`,
                     role: 'user',
-                    content: `${buildHeySystemPrompt(locale, loadSettings().buddyPrompts?.heySpotlight?.trim() || (locale === 'en-US' ? DEFAULT_HEY_SPOTLIGHT_PROMPT_EN : DEFAULT_HEY_SPOTLIGHT_PROMPT_ZH))}\n\nConversation:\n${conversationText}\n\nRespond ONLY with the JSON object.`,
+                    content: conversationText,
                     createdAt: Date.now(),
                   },
                 ],
-              }),
+              }, controller.signal),
               timeoutPromise,
             ]);
-            return parseHeyDecision(raw, catalog.validIds);
+            return parseHeyDecision(raw, allowed);
           } finally {
             window.clearTimeout(timeoutId);
           }
         };
 
-        const buildFullTextBundle = () => {
+        const buildFullTextBundle = (included = validIds) => {
           const chunks: string[] = [];
-          for (const [paperId, text] of inspectedFullTextRef.current.entries()) {
-            const paper = catalog.papers.find((p) => p.id === paperId);
+          for (const [paperId, text] of Array.from(inspectedFullTextRef.current.entries()).reverse()) {
+            if (!included.has(paperId) || chunks.length >= 4) continue;
+            const paper = catalog.papers.get(paperId);
             if (!paper) continue;
-            chunks.push(`[PAPER ${paperId}] ${paper.title}\n${text}`);
+            chunks.push(`[PAPER ${paperId}] ${tokenPrefix(paper.title, 90)}\n${text}`);
           }
           return chunks.join('\n\n---\n\n');
         };
@@ -463,34 +507,40 @@ export function HeyBuddyModal({
         if (sessionNonceRef.current !== nonce) return;
 
         // Autonomous second turn: Buddy requested PDF full-text of specific candidates.
-        const toFetch = decision.needFullTextPaperIds.filter(
+        const toFetch = [...new Set(decision.needFullTextPaperIds)].filter(
           (id) => !inspectedFullTextRef.current.has(id),
         );
+        const checked = new Set<string>();
         if (decision.matchedPaperIds.length === 0 && toFetch.length > 0) {
           setBusyPhase('reading-pdf');
           setReadingCount(toFetch.length);
-          let loadedAny = false;
           for (const paperId of toFetch) {
             if (sessionNonceRef.current !== nonce) return;
-            const paper = catalog.papers.find((p) => p.id === paperId);
+            const paper = catalog.papers.get(paperId);
             const path = paper ? paperPdfPath(paper, libraryStorageDir) : null;
             if (!path) continue;
             try {
               const bytes = await loadPdfBinary({ kind: 'local-path', path });
               if (bytes) {
-                const text = await extractPdfTextByPdfJs(bytes);
+                if (sessionNonceRef.current !== nonce) return;
+                const text = await extractPdfTextByPdfJs(bytes, { preserveLines: true });
+                if (sessionNonceRef.current !== nonce) return;
                 if (text.trim()) {
-                  inspectedFullTextRef.current.set(paperId, text.replace(/\s+/g, ' ').slice(0, 5500));
-                  loadedAny = true;
+                  const excerpt = heyPdfExcerpt(text, query);
+                  if (!excerpt.trim()) continue;
+                  const cache = inspectedFullTextRef.current;
+                  if (cache.size >= 8) cache.delete(cache.keys().next().value!);
+                  cache.set(paperId, excerpt);
+                  checked.add(paperId);
                 }
               }
             } catch {
               // Skip unreadable PDF silently
             }
           }
-          if (loadedAny && sessionNonceRef.current === nonce) {
+          if (checked.size && sessionNonceRef.current === nonce) {
             setBusyPhase('scanning');
-            decision = await callModel(buildFullTextBundle());
+            decision = await callModel(buildFullTextBundle(checked), checked);
           }
         }
 
@@ -504,6 +554,9 @@ export function HeyBuddyModal({
               ? l('找到了以下匹配文献：', 'Found matching papers:')
               : l('暂未定位到明确结果。', 'No confident match yet.')),
           matchedPaperIds: decision.matchedPaperIds,
+          candidateCount: validIds.size,
+          checkedCount: checked.size,
+          libraryCount: total,
           reasons: decision.reasons,
           followUpQuestion: decision.followUpQuestion,
         };
@@ -514,12 +567,13 @@ export function HeyBuddyModal({
         }
       } finally {
         if (sessionNonceRef.current === nonce) {
+          pending.current = undefined;
           setBusyPhase('idle');
           window.requestAnimationFrame(() => inputRef.current?.focus());
         }
       }
     },
-    [l, libraryStorageDir, locale],
+    [l, libraryStorageDir, loadCatalog, locale],
   );
 
   const syncPresetsFromConfig = useCallback(async () => {
@@ -586,14 +640,21 @@ export function HeyBuddyModal({
 
   useEffect(() => {
     if (!open) {
+      resetPending();
       lastAutoQueryRef.current = '';
+      dragRef.current = null;
+      setPaperMap(new Map());
+      setTurns([]);
+      inspectedFullTextRef.current.clear();
+      catalogRef.current = null;
+      setBusyPhase('idle');
       return;
     }
     void syncPresetsFromConfig();
     window.requestAnimationFrame(() => inputRef.current?.focus());
     const clean = initialQuery.trim();
     if (!clean) {
-      sessionNonceRef.current += 1;
+      resetPending();
       inspectedFullTextRef.current.clear();
       catalogRef.current = null;
       setTurns([]);
@@ -606,13 +667,21 @@ export function HeyBuddyModal({
       return;
     }
     lastAutoQueryRef.current = clean;
-    sessionNonceRef.current += 1;
+    resetPending();
     inspectedFullTextRef.current.clear();
     catalogRef.current = null;
     setTurns([]);
     setPos(null);
     void runHeyQuery(clean, []);
-  }, [initialQuery, open, runHeyQuery, syncPresetsFromConfig]);
+  }, [initialQuery, open, resetPending, runHeyQuery, syncPresetsFromConfig]);
+
+  useEffect(() => {
+    if (!open || busyPhase !== 'idle') return;
+    const preset = availablePresets.find(item => item.id === selectedPresetId);
+    if (!preset || preset.apiMode !== 'local_cli' || !loadSettings().prewarmReaderCli) return;
+    const timer = window.setTimeout(() => void prewarmReaderCli(preset, 'low'), 400);
+    return () => window.clearTimeout(timer);
+  }, [availablePresets, busyPhase, open, selectedPresetId]);
 
   if (!open) {
     return null;
@@ -621,24 +690,27 @@ export function HeyBuddyModal({
   const modalNode = (
     <div
       ref={cardRef}
+      data-library-hey
+      role="dialog"
+      aria-label={l('Buddy 找文', 'Find papers with Buddy')}
       onPointerDown={handleCardPointerDown}
       style={
         pos
           ? { left: pos.x, top: pos.y }
-          : { left: '50%', top: 76, transform: 'translateX(-50%)' }
+          : { left: 'max(16px, calc(50vw - 270px))', top: 76 }
       }
       className="pq-popover-in fixed z-[10000] flex max-h-[min(560px,calc(100vh-110px))] w-[min(540px,calc(100vw-32px))] flex-col overflow-hidden rounded-[var(--pq-radius-lg)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)]"
     >
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--pq-border-subtle)] bg-[var(--pq-sidebar)] px-3 select-none">
         <div className="flex min-w-0 items-center gap-2 text-pq-base font-medium text-[var(--pq-text)]">
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--pq-accent)]" strokeWidth={1.9} />
-          <span>Buddy</span>
+          <span>{l('Buddy 找文', 'Find papers with Buddy')}</span>
           <ModelPresetPicker
             l={l}
             presets={availablePresets}
             selectedPresetId={selectedPresetId}
             onChange={handleSelectModelPreset}
-            title={l('选择 /hey 模型', 'Select /hey Model')}
+            title={l('选择 hey 模型', 'Select hey Model')}
             ghost
           />
         </div>
@@ -655,8 +727,28 @@ export function HeyBuddyModal({
       <div
         ref={scrollRef}
         data-hey-scroll="true"
-        className="min-h-[84px] flex-1 space-y-3 overflow-y-auto px-3.5 py-3 select-text"
+        className="min-h-[64px] flex-1 space-y-3 overflow-y-auto px-3.5 py-3 select-text"
       >
+        {!turns.length && !error && (
+          <div className="space-y-2">
+            <p className="text-pq-sm text-[var(--pq-text-muted)]">
+              {l('输入主题、作者或实验线索，先在本机查找。按 Enter 请 Buddy 筛选候选论文。',
+                'Try a topic, author or experiment. Type to search locally, or press Enter to ask Buddy.')}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {[
+                l('找比较不同检索方法的论文', 'Compare retrieval methods'),
+                l('哪篇做了消融实验？', 'Which paper ran an ablation?'),
+              ].map(example => (
+                <button type="button" key={example} data-hey-example
+                  onClick={() => { setInput(example); inputRef.current?.focus(); }}
+                  className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] px-2 py-1 text-pq-sm text-[var(--pq-text)] hover:bg-[var(--pq-accent-bg)] hover:text-[var(--pq-accent)]">
+                  {example}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {turns.map((turn) => {
           if (turn.role === 'user') {
             return (
@@ -674,6 +766,14 @@ export function HeyBuddyModal({
 
           return (
             <div key={turn.id} className="space-y-2 text-pq-base leading-[1.55] text-[var(--pq-text)]">
+              {turn.candidateCount != null && turn.libraryCount != null && (
+                <div className="text-pq-xs text-[var(--pq-text-muted)]">
+                  {l('本机筛选 ' + turn.libraryCount + ' 篇 · 提交 ' + turn.candidateCount + ' 篇候选',
+                    turn.libraryCount + ' screened locally · ' + turn.candidateCount + ' sent for review')}
+                  {!!turn.checkedCount && l(' · 核查 ' + turn.checkedCount + ' 篇 PDF（共 2 次请求）',
+                    ' · ' + turn.checkedCount + ' PDF(s) checked (2 requests)')}
+                </div>
+              )}
               <div>{turn.content}</div>
               {turn.followUpQuestion ? (
                 <div className="border-l-2 border-[var(--pq-accent-border)] pl-2.5 text-pq-base text-[var(--pq-text-muted)]">
@@ -683,7 +783,7 @@ export function HeyBuddyModal({
               {matches.length > 0 ? (
                 <div className="space-y-1.5 pt-0.5">
                   {matches.map((paper) => {
-                    const ccf = lookupCcfRank(paper.publication);
+                    const ranks = lookupVenueRankings(paper.publication, paper);
                     const reason = turn.reasons?.[paper.id];
                     return (
                       <div
@@ -694,20 +794,8 @@ export function HeyBuddyModal({
                           {paper.title}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-pq-xs text-[var(--pq-text-muted)]">
-                          {ccf ? (
-                            <span
-                              className={cn(
-                                'inline-flex h-4 items-center rounded-[var(--pq-radius-sm)] border px-1 text-pq-xs font-semibold',
-                                ccfBadgeClassName(ccf.tier),
-                              )}
-                            >
-                              {ccf.tier}
-                              {ccf.coreRank === 'A*' ? '*' : ''}
-                            </span>
-                          ) : null}
-                          {paper.publication ? (
-                            <span>{formatVenueShortName(paper.publication, ccf)}</span>
-                          ) : null}
+                          <VenueBadges compact ranks={ranks} journal={lookupJournalRank(journalIndex, paper.publication, ranks)} />
+                          {paper.publication && <span>{displayVenueName(ranks.shortName, locale)}</span>}
                           {paper.year ? <span className="tabular-nums">{paper.year}</span> : null}
                         </div>
                         {reason ? (
@@ -748,13 +836,22 @@ export function HeyBuddyModal({
         })}
 
         {busyPhase !== 'idle' ? (
-          <div className="inline-flex items-center gap-2 py-1 text-pq-base">
+          <div className="flex items-center gap-2 py-1 text-pq-base" role="status">
             <span className="pq-status-dot shrink-0" />
             <span className="pq-shimmer-text">
               {busyPhase === 'reading-pdf'
                 ? l(`正在核查 ${readingCount} 篇候选 PDF… ${elapsedSec}s`, `Checking ${readingCount} candidate PDF(s)… ${elapsedSec}s`)
                 : l(`正在检索文库… ${elapsedSec}s`, `Searching library… ${elapsedSec}s`)}
             </span>
+            <button type="button" data-hey-stop onClick={() => {
+              resetPending();
+              setBusyPhase('idle');
+              const last = turns[turns.length - 1];
+              if (last?.role === 'user') { setInput(last.content); setTurns(turns.slice(0, -1)); }
+              window.requestAnimationFrame(() => inputRef.current?.focus());
+            }} className="ml-auto text-pq-sm text-[var(--pq-accent)] hover:underline">
+              {l('停止', 'Stop')}
+            </button>
           </div>
         ) : null}
 
@@ -781,28 +878,16 @@ export function HeyBuddyModal({
         ) : null}
       </div>
 
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (busyPhase === 'idle' && input.trim()) {
-            void runHeyQuery(input, turns);
-          }
+      <HeySearchComposer inputRef={inputRef} value={input} onChange={setInput}
+        busy={busyPhase !== 'idle'} followUp={turns.length > 0}
+        match={matchLocal}
+        onChoose={paper => {
+          setInput('');
+          if (paperPdfPath(paper, libraryStorageDir)) onOpenPaper(paper);
+          else onLocatePaper(paper);
+          onClose();
         }}
-        className="shrink-0 border-t border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-3 py-2"
-      >
-        <input
-          ref={inputRef}
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          disabled={busyPhase !== 'idle'}
-          placeholder={
-            turns.length === 0
-              ? l('问 Buddy 找哪篇论文，Enter 发送…', 'Ask Buddy to find a paper…')
-              : l('继续补充线索，Enter 发送…', 'Add a clue, press Enter…')
-          }
-          className="h-8 w-full rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 text-pq-base text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)] focus:border-[var(--pq-accent)] disabled:opacity-60"
-        />
-      </form>
+        onSend={() => { if (busyPhase === 'idle') void runHeyQuery(input, turns); }} />
     </div>
   );
 

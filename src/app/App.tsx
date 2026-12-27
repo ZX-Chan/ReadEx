@@ -561,7 +561,8 @@ function App() {
 
           {navLayout === 'top' ? (
             <nav
-              className="flex shrink-0 items-center gap-0.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] p-[2px]"
+              className="pq-top-workspaces flex h-full shrink-0 items-center gap-0.5"
+              aria-label={isEnglish ? 'Workspaces' : '工作区'}
               style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
             >
               {workspaces.map((workspace) => {
@@ -578,10 +579,10 @@ function App() {
                     aria-label={label}
                     aria-current={active ? 'page' : undefined}
                     className={[
-                      'pq-app-topnav-item inline-flex h-[26px] cursor-default items-center gap-1.5 rounded-[calc(var(--pq-radius-sm)-1px)] px-2 font-medium transition-colors',
+                      'pq-app-topnav-item relative inline-flex h-full items-center gap-1.5 px-2.5 font-medium transition-colors',
                       active
-                        ? 'bg-[var(--pq-surface-1)] text-[var(--pq-text)]'
-                        : 'bg-transparent text-[var(--pq-text-muted)] hover:text-[var(--pq-text)]',
+                        ? 'text-[var(--pq-accent)]'
+                        : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
                     ].join(' ')}
                   >
                     <Icon className="h-[13.5px] w-[13.5px]" strokeWidth={active ? 2 : 1.75} />

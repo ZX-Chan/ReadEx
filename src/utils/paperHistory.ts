@@ -136,6 +136,9 @@ function normalizePdfScrollPositions(value: unknown): Record<string, PdfScrollPo
       updatedAt: position.updatedAt,
     };
 
+    if (typeof position.readingPage === 'number' && Number.isInteger(position.readingPage) && position.readingPage > 0) {
+      nextPosition.readingPage = position.readingPage;
+    }
     if (typeof position.pageOffsetRatio === 'number' && Number.isFinite(position.pageOffsetRatio)) {
       nextPosition.pageOffsetRatio = Math.min(1, Math.max(0, position.pageOffsetRatio));
     }

@@ -1,6 +1,7 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import type { DOMOutputSpec } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { noteAnchorMarkdown } from '../noteAnchorMarkdown';
 
 export interface NoteAnchorLinkOptions {
   HTMLAttributes: Record<string, unknown>;
@@ -53,6 +54,9 @@ export const NoteAnchorLink = Node.create<NoteAnchorLinkOptions>({
           'data-type': this.name,
           'data-note-anchor-id': node.attrs.anchorId,
           'data-note-anchor-label': label,
+          role: 'button',
+          tabindex: '0',
+          'aria-label': 'PDF · ' + label,
           title: '点击定位到原文',
         },
         this.options.HTMLAttributes,
@@ -63,7 +67,11 @@ export const NoteAnchorLink = Node.create<NoteAnchorLinkOptions>({
   },
 
   renderText({ node }) {
-    return `Reference · ${node.attrs.label || '定位'}`;
+    return node.attrs.label || 'PDF';
+  },
+
+  renderMarkdown(node) {
+    return noteAnchorMarkdown(node.attrs?.anchorId || '', node.attrs?.label || 'PDF');
   },
 
   addProseMirrorPlugins() {

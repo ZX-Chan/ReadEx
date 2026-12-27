@@ -5,7 +5,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { ArrowLeftRight, X } from 'lucide-react';
+import { ArrowLeftRight, BookOpen, X } from 'lucide-react';
+import './buddyReading.css';
 import { getCurrentWindow } from '../../platform/electron/window';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 
@@ -27,10 +28,7 @@ import {
 } from '../../services/translation';
 import { AppLocaleProvider } from '../../i18n/uiLanguage';
 import { getHomeTabTitle, HOME_TAB_ID, type ReaderTab, useTabsStore } from '../../stores/useTabsStore';
-import {
-  createQaSession,
-  type ReaderTabBridgeState,
-} from './documentReaderShared';
+import type { ReaderTabBridgeState } from './documentReaderShared';
 import type {
   LiteraturePaper,
   LiteraturePaperTaskKind,
@@ -39,16 +37,13 @@ import type {
 import type { Note } from '../../types/notes';
 import type {
   AssistantPanelKey,
-  DocumentChatAttachment,
-  DocumentChatRenderMode,
-  DocumentChatSession,
-  ModelReasoningEffort,
   TranslationDisplayMode,
   WorkspaceItem,
 } from '../../types/reader';
 import DocumentReaderTab from './DocumentReaderTab';
 import { AssistantSidebar } from './AssistantSidebar';
 import LiteratureLibraryView from '../literature/LiteratureLibraryView';
+import type { DiscussionLink } from '../literature/readingResume';
 import { emitLibraryMetadataEnrichRequest } from '../literature/libraryEvents';
 import ReaderPreferencesWindow from './ReaderPreferencesWindow';
 import { useReaderLibraryActions } from './useReaderLibraryActions';
@@ -142,7 +137,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
   const clearSplitTab = useTabsStore((state) => state.clearSplitTab);
   const swapSplitTabs = useTabsStore((state) => state.swapSplitTabs);
   const setHomeTabTitle = useTabsStore((state) => state.setHomeTabTitle);
-  const noopBridgeStateChange = useCallback(() => undefined, []);
+
 
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
@@ -195,6 +190,8 @@ function Reader({ workspaceActive = true }: ReaderProps) {
     loadStoredNumber(ASSISTANT_PANEL_WIDTH_STORAGE_KEY, 408),
   );
   const [readerAssistantPanelResizing, setReaderAssistantPanelResizing] = useState(false);
+  const [discussionLink, setDiscussionLink] = useState<DiscussionLink | null>(null);
+  const clearDiscussionLink = useCallback(() => setDiscussionLink(null), []);
   const [focusedSplitPane, setFocusedSplitPane] = useState<'primary' | 'split'>('primary');
   const [splitPaneRatio, setSplitPaneRatio] = useState(0.5);
   const [splitResizing, setSplitResizing] = useState(false);
@@ -225,22 +222,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
     const maxInlineWidth = Math.max(MIN_ASSISTANT_PANEL_WIDTH, readerMainContainerWidth - 360);
     return Math.max(MIN_ASSISTANT_PANEL_WIDTH, Math.min(readerAssistantPanelWidth, maxInlineWidth));
   }, [isCompactReaderViewport, readerAssistantPanelWidth, readerMainContainerWidth]);
-  const [readerQaSessions, setReaderQaSessions] = useState<DocumentChatSession[]>(() => [
-    createQaSession(settings.uiLanguage),
-  ]);
-  const [readerSelectedQaSessionId, setReaderSelectedQaSessionId] = useState(
-    () => readerQaSessions[0]?.id ?? '',
-  );
-  const [readerQaInput, setReaderQaInput] = useState('');
-  const [readerQaAttachments, setReaderQaAttachments] = useState<DocumentChatAttachment[]>([]);
-  const [readerSelectedQaPresetId, setReaderSelectedQaPresetId] = useState(settings.qaActivePresetId);
-  const [readerQaRagEnabled, setReaderQaRagEnabled] = useState(true);
-  const [readerQaAnswerRenderMode, setReaderQaAnswerRenderMode] = useState<DocumentChatRenderMode>('markdown');
-  const [readerQaReasoningEffort, setReaderQaReasoningEffort] = useState<ModelReasoningEffort>(
-    () => getModelRuntimeConfig(settings, 'qa').reasoningEffort ?? 'auto',
-  );
-  const [readerQaRunningSessionIds, setReaderQaRunningSessionIds] = useState<string[]>([]);
-  const [readerQaError, setReaderQaError] = useState('');
+  useEffect(() => setFocusedSplitPane('primary'), [activeTabId, splitTabId]);
   const [readerNotes, setReaderNotes] = useState<Note[]>([]);
   const [readerActiveNoteId, setReaderActiveNoteId] = useState<string | null>(null);
   const [readerNotesLoading, setReaderNotesLoading] = useState(false);
@@ -282,39 +264,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
     setHomeTabTitle(getHomeTabTitle(settings.uiLanguage));
   }, [setHomeTabTitle, settings.uiLanguage]);
 
-  useEffect(() => {
-    const fallbackPresetId =
-      qaModelPresets.find((preset) => preset.id === settings.qaActivePresetId)?.id ??
-      qaModelPresets[0]?.id ??
-      '';
 
-    if (!fallbackPresetId) {
-      return;
-    }
-
-    if (qaModelPresets.some((preset) => preset.id === readerSelectedQaPresetId)) {
-      return;
-    }
-
-    setReaderSelectedQaPresetId(fallbackPresetId);
-  }, [qaModelPresets, readerSelectedQaPresetId, settings.qaActivePresetId]);
-
-  useEffect(() => {
-    if (readerQaSessions.length === 0) {
-      const initialSession = createQaSession(settings.uiLanguage);
-
-      setReaderQaSessions([initialSession]);
-      setReaderSelectedQaSessionId(initialSession.id);
-      return;
-    }
-
-    if (
-      !readerSelectedQaSessionId ||
-      !readerQaSessions.some((session) => session.id === readerSelectedQaSessionId)
-    ) {
-      setReaderSelectedQaSessionId(readerQaSessions[0].id);
-    }
-  }, [readerQaSessions, readerSelectedQaSessionId, settings.uiLanguage]);
 
   const handleOpenPreferences = useCallback(() => {
     setPreferredPreferencesSection(undefined);
@@ -488,8 +438,10 @@ function Reader({ workspaceActive = true }: ReaderProps) {
     return workspaceItemMap.get(selectedLibraryItemId) ?? null;
   }, [selectedLibraryItemId, workspaceItemMap]);
 
+  const focusedReaderId = focusedSplitPane === 'split' && splitTabId && splitTabId !== activeTabId &&
+    readerTabs.some(tab => tab.id === splitTabId) ? splitTabId : activeTabId;
   const activeReaderBridge =
-    activeTab?.type === 'reader' ? readerBridges[activeTab.id] ?? null : null;
+    activeTab?.type === 'reader' ? readerBridges[focusedReaderId] ?? null : null;
   const activeAssistantSidebarProps =
     workspaceActive && activeReaderBridge ? activeReaderBridge.assistantSidebarProps : null;
   const showReaderAssistantSidebar = Boolean(
@@ -1009,6 +961,11 @@ function Reader({ workspaceActive = true }: ReaderProps) {
               >
                 <LiteratureLibraryView
                   onOpenPaper={handleOpenNativeLibraryPaper}
+                  onOpenDiscussion={(paper, link) => {
+                    setDiscussionLink(link);
+                    setReaderAssistantActivePanel('chat');
+                    handleOpenNativeLibraryPaper(paper);
+                  }}
                   active={workspaceActive && activeTabId === HOME_TAB_ID}
                   autoTranslateImportedTitles={settings.autoTranslateImportedTitles}
                   onTranslateTitle={handleTranslateTitle}
@@ -1045,7 +1002,8 @@ function Reader({ workspaceActive = true }: ReaderProps) {
               return (
                 <div
                   key={tab.id}
-                  onPointerDown={() => setFocusedSplitPane(isSplitPane ? 'split' : 'primary')}
+                  onPointerDownCapture={() => setFocusedSplitPane(isSplitPane ? 'split' : 'primary')}
+                  data-pane-focused={isSplitActive && tab.id === focusedReaderId ? 'true' : undefined}
                   className={
                     !isVisiblePane
                       ? 'hidden'
@@ -1067,12 +1025,18 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                   }
                   hidden={!isVisiblePane}
                 >
-                  {isSplitPane ? (
-                    <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 text-pq-sm text-[var(--pq-text-muted)]">
-                      <span className="truncate font-medium text-[var(--pq-text)]" title={item.title}>
-                        {l('对照阅读', 'Split view')}: {item.title}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1">
+                  {isSplitActive && isVisiblePane ? (
+                    <div className="pq-compare-header">
+                      <button type="button" aria-pressed={tab.id === focusedReaderId}
+                        className="pq-compare-focus" title={item.title}
+                        onClick={() => setFocusedSplitPane(isSplitPane ? 'split' : 'primary')}>
+                        <BookOpen size={14} />
+                        <span>{isSplitPane ? l('右侧论文', 'Right paper') : l('左侧论文', 'Left paper')}</span>
+                        <span className="truncate">{tab.id === focusedReaderId
+                          ? l('Buddy 正在伴读', 'Reading with Buddy')
+                          : l('切换到这篇', 'Switch to this paper')}</span>
+                      </button>
+                      {isSplitPane && <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
                           onClick={swapSplitTabs}
@@ -1090,24 +1054,22 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                         >
                           <X className="h-3.5 w-3.5" strokeWidth={1.9} />
                         </button>
-                      </div>
+                      </div>}
                     </div>
                   ) : null}
                   <div className="h-full min-h-0 flex-1 overflow-hidden">
                   <DocumentReaderTab
                     tabId={tab.id}
                     document={item}
-                    isActive={
-                      workspaceActive &&
-                      isVisiblePane &&
-                      (!isSplitActive || focusedSplitPane === (isSplitPane ? 'split' : 'primary'))
-                    }
+                    isVisible={workspaceActive && isVisiblePane}
+                    discussionLink={discussionLink?.workspaceId === item.workspaceId ? discussionLink : null}
+                    onDiscussionOpened={clearDiscussionLink}
+                    isActive={workspaceActive && isVisiblePane && tab.id === focusedReaderId}
                     settings={settings}
                     zoteroLocalDataDir={zoteroLocalDataDir}
                     mineruApiToken={mineruApiToken}
                     translationApiKey={translationApiKey}
                     summaryApiKey={summaryApiKey}
-                    embeddingApiKey={embeddingApiKey}
                     qaModelPresets={qaModelPresets}
                     zoteroApiKey={zoteroApiKey}
                     zoteroUserId={zoteroUserId}
@@ -1117,33 +1079,14 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                     onLibraryPreviewSync={handleLibraryPreviewSync}
                     onOpenPreferences={handleOpenPreferences}
                     onOpenStandalonePdf={handleReaderOpenStandalonePdf}
-                    onBridgeStateChange={isSplitPane ? noopBridgeStateChange : handleBridgeStateChange}
+                    onBridgeStateChange={handleBridgeStateChange}
                     onTranslationDisplayModeChange={handleReaderTranslationDisplayModeChange}
                     translationTargetLanguageLabel={translationTargetLanguageLabel}
                     assistantActivePanel={readerAssistantActivePanel}
                     setAssistantActivePanel={setReaderAssistantActivePanel}
                     assistantDetached={readerAssistantDetached}
                     setAssistantDetached={setReaderAssistantDetached}
-                    qaSessions={readerQaSessions}
-                    setQaSessions={setReaderQaSessions}
-                    selectedQaSessionId={readerSelectedQaSessionId}
-                    setSelectedQaSessionId={setReaderSelectedQaSessionId}
-                    qaInput={readerQaInput}
-                    setQaInput={setReaderQaInput}
-                    qaAttachments={readerQaAttachments}
-                    setQaAttachments={setReaderQaAttachments}
-                    selectedQaPresetId={readerSelectedQaPresetId}
-                    setSelectedQaPresetId={setReaderSelectedQaPresetId}
-                    qaRagEnabled={readerQaRagEnabled}
-                    setQaRagEnabled={setReaderQaRagEnabled}
-                    qaAnswerRenderMode={readerQaAnswerRenderMode}
-                    setQaAnswerRenderMode={setReaderQaAnswerRenderMode}
-                    qaReasoningEffort={readerQaReasoningEffort}
-                    setQaReasoningEffort={setReaderQaReasoningEffort}
-                    qaRunningSessionIds={readerQaRunningSessionIds}
-                    setQaRunningSessionIds={setReaderQaRunningSessionIds}
-                    qaError={readerQaError}
-                    setQaError={setReaderQaError}
+                    overlayAssistant={isCompactReaderViewport}
                     notes={readerNotes}
                     setNotes={setReaderNotes}
                     activeNoteId={readerActiveNoteId}
@@ -1221,6 +1164,9 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                   </div>
                 ) : null}
 
+                {/* Keep the tool rail in the layout while the panel floats. This
+                    prevents PDF.js from re-scaling pages during region selection. */}
+                {isCompactReaderViewport && <div aria-hidden className="w-11 shrink-0" />}
                 {isCompactReaderViewport && activeAssistantSidebarProps.activePanel ? (
                   <div
                     className="absolute inset-0 z-30 bg-black/25"
@@ -1233,9 +1179,8 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                   className={[
                     'flex min-h-0 shrink-0 self-stretch',
                     readerAssistantPanelResizing ? 'transition-none' : '',
-                    isCompactReaderViewport && activeAssistantSidebarProps.activePanel
-                      ? 'absolute bottom-0 right-0 top-0 z-40 shadow-[var(--pq-shadow-dialog)]'
-                      : '',
+                    isCompactReaderViewport ? 'absolute bottom-0 right-0 top-0 z-40' : '',
+                    isCompactReaderViewport && activeAssistantSidebarProps.activePanel ? 'shadow-[var(--pq-shadow-dialog)]' : '',
                   ].join(' ')}
                 >
                   <AssistantSidebar

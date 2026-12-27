@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bookmark,
+  BookOpenText,
   ChevronRight,
   CornerUpLeft,
   FileDown,
@@ -19,8 +20,10 @@ import {
 import { useAppLocale, useLocaleText } from '../../../i18n/uiLanguage';
 import type {
   LiteratureCategory,
+  LiteraturePaper,
   LiteratureTag,
 } from '../../../types/library';
+import type { PaperResume } from '../readingResume';
 import type { SavedLibraryView } from '../../../utils/savedViews';
 import {
   CATEGORY_COLORS_UPDATED_EVENT,
@@ -41,6 +44,8 @@ import {
 type CategoryDropPosition = 'before' | 'inside' | 'after';
 
 interface LiteratureCategorySidebarProps {
+  recentPapers?: Array<{ paper: LiteraturePaper; resume?: PaperResume }>;
+  onOpenRecent?: (paper: LiteraturePaper) => void;
   categories: FlatLiteratureCategory[];
   selectedCategoryId: string | null;
   tags?: LiteratureTag[];
@@ -76,6 +81,8 @@ interface CategoryContextMenuState {
 }
 
 export default function LiteratureCategorySidebar({
+  recentPapers = [],
+  onOpenRecent,
   categories,
   selectedCategoryId,
   tags = [],
@@ -489,6 +496,7 @@ export default function LiteratureCategorySidebar({
           )}
           style={{ paddingLeft: `${category.isSystem ? 10 : 6 + category.depth * 16}px` }}
           aria-expanded={hasChildren ? !collapsed : undefined}
+          aria-current={isSelected ? 'page' : undefined}
         >
           <span className="flex min-w-0 items-center gap-2">
             {!category.isSystem ? (
@@ -577,7 +585,7 @@ export default function LiteratureCategorySidebar({
     <aside
       ref={rootRef}
       onWheelCapture={handleWheelCapture}
-      className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--pq-sidebar)] select-none"
+      className="pq-library-nav flex h-full min-h-0 flex-col overflow-hidden bg-[var(--pq-sidebar)] select-none"
     >
       <div
         data-wheel-scroll-target
@@ -683,6 +691,19 @@ export default function LiteratureCategorySidebar({
           )}
         </div>
       </div>
+
+      {onOpenRecent && recentPapers.length > 0 && (
+        <section className="pq-library-recent">
+          <h3 title={l('当前列表最近读过的论文', 'Recently opened in this list')}>{l('继续阅读', 'Continue reading')}</h3>
+          {recentPapers.map(({ paper, resume }) => (
+            <button type="button" key={paper.id} title={paper.title} onClick={() => onOpenRecent(paper)}>
+              <BookOpenText size={14} strokeWidth={1.75} />
+              <span className="truncate">{paper.title}</span>
+              {resume?.page ? <small>p.{resume.page}</small> : null}
+            </button>
+          ))}
+        </section>
+      )}
 
       {contextMenu ? (
         <FloatingMenuSurface

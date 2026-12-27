@@ -1,0 +1,104 @@
+.pq-metadata-review {
+  margin: auto;
+  width: min(792px, calc(100vw - 40px));
+  max-height: calc(100vh - 56px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--pq-border);
+  border-radius: var(--pq-radius-lg);
+  background: var(--pq-surface-1);
+  box-shadow: var(--pq-shadow-dialog);
+  color: var(--pq-text);
+  font-size: var(--pq-ui-font-size, 14px);
+}
+.pq-metadata-review[open] { display: flex; flex-direction: column; }
+.pq-metadata-review::backdrop { background: rgb(14 21 30 / .36); }
+.pq-metadata-review > header,
+.pq-metadata-review > footer,
+.pq-meta-evidence {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pq-metadata-review > header { padding: 18px 20px 12px; align-items: start; }
+.pq-metadata-review h2 { font-size: 1.12em; font-weight: 650; }
+.pq-metadata-review header p,
+.pq-meta-evidence > span,
+.pq-metadata-review footer > span,
+.pq-meta-placeholder { color: var(--pq-text-muted); font-size: .9em; }
+.pq-metadata-review header p { margin-top: 4px; }
+.pq-meta-query {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 0 20px 16px;
+  border-bottom: 1px solid var(--pq-border);
+}
+.pq-meta-query label { display: grid; gap: 5px; color: var(--pq-text-muted); font-size: .88em; }
+.pq-meta-query input, .pq-meta-query textarea, .pq-meta-results select {
+  min-width: 0;
+  width: 100%;
+  height: 2rem;
+  padding-inline: 9px;
+  border-radius: var(--pq-radius-sm);
+  border: 1px solid var(--pq-border-strong);
+  background: var(--pq-surface-1);
+  color: var(--pq-text);
+}
+.pq-meta-query textarea {
+  field-sizing: content;
+  height: auto;
+  min-height: 2rem;
+  max-height: 6rem;
+  line-height: 1.42;
+  padding-block: 5px;
+  resize: vertical;
+}
+.pq-meta-query input:focus, .pq-meta-query textarea:focus { outline: 1px solid var(--pq-accent); }
+.pq-meta-results { padding: 0 20px 14px; min-height: 95px; overflow-y: auto; overscroll-behavior: contain; }
+.pq-meta-results select { margin-top: 12px; }
+.pq-meta-placeholder { display: flex; gap: 6px; align-items: center; justify-content: center; padding: 32px 0 22px; }
+.pq-meta-evidence { padding: 13px 0; flex-wrap: wrap; font-size: .92em; }
+.pq-meta-evidence button { display: inline-flex; align-items: center; gap: 3px; color: var(--pq-accent); font-weight: 600; }
+.pq-meta-evidence button:hover { text-decoration: underline; }
+.pq-meta-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-radius: var(--pq-radius-sm);
+  padding: 9px 11px;
+  margin-bottom: 12px;
+  background: var(--pq-surface-2);
+  color: var(--pq-text);
+  font-size: .91em;
+}
+.pq-meta-notice:first-child { margin-top: 15px; }
+.pq-meta-notice svg { flex-shrink: 0; margin-top: 2px; color: var(--pq-text-muted); }
+.pq-meta-table { font-size: .92em; }
+.pq-meta-table > div {
+  display: grid;
+  grid-template-columns: minmax(104px, .7fr) repeat(2, minmax(0, 2fr));
+  gap: 18px;
+  align-items: start;
+  padding: 10px 8px;
+  overflow-wrap: anywhere;
+}
+.pq-meta-table > .pq-meta-head { position: sticky; top: 0; z-index: 1; padding-block: 7px; background: var(--pq-surface-2); font-weight: 600; }
+.pq-meta-table label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.pq-meta-table input { width: 14px; height: 14px; flex-shrink: 0; accent-color: var(--pq-accent); }
+.pq-meta-row { border-bottom: 1px solid var(--pq-border-subtle); }
+.pq-meta-row[data-checked=true] { background: var(--pq-accent-soft); }
+.pq-meta-row > div:nth-child(2) { color: var(--pq-text-muted); }
+.pq-meta-row summary { cursor: pointer; }
+.pq-meta-empty { color: var(--pq-text-faint); }
+.pq-metadata-review > footer { padding: 12px 20px; border-top: 1px solid var(--pq-border); }
+.pq-metadata-review > footer > span { margin-right: auto; }
+@media (max-width: 620px) {
+  .pq-meta-query { grid-template-columns: minmax(0, 1fr) auto; }
+  .pq-meta-query label:first-child { grid-column: 1 / -1; }
+  .pq-meta-table > div { gap: 6px 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pq-meta-table label { grid-column: 1 / -1; }
+  .pq-meta-head label { display: none; }
+}

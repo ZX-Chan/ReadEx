@@ -8,6 +8,7 @@ import type { ReaderPreferencesLocalizer } from './readerPreferencesTypes';
 import {
   DEFAULT_BUDDY_PROMPTS,
   DEFAULT_BUDDY_SYSTEM_PROMPT,
+  DEFAULT_BUDDY_SYSTEM_PROMPT_EN,
   DEFAULT_HEY_SPOTLIGHT_PROMPT_EN,
   DEFAULT_HEY_SPOTLIGHT_PROMPT_ZH,
   DEFAULT_MARGIN_ANNOTATION_PROMPT_EN,
@@ -95,7 +96,7 @@ export function ReaderPreferencesBuddyPrompts({
     },
     {
       key: 'heySpotlight',
-      label: l('/hey 找文', '/hey Search'),
+      label: l('hey 找文', 'hey Search'),
       customized: Boolean(buddyPrompts.heySpotlight.trim()),
     },
     {
@@ -111,7 +112,7 @@ export function ReaderPreferencesBuddyPrompts({
   const currentDefault = (() => {
     switch (activeSurface) {
       case 'workspace':
-        return DEFAULT_BUDDY_SYSTEM_PROMPT;
+        return isEn ? DEFAULT_BUDDY_SYSTEM_PROMPT_EN : DEFAULT_BUDDY_SYSTEM_PROMPT;
       case 'readerQa':
         return isEn ? DEFAULT_READER_QA_PROMPT_EN : DEFAULT_READER_QA_PROMPT_ZH;
       case 'heySpotlight':
@@ -147,13 +148,13 @@ export function ReaderPreferencesBuddyPrompts({
         );
       case 'readerQa':
         return l(
-          '附加到 PDF 阅读器右侧伴读问答的系统提示词中（页码锚点 [[p.X|...]] 与可视化渲染规则会自动保留）。',
-          'Appended to the PDF reader sidebar Q&A system prompt (page anchors and visual rules are preserved automatically).',
+          '调整伴读的语气、详略和解释方式。页码引用由 ReadEx 自动处理。「当前段」默认使用精简版，自定义后两处共用。',
+          'Set the tone and level of detail. ReadEx handles page links. Passage uses a shorter default until you customize this prompt.',
         );
       case 'heySpotlight':
         return l(
-          '附加到文献库顶部 /hey 快捷找文指令中（JSON 返回结构会自动保留，不影响精准定位论文）。',
-          'Appended to the /hey library spotlight prompt (the JSON response schema is preserved automatically).',
+          '决定 hey 如何筛选论文、解释匹配理由和追问线索。应用自动保留结果格式。',
+          'Appended to the hey library spotlight prompt (the JSON response schema is preserved automatically).',
         );
       case 'marginAnnotation':
         return l(
@@ -162,7 +163,7 @@ export function ReaderPreferencesBuddyPrompts({
         );
       case 'lenses':
         return l(
-          '自定义阅读器伴读输入框上方各个视角快捷按钮注入的提示词。',
+          '决定所选视角重点回答什么。每次仅使用当前视角。',
           'Customizes the prompt injected by each Reading Lens chip in the PDF reader sidebar.',
         );
     }

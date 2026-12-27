@@ -1,4 +1,5 @@
 import { pdfjs } from 'react-pdf';
+import { extractPdfIdentifiers, pdfPublication } from '../utils/pdfIdentifiers';
 import { readLocalBinaryFile } from './desktop';
 import type { LocalPdfMetadataPreview } from '../types/metadata';
 import { buildPdfJsDataDocumentInit } from '../utils/pdfJsCompatibility';
@@ -8,8 +9,6 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
   import.meta.url,
 ).toString();
-
-const DOI_PATTERN = /\b10\.\d{4,9}\/[-._;()/:A-Z0-9]+\b/i;
 
 interface TextLine {
   text: string;
@@ -179,11 +178,6 @@ function cleanAuthorsCandidate(value: string): string[] {
   return authors.length <= 40 ? authors : authors.slice(0, 40);
 }
 
-function extractDoiCandidate(value: string): string | null {
-  const match = normalizeWhitespace(value).match(DOI_PATTERN);
-  return match ? match[0].replace(/[.,;)\]}]+$/, '') : null;
-}
-
 function parsePdfMetadataDate(value: string): string | null {
   const match = value.match(/(?:D:)?((?:19|20)\d{2})/);
   return match ? match[1] : null;
@@ -318,7 +312,6 @@ function collectPageLines(textContent: {
   return visualRows
     .flatMap(splitVisualRowByColumns)
     .map(lineFromItems)
-    .filter((line) => !isLowSignalLine(line.text))
     .sort((left, right) => {
       if (Math.abs(right.y - left.y) > 2.4) {
         return right.y - left.y;
@@ -666,17 +659,6 @@ function pickPdfTitleFromLines(lines: TextLine[], path: string): string | null {
   return candidates[0].title;
 }
 
-function pickDoiFromLines(lines: TextLine[]): string | null {
-  for (const line of lines.slice(0, 32)) {
-    const doi = extractDoiCandidate(line.text);
-    if (doi) {
-      return doi;
-    }
-  }
-
-  return null;
-}
-
 export async function extractLocalPdfMetadataPreview(
   path: string,
 ): Promise<LocalPdfMetadataPreview> {
@@ -691,26 +673,25 @@ export async function extractLocalPdfMetadataPreview(
     const rawTitle = decodePdfMetadataValue(info.Title);
     const rawAuthor = decodePdfMetadataValue(info.Author);
     const rawSubject = decodePdfMetadataValue(info.Subject);
-    const rawKeywords = decodePdfMetadataValue(info.Keywords);
-    const dateYear =
-      decodePdfMetadataValue(info.CreationDate) || decodePdfMetadataValue(info.ModDate);
+    const xmp = (key: string) => decodePdfMetadataValue(metadata?.metadata?.get(key));
+    const dateYear = xmp('prism:publicationdate') || decodePdfMetadataValue(info.CreationDate)
+      || decodePdfMetadataValue(info.ModDate);
 
     const firstPage = await pdfDocument.getPage(1);
     const textContent = await firstPage.getTextContent();
-    const lines = collectPageLines(textContent);
+    const pageLines = collectPageLines(textContent);
+    const lines = pageLines.filter((line) => !isLowSignalLine(line.text));
     const firstPageText = normalizeWhitespace(lines.map((line) => line.text).join(' '));
     const title =
       pickPdfTitleFromLines(lines, path) ??
       cleanTitleCandidate(rawTitle, path) ??
       cleanTitleCandidate(fileStem(path), path);
-    const doi =
-      extractDoiCandidate(rawTitle) ??
-      extractDoiCandidate(rawSubject) ??
-      extractDoiCandidate(rawKeywords) ??
-      pickDoiFromLines(lines);
+    const {doi, url} = extractPdfIdentifiers(pageLines.map((line) => line.text), [
+      xmp('prism:doi'), xmp('dc:identifier'), xmp('pdfx:doi'), decodePdfMetadataValue(info.DOI),
+      rawTitle, rawSubject, decodePdfMetadataValue(info.Keywords),
+    ]);
     const authors = cleanAuthorsCandidate(rawAuthor);
-    const publication =
-      rawSubject && !/^(摘要|abstract|keywords?)$/i.test(rawSubject) ? rawSubject : null;
+    const publication = pdfPublication(xmp('prism:publicationname'), rawSubject);
     const year = parsePdfMetadataDate(dateYear);
 
     firstPage.cleanup();
@@ -719,6 +700,7 @@ export async function extractLocalPdfMetadataPreview(
       title,
       authors,
       doi,
+      url,
       publication,
       year,
       firstPageText,

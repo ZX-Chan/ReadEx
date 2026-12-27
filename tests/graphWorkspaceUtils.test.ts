@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { measureGraphCard, spaceGraphCards } from '../src/features/graph/graphCards.ts';
 import {
   buildCardNodeLabel,
   buildFallbackRelatedWorkOutline,
   buildMatrixMarkdown,
+  matrixEvidence,
   buildRelatedWorkPrompt,
   buildTimelineData,
   computeEgoNeighborhood,
@@ -13,6 +15,51 @@ import {
 } from '../src/features/graph/graphUtils.ts';
 import type { KnowledgeGraphSnapshot } from '../src/types/knowledgeGraph.ts';
 import type { LiteratureCategory, LiteraturePaper } from '../src/types/library.ts';
+
+test('measured labels keep CJK, words, metadata and surrogate pairs inside their cards', () => {
+  const label = '2025 · SIGIR\n多模态文献的检索与核验 🧪 Research with VeryLongUnbrokenIdentifiers';
+  const width = (line: string) => Array.from(line).reduce((n, c) => n + (c.charCodeAt(0) > 127 ? 12 : 6), 0);
+  const card = measureGraphCard(label, width, 88);
+  const lines = card.cardLabel.split('\n');
+  assert.equal(lines[0], '2025 · SIGIR');
+  assert.equal(card.cardLabel.replace(/\s/g, ''), label.replace(/\s/g, ''));
+  assert.ok(lines.every(line => width(line) <= 88 && width(line) <= card.cardWidth));
+  assert.equal(card.cardHeight, lines.length * 16);
+  assert.ok(measureGraphCard('', width, 100).cardHeight > 0);
+});
+
+test('small graph layout separates overlapping cards without mutating the source', () => {
+  for (const count of [0, 1, 12, 64]) {
+    const cards = Array.from({ length: count }, (_, i) => ({
+      x: count < 20 ? 0 : i % 6, y: count < 20 ? 0 : i % 3,
+      width: 120 + (i % 7) * 14, height: i % 2 ? 64 : 42,
+    }));
+    const initial = structuredClone(cards);
+    const placed = spaceGraphCards(cards, count < 20 ? 0 : 1.8);
+    assert.deepEqual(cards, initial);
+    assert.equal(placed.length, count);
+    for (const [i, a] of placed.entries()) {
+      for (const b of placed.slice(0, i)) {
+        assert.ok(Math.abs(a.x - b.x) >= (a.width + b.width) / 2 ||
+          Math.abs(a.y - b.y) >= (a.height + b.height) / 2);
+      }
+    }
+  }
+});
+
+test('matrix results are tied to the selected papers, order, locale and input excerpts', () => {
+  const a = makePaper({ id: 'a' });
+  const b = makePaper({ id: 'b', abstractText: '' });
+  const c = makePaper({ id: 'c' });
+  const evidence = matrixEvidence([a, b], 'zh-CN');
+  assert.equal(evidence.metadataOnly, 1);
+  assert.notEqual(evidence.key, matrixEvidence([a, c], 'zh-CN').key);
+  assert.notEqual(evidence.key, matrixEvidence([b, a], 'zh-CN').key);
+  assert.notEqual(evidence.key, matrixEvidence([a, b], 'en-US').key);
+  assert.notEqual(evidence.key, matrixEvidence([a, { ...b, userNote: 'new evidence' }], 'zh-CN').key);
+  assert.equal(evidence.key, matrixEvidence([{ ...a, isFavorite: true }, b], 'zh-CN').key);
+  assert.equal(matrixEvidence(Array.from({ length: 15 }, (_, i) => makePaper({ id: String(i) })), 'zh-CN').count, 12);
+});
 
 function makePaper(overrides: Partial<LiteraturePaper>): LiteraturePaper {
   return {

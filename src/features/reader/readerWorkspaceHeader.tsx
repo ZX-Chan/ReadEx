@@ -60,6 +60,8 @@ function HeaderStageTabs({
           type="button"
           onClick={() => onStageChange(tab.key)}
           title={tab.label}
+          aria-pressed={workspaceStage === tab.key}
+          aria-label={tab.label}
           className={cn(
             'inline-flex h-6 min-w-7 items-center justify-center gap-1 rounded-[var(--pq-radius-sm)] px-2 text-pq-sm font-medium transition-colors',
             workspaceStage === tab.key
@@ -75,20 +77,13 @@ function HeaderStageTabs({
   );
 }
 
-function HeaderReadingModeTabs(
-  _props: Pick<ReaderWorkspaceHeaderProps, 'readingViewMode' | 'onReadingViewModeChange'>,
-) {
-  return null;
-}
-
 function HeaderPdfVersionControl({
-  currentPdfVariantLabel,
   currentPdfPath,
   availablePdfOptions,
   onCurrentPdfPathChange,
 }: Pick<
   ReaderWorkspaceHeaderProps,
-  'currentPdfVariantLabel' | 'currentPdfPath' | 'availablePdfOptions' | 'onCurrentPdfPathChange'
+  'currentPdfPath' | 'availablePdfOptions' | 'onCurrentPdfPathChange'
 >) {
   const l = useLocaleText();
   const selectedPdfOption =
@@ -124,15 +119,7 @@ function HeaderPdfVersionControl({
     );
   }
 
-  if (!currentPdfVariantLabel) {
-    return null;
-  }
-
-  return (
-    <div className="pq-chip hidden h-8 px-2.5 text-xs font-medium sm:inline-flex">
-      {currentPdfVariantLabel}
-    </div>
-  );
+  return null;
 }
 
 export function ReaderWorkspaceHeader({
@@ -140,13 +127,10 @@ export function ReaderWorkspaceHeader({
   documentCreators,
   documentYear,
   currentPdfName,
-  currentPdfVariantLabel,
   currentPdfPath,
   availablePdfOptions,
   workspaceStage,
-  readingViewMode,
   onStageChange,
-  onReadingViewModeChange,
   onCurrentPdfPathChange,
   onEnterImmersive,
   headerCollapsed,
@@ -182,7 +166,7 @@ export function ReaderWorkspaceHeader({
             <div className="flex min-h-0 min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-pq-sm text-[var(--pq-text-muted)]">
               <span className="truncate">{documentCreators || l('未知作者', 'Unknown Author')}</span>
               {documentYear ? <span className="shrink-0">· {documentYear}</span> : null}
-              {currentPdfName ? <span className="hidden truncate md:inline">· {currentPdfName}</span> : null}
+              {currentPdfName ? <span className="pq-reader-header-file hidden truncate text-[var(--pq-text-faint)] md:inline" title={currentPdfName}>· {currentPdfName}</span> : null}
             </div>
           </div>
         </div>
@@ -193,19 +177,11 @@ export function ReaderWorkspaceHeader({
               workspaceStage={workspaceStage}
               onStageChange={onStageChange}
             />
-
-            {workspaceStage === 'reading' ? (
-              <HeaderReadingModeTabs
-                readingViewMode={readingViewMode}
-                onReadingViewModeChange={onReadingViewModeChange}
-              />
-            ) : null}
           </div>
 
           <div className="flex shrink-0 flex-nowrap items-center justify-end gap-1.5">
             {workspaceStage === 'reading' ? (
               <HeaderPdfVersionControl
-                currentPdfVariantLabel={currentPdfVariantLabel}
                 currentPdfPath={currentPdfPath}
                 availablePdfOptions={availablePdfOptions}
                 onCurrentPdfPathChange={onCurrentPdfPathChange}
@@ -228,6 +204,7 @@ export function ReaderWorkspaceHeader({
             <button
               type="button"
               onClick={onToggleHeaderCollapsed}
+              aria-expanded={!headerCollapsed}
               className="pq-button h-7 min-w-7 px-2 text-pq-sm"
               title={headerCollapsed ? l('展开工具栏', 'Expand Toolbar') : l('收起工具栏', 'Collapse Toolbar')}
             >

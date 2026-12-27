@@ -1,57 +1,83 @@
-<p align="center">
-  <img src="./public/icon.png" width="88" alt="ReadEx">
-</p>
-
+<p align="center"><img src="./public/icon.png" width="72" alt=""></p>
 <h1 align="center">ReadEx</h1>
-
+<p align="center"><strong>Ask a question in a PDF. Check the evidence. Keep the page with your notes.</strong></p>
 <p align="center">
-  A clean academic PDF reader and research workbench with built-in GitHub sync.
+  English · <a href="./README.zh-CN.md">简体中文</a> ·
+  <a href="https://github.com/ZX-Chan/ReadEx/releases">Downloads</a> ·
+  <a href="./docs/metadata.md#english">Venues and rankings</a> ·
+  <a href="./docs/reader-guide.zh-CN.md">Reading guide (中文)</a>
 </p>
 
-<p align="center">
-  English · <a href="./README.zh-CN.md">简体中文</a>
-</p>
+![The ReadEx reader shows Figure 1 alongside Buddy’s answer about Table 2. The next question points to pages 2 and 3.](./docs/assets/readex-reader-en.png)
 
-<p align="center">
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4b5563?style=flat-square" alt="Windows macOS Linux">
-  <img src="https://img.shields.io/badge/built%20with-Electron%20%2B%20React%20%2B%20TS-3b5f8a?style=flat-square" alt="Electron React TypeScript">
-  <a href="./LICENSE">
-    <img src="https://img.shields.io/badge/license-AGPL--3.0--only-b91c1c?style=flat-square" alt="AGPL-3.0-only">
-  </a>
-</p>
+*Sample paper and simulated response. Figure 1 is on page 2 and Table 2 is on page 3. The composer shows both sources before you send the question.*
 
----
+## Try it with one table
 
-ReadEx brings paper management, PDF reading, Markdown + LaTeX notes, a knowledge graph, an AI reading companion, and multi-device GitHub sync into one desktop app.
+Suppose a paper claims that a position prior improves retrieval. You want to see how much it helps.
 
-## Features
+1. **Open the paper.** Drop a PDF into the library and double-click it. To set up Buddy, open **Settings → AI Models**, add a preset and assign it to **QA** under **Role Bindings**. Use an OpenAI-compatible endpoint or a local installation of Codex or agy that you’ve already signed in to.
+2. **Ask a question you can check.** In **Auto**, type “In Table 2, where does the position prior help most?” Look for the table and page number above the draft. Click the token estimate to preview the excerpts.
+3. **Check the numbers.** In the example, News gains 12.0 percentage points and Articles gains 11.9. The difference is just 0.1 points. Open **Check sources**, inspect the table, then ask “Did the authors report confidence intervals?” Use `Alt+←` to return to your place.
+4. **Keep your conclusion.** Save the answer to a note or copy it with the supporting quotes and page numbers. A text match can locate a claim. It takes a closer look at the experiment to decide whether the claim holds.
 
-- **Paper Library** — Organize PDFs with nested folders, Zotero import, DOI/arXiv quick-add, automatic venue & CCF rank matching, citation counts, and custom columns.
-- **PDF Reader & AI Buddy** — Focused reading view with dark-mode PDF inversion, inline translation, persistent margin annotations, and an AI assistant for paper Q&A, citation lookup, and library search (`/hey`).
-- **Markdown + LaTeX Notes** — Write reading notes with live preview and bidirectional links to papers.
-- **Knowledge Graph** — Visualize connections across papers, authors, citations, topics, and notes.
-- **GitHub Private Repo Sync** — Sync library metadata, notes, and deduplicated PDFs across devices via your own private GitHub repository, with no third-party server required.
-- **Customizable Workspace** — Light/Dark themes, top or sidebar navigation, per-task AI model presets, proxy support, and in-app updates.
+## Give Buddy the right context
 
-## Install
+| While reading | Try this |
+| --- | --- |
+| A paragraph needs explaining | Choose **Passage** and check the excerpt as you scroll. Pin it to keep asking about it while you look elsewhere. |
+| A figure is several pages away | Hover over a recognized reference to preview it. Click to jump. Mention “Figure 1 and Table 2” in a question to bring in the associated text. |
+| You need a curve or a formula in the original layout | Hold `Alt` and drag over the relevant area. Check the crop and use an image-capable model. The scope defaults to **Attachments** for a capture. |
+| You want to check the method against an ablation | Open the outline with `Ctrl+Shift+O` and pick the two sections. You can reuse that pair from the answer. |
+| You remember an experiment but forgot the title | In the library, press `/` once, type `hey` and press Enter. Type a clue in the search window for local matches. Press Enter again to ask Buddy to narrow the list. |
 
-- **Windows**: Download the latest `.exe` or `.msi` installer from the **Releases** page on GitHub. Subsequent updates can be installed directly inside the app.
-- **macOS / Linux**: Prebuilt installers are not published for every release; build locally from source below.
+Detection depends on the PDF text layer. Scans, columns and tables split across pages can confuse it. Check the preview, select the exact text or attach a crop. **A figure number includes text only. You decide when to send an image.**
 
-## Development
+## Find the right publication
 
-Requires **Node.js >= 18**.
+![ReadEx library showing both FSE conferences, independent conference grades and journal levels.](./docs/assets/readex-library-en.png)
 
-```bash
+*The library uses fictional papers, sample DOIs and simulated catalog responses. Expand **Venue evidence** to inspect the registered title, issue and matching fields.*
+
+Import PDFs or Zotero records, or add a paper by DOI, arXiv ID or ACL Anthology paper link. Organize papers with folders, tags and saved filters. Explore coauthors, shared topics and linked notes in the graph.
+
+- **Refresh** checks incomplete records, preprints and selected legacy abbreviations. For conflicts, choose **Filter → To review**, select the paper and open **Review metadata**. Compare the sources and choose which fields to apply.
+- **ACL is a CCF A conference.** ReadEx uses proceedings titles and ACL Anthology identifiers to distinguish long papers, short papers and Findings. Expand **Venue evidence** to open the original paper record.
+- **Full names come first.** Foundations of Software Engineering appears as **FSE · SE** and Fast Software Encryption as **FSE · Crypto**. For an older record with only an acronym, ReadEx checks the DOI and leaves the grade blank if it cannot verify the venue.
+- **Rankings stay separate.** ReadEx shows CCF and ICORE for conferences and supports CCF and the Norwegian Register for journals. Missing matches are left ungraded. See [matching rules, editions and attribution](./docs/metadata.md#english).
+
+## What leaves your computer
+
+| Action | Data and usage |
+| --- | --- |
+| Reading, selecting passages, previewing references, checking quotes, ordinary notes and matching rankings | Runs locally without model calls. |
+| Sending a question, regenerating, generating an overview, refining annotations with AI, submitting a `hey` query or testing a connection | Uses the configured service. Requests can include the question, excerpts, recent conversation or attachments. Full-text mode provides the entire extractable text for that turn. |
+| Displaying a venue with an ambiguous name | ReadEx can send its DOI to Crossref and, if enabled, OpenAlex. Title and author checks run locally. The result is cached on this device. |
+| Looking up metadata, citation counts or translations | The relevant service may receive titles, DOIs or text for translation. Metadata lookup uses public catalogs. Automatic title translation on import can use model credits if configured to use AI. |
+| Cloud sync | Optional. Syncs library records, notes, graph data and PDFs to your own private GitHub repository according to your settings. |
+
+Edit Buddy’s prompts and local chat warm-up under **Settings → Overview & QA**. Warm-up starts the client without submitting a question or paper. A local CLI can still use a remote model and consume quota. Token estimates exclude some provider overhead, images and output. [Codex and agy timing notes (中文)](./docs/cli-latency.zh-CN.md)
+
+## Install or build
+
+Check [Releases](https://github.com/ZX-Chan/ReadEx/releases) for Windows installers. This README describes the source tree, which may include changes since the latest release.
+
+Use Node.js 24 and npm for development. The desktop app uses Electron, React, TypeScript, PDF.js and SQLite.
+
+```sh
 git clone https://github.com/ZX-Chan/ReadEx.git
 cd ReadEx
-npm install
-npm run dev            # Run in development mode
-npm run electron:build # Package desktop installer into release/
+npm ci
+npm run dev
 ```
 
-## License & Credits
+| Command | Purpose |
+| --- | --- |
+| `npm run build` | Type-check the app and build into `dist/` |
+| `node --test "tests/*.test.ts" "tests/*.test.mjs"` | Run unit and integration tests |
+| `npm run test:reader` | After building, run the isolated Electron reader test in a desktop session with simulated replies and no API key |
+| `npm run electron:build` | Build local installers in `release/` |
 
-Licensed under [AGPL-3.0-only](./LICENSE). See [TRADEMARKS.md](./TRADEMARKS.md) for naming guidelines.
+## Credits and license
 
-ReadEx is an independent fork of [PaperQuay](https://github.com/WangQrkkk/PaperQuay) (`v0.1.26`) and is not affiliated with or endorsed by the upstream project.
+ReadEx is an independent fork of [PaperQuay v0.1.26](https://github.com/WangQrkkk/PaperQuay) with no official affiliation to the upstream project. Code is licensed under [AGPL-3.0-only](./LICENSE). See the [trademark notice](./TRADEMARKS.md) and [directory data credits](./docs/metadata.md#english).

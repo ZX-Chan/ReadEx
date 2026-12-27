@@ -1,0 +1,10 @@
+/* Keep CSS Custom Highlights as native Chromium rules. The bundled CSS
+   minifier does not yet understand the functional ::highlight() selector. */
+::highlight(readex-pinned) {
+  background-color: color-mix(in srgb, var(--pq-accent) 27%, transparent);
+  text-decoration: underline color-mix(in srgb, var(--pq-accent) 70%, transparent);
+}
+
+::highlight(readex-hover) {
+  background-color: color-mix(in srgb, var(--pq-accent) 18%, transparent);
+}

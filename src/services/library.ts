@@ -188,21 +188,35 @@ export async function assignPaperToLibraryCategory(
   }
 }
 
+export type CitationResult = { count: number; identity: string; url?: string };
+
 export async function fetchLibraryCitations(
   request: { paperIds?: string[] } = {},
-): Promise<Record<string, { count: number; url?: string }>> {
+): Promise<Record<string, CitationResult>> {
   try {
-    return await invoke<Record<string, { count: number; url?: string }>>('library_fetch_citations', { request });
+    return await invoke<Record<string, CitationResult>>('library_fetch_citations', { request });
   } catch {
     return {};
   }
 }
 
+export interface MetadataRefreshResult {
+  checked: number;
+  updated: number;
+  authorsUpdated: number;
+  venuesUpdated: number;
+  doisUpdated: number;
+  missed: number;
+  failed: number;
+  checkedPaperIds: string[];
+  reviewPaperIds: string[];
+}
+
 export async function resolveLibraryVenues(
   request: { paperIds?: string[]; force?: boolean } = {},
-): Promise<{ checked: number; updated: number; authorsUpdated?: number; venuesUpdated?: number }> {
+): Promise<MetadataRefreshResult> {
   try {
-    return await invoke<{ checked: number; updated: number; authorsUpdated?: number; venuesUpdated?: number }>(
+    return await invoke<MetadataRefreshResult>(
       'library_resolve_venues',
       { request },
     );

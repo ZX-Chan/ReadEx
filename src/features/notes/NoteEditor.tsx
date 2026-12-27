@@ -33,6 +33,7 @@ import CharacterCount from '@tiptap/extension-character-count';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import Mathematics from '@tiptap/extension-mathematics';
 import { Markdown } from '@tiptap/markdown';
+import { useLocaleText } from '../../i18n/uiLanguage';
 import { normalizeMarkdownMath } from '../../utils/markdown';
 import { LiveMathInputRules } from './extensions/LiveMathInputRules';
 import { MathEditPopover, type MathEditTarget } from './MathEditPopover';
@@ -110,6 +111,7 @@ import {
   type NoteEditorContextMenuState,
 } from './noteEditorBlockUtils.ts';
 import { normalizeTagInput, noteAnchorBlockFromAnchor } from './noteUtils';
+import { noteAnchorMarkdown, restoreNoteReferences } from './noteAnchorMarkdown';
 import {
   componentBlockNode,
   clearNoteEditorDraft,
@@ -269,25 +271,25 @@ function setTableCellTextSelection(view: EditorView, pointer: TableCellPointer) 
   });
 }
 
-const TEXT = {
-  editorLoading: 'Loading editor...',
-  linkPrompt: '\u8f93\u5165\u94fe\u63a5\u5730\u5740',
-  imagePrompt: '\u8f93\u5165\u56fe\u7247\u5730\u5740\u6216\u672c\u5730 data URL',
-  mathPrompt: '\u8f93\u5165 LaTeX \u516c\u5f0f',
-  headingPlaceholder: '\u8f93\u5165\u6807\u9898...',
-  bodyPlaceholder: 'Start writing...',
-  noNote: 'No note selected',
-  untitled: '\u672a\u547d\u540d\u7b14\u8bb0',
-  tagsPlaceholder: 'Tags',
-  saving: 'Saving...',
-  dirty: 'Unsaved',
-  saved: 'Saved',
-  save: 'Save',
-  externalUpdate: '有外部更新',
-  externalUpdateDescription: '这条笔记已在其他位置保存。刷新后会加载最新版本。',
-  externalUpdateDirtyDescription: '这条笔记已在其他位置保存。当前编辑器还有未保存内容，刷新会用最新版本覆盖当前编辑器。',
-  refresh: '刷新',
-};
+function useNoteText() {
+  const l = useLocaleText();
+  return {
+    headingPlaceholder: l('输入标题…', 'Heading…'),
+    bodyPlaceholder: l('开始记录…', 'Start writing…'),
+    untitled: l('未命名笔记', 'Untitled note'),
+    tagsPlaceholder: l('标签', 'Tags'),
+    saving: l('保存中…', 'Saving…'),
+    dirty: l('未保存', 'Unsaved'),
+    saved: l('已保存', 'Saved'),
+    save: l('保存', 'Save'),
+    failed: l('保存失败', 'Save failed'),
+    retry: l('重试', 'Retry'),
+    externalUpdate: l('有外部更新', 'Updated elsewhere'),
+    externalUpdateDescription: l('这条笔记已在其他位置保存。刷新后会加载最新版本。', 'Refresh to load the version saved elsewhere.'),
+    externalUpdateDirtyDescription: l('当前编辑器还有未保存内容。刷新会用最新版本覆盖当前编辑器。', 'Refreshing will replace your unsaved edits with the latest version.'),
+    refresh: l('刷新', 'Refresh'),
+  };
+}
 
 function createNoteEditorSourceId() {
   return `note-editor-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
@@ -507,6 +509,10 @@ const NoteAnchorBlock = TiptapNode.create<NoteAnchorBlockOptions>({
   addNodeView() {
     return ReactNodeViewRenderer(NoteAnchorBlockView);
   },
+
+  renderMarkdown(node) {
+    return noteAnchorMarkdown(node.attrs?.anchorId || '', node.attrs?.label || 'PDF', true);
+  },
 });
 
 function runSlashCommand(editor: Editor, range: Range, item: NoteSlashCommandItem) {
@@ -695,8 +701,11 @@ export function NoteEditor({
   onJumpToNoteAnchor,
   onLiveOutlineChange,
 }: NoteEditorProps) {
-  const [title, setTitle] = useState('');
-  const [tagText, setTagText] = useState('');
+  const l = useLocaleText();
+  const TEXT = useNoteText();
+  const [title, setTitle] = useState(() => note?.title ?? '');
+  const [tagText, setTagText] = useState(() => note?.tags.join(', ') ?? '');
+  const [failedSaveId, setFailedSaveId] = useState<string | null>(null);
   const [tagEditorOpen, setTagEditorOpen] = useState(false);
   const [tagEditorAnchor, setTagEditorAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [paperLinkOpen, setPaperLinkOpen] = useState(false);
@@ -709,7 +718,7 @@ export function NoteEditor({
     return [...ids];
   });
   const paperLinkRef = useRef<HTMLDivElement | null>(null);
-  const [color, setColor] = useState('#fef3c7');
+  const [color, setColor] = useState(() => note?.color ?? '#fef3c7');
   const [revision, setRevision] = useState(0);
   const [viewMode, setViewMode] = useState<NoteEditorViewMode>(() => detectDefaultNoteMode(note, compact));
   const [markdownDraft, setMarkdownDraft] = useState(() => note?.content || note?.contentText || '');
@@ -1273,7 +1282,10 @@ export function NoteEditor({
     () => signature({ title, tagText, color, snapshot: snapshotRef.current }),
     [color, revision, tagText, title],
   );
-  const dirty = isMarkdownMode
+  // Capture readiness during render. The load effect below updates refs before
+  // the draft effect runs, while state still belongs to the previous note.
+  const hydrated = Boolean(note && loadedNoteIdRef.current === note.id && editor && !editor.isDestroyed);
+  const dirty = hydrated && (isMarkdownMode
     ? Boolean(
         note &&
           (markdownDraft !== savedMarkdownRef.current ||
@@ -1281,7 +1293,8 @@ export function NoteEditor({
             tagText !== savedMetaRef.current.tagText ||
             color !== savedMetaRef.current.color),
       )
-    : Boolean(note && currentSignature !== lastSavedSignatureRef.current);
+    : Boolean(note && currentSignature !== lastSavedSignatureRef.current));
+  const failedSave = Boolean(dirty && failedSaveId === note?.id);
   const currentTags = useMemo(() => normalizeTagInput(tagText), [tagText]);
 
   useEffect(() => {
@@ -1333,6 +1346,7 @@ export function NoteEditor({
       const nextUpdatedAt = detail.updatedAt ?? (detail.note as Note | undefined)?.updatedAt ?? 0;
       const appliedUpdatedAt = appliedUpdatedAtRef.current ?? 0;
 
+      if (nextUpdatedAt && nextUpdatedAt <= appliedUpdatedAt) return;
       if (isNoteRecord(detail.note, note.id)) {
         const incomingNote = detail.note;
         const incomingSnapshot = snapshotFromNote(incomingNote);
@@ -1361,7 +1375,6 @@ export function NoteEditor({
         return;
       }
 
-      if (nextUpdatedAt && nextUpdatedAt <= appliedUpdatedAt) return;
       setExternalUpdateState(true, note.id);
     };
 
@@ -1387,13 +1400,14 @@ export function NoteEditor({
     });
     const appliedUpdatedAt = appliedUpdatedAtRef.current ?? 0;
 
-    if (incomingSignature !== localSignature && (!externalUpdateNote.updatedAt || externalUpdateNote.updatedAt >= appliedUpdatedAt)) {
+    if (incomingSignature !== localSignature && (!externalUpdateNote.updatedAt || externalUpdateNote.updatedAt > appliedUpdatedAt)) {
       externalNoteRef.current = externalUpdateNote;
       setExternalUpdateState(true, note.id);
     }
   }, [color, externalUpdateNote, note, setExternalUpdateState, tagText, title]);
 
   useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
     const incomingSnapshot = snapshotFromNote(note);
     const nextTitle = note?.title ?? '';
     const nextTagText = note?.tags.join(', ') ?? '';
@@ -1456,7 +1470,13 @@ export function NoteEditor({
       incomingUpdatedAt > appliedUpdatedAt &&
       localSignature !== incomingSignature;
 
-    if (incomingHasUnappliedChanges) {
+    // A saved Buddy answer is appended by this very sidebar while its editor
+    // stays mounted offscreen. Adopt it immediately only if there is no local
+    // work in progress. Changes from other editors still use the conflict UI.
+    const acceptSidebarWrite = compact && incomingHasUnappliedChanges &&
+      !dirtyRef.current && !editor.isFocused && !editor.view.composing &&
+      !externalUpdateAvailableRef.current;
+    if (incomingHasUnappliedChanges && !acceptSidebarWrite) {
       if (isNoteRecord(note, noteId)) {
         externalNoteRef.current = note;
       }
@@ -1493,13 +1513,15 @@ export function NoteEditor({
       const shouldApplyContent =
         !sameNote ||
         forceApplyIncoming ||
-        (!editor.isFocused && !dirtyRef.current && editorContentChanged);
+        (acceptSidebarWrite || (!editor.isFocused && !dirtyRef.current && editorContentChanged));
 
       if (shouldApplyContent) {
         if (isRawMarkdownNote) {
           const mdSource = normalizeMarkdownMath(note?.content || note?.contentText || '');
           try {
-            editor.commands.setContent(mdSource, { contentType: 'markdown', emitUpdate: false });
+            const parsed = editor.markdown?.parse(mdSource);
+            if (parsed) editor.commands.setContent(restoreNoteReferences(parsed, note?.anchors ?? []), { emitUpdate: false });
+            else editor.commands.setContent(mdSource, { contentType: 'markdown', emitUpdate: false });
           } catch {
             editor.commands.setContent(incomingSnapshot.contentJson, { emitUpdate: false });
           }
@@ -1527,10 +1549,10 @@ export function NoteEditor({
       setExternalUpdateState(false, noteId ?? undefined);
     }
     setRevision((value) => value + 1);
-  }, [color, editor, note, note?.id, note?.updatedAt, setExternalUpdateState, tagText, title]);
+  }, [color, compact, editor, note, note?.id, note?.updatedAt, setExternalUpdateState, tagText, title]);
 
   useEffect(() => {
-    if (!note || loadedNoteIdRef.current !== note.id || !lastSavedSignatureRef.current) {
+    if (!hydrated || !note || loadedNoteIdRef.current !== note.id || !lastSavedSignatureRef.current) {
       return;
     }
 
@@ -1551,7 +1573,7 @@ export function NoteEditor({
       pendingAnchors: Array.from(pendingAnchorsRef.current.values()),
       updatedAt: Date.now(),
     });
-  }, [color, currentSignature, dirty, note, note?.id, note?.updatedAt, revision, tagText, title]);
+  }, [color, currentSignature, dirty, hydrated, note, note?.id, note?.updatedAt, revision, tagText, title]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed || !note || !pendingAnchorInsert) return;
@@ -1586,12 +1608,13 @@ export function NoteEditor({
   }, [editor, note, onPendingAnchorInsertHandled, pendingAnchorInsert]);
 
   const save = useCallback(async () => {
-    if (!note || saving) return;
-
+    if (!note || saving || !dirty || selfSavingNoteIdRef.current === note.id) return;
+    setFailedSaveId(null);
     const targetNoteId = note.id;
     const startedSeq = dirtySeqRef.current;
     const tags = normalizeTagInput(tagText);
     const sourceId = editorSourceIdRef.current;
+    const expectedUpdatedAt = appliedUpdatedAtRef.current ?? note.updatedAt;
     selfSavingNoteIdRef.current = targetNoteId;
     try {
       if (viewMode !== 'rich') {
@@ -1600,6 +1623,7 @@ export function NoteEditor({
         const updatedNote = await onUpdate(
           targetNoteId,
           {
+            expectedUpdatedAt,
             title: nextTitle,
             color,
             tags,
@@ -1614,6 +1638,7 @@ export function NoteEditor({
           },
           { sourceId },
         );
+        if (!updatedNote) { setFailedSaveId(targetNoteId); return; }
         if (
           lastDirtyPayloadRef.current?.noteId === targetNoteId &&
           lastDirtyPayloadRef.current.seq === startedSeq
@@ -1626,7 +1651,7 @@ export function NoteEditor({
           savedMarkdownRef.current = markdownDraft;
           savedMetaRef.current = { title: nextTitle, tagText, color };
           setExternalUpdateState(false, targetNoteId);
-          setTitle(nextTitle);
+          setTitle(current => current === title ? nextTitle : current);
           setRevision((value) => value + 1);
         }
         return;
@@ -1647,6 +1672,7 @@ export function NoteEditor({
       const updatedNote = await onUpdate(
         targetNoteId,
         {
+          expectedUpdatedAt,
           title: nextTitle,
           color,
           tags,
@@ -1663,6 +1689,7 @@ export function NoteEditor({
         },
         { sourceId },
       );
+      if (!updatedNote) { setFailedSaveId(targetNoteId); return; }
 
       if (
         lastDirtyPayloadRef.current?.noteId === targetNoteId &&
@@ -1679,15 +1706,18 @@ export function NoteEditor({
         savedMetaRef.current = { title: nextTitle, tagText, color };
         setExternalUpdateState(false, targetNoteId);
         lastSavedSignatureRef.current = signature({ title: nextTitle, tagText, color, snapshot });
-        setTitle(nextTitle);
+        setTitle(current => current === title ? nextTitle : current);
         setRevision((value) => value + 1);
       }
+    } catch {
+      // Never mark a failed IPC write as saved or discard its recoverable draft.
+      setFailedSaveId(targetNoteId);
     } finally {
       if (selfSavingNoteIdRef.current === targetNoteId) {
         selfSavingNoteIdRef.current = null;
       }
     }
-  }, [color, editor, markdownDraft, note, onUpdate, saving, setExternalUpdateState, tagText, title, viewMode]);
+  }, [color, dirty, editor, linkedPaperIds, markdownDraft, note, onUpdate, saving, setExternalUpdateState, tagText, title, viewMode]);
 
   const autoSaveTimerRef = useRef<number | null>(null);
   const saveRef = useRef(save);
@@ -1710,7 +1740,7 @@ export function NoteEditor({
       autoSaveTimerRef.current = null;
     }
     const pending = lastDirtyPayloadRef.current;
-    if (!pending) return;
+    if (!pending || externalUpdateAvailableRef.current) return;
     if (onlyIfNoteIdMismatch !== undefined && pending.noteId === onlyIfNoteIdMismatch) {
       return;
     }
@@ -1721,8 +1751,10 @@ export function NoteEditor({
     void Promise.resolve(
       onUpdateRef.current(pending.noteId, pending.patch, { sourceId: pending.sourceId }),
     )
-      .then(() => {
-        clearNoteEditorDraft(pending.sourceId, pending.noteId);
+      .then(updated => {
+        if (updated && lastDirtyPayloadRef.current?.noteId !== pending.noteId) {
+          clearNoteEditorDraft(pending.sourceId, pending.noteId);
+        }
       })
       .catch(() => {
         // Leave local draft recovery intact on error
@@ -1797,23 +1829,22 @@ export function NoteEditor({
     lastDirtyPayloadRef.current = {
       noteId: note.id,
       seq: dirtySeqRef.current,
-      patch,
+      patch: { ...patch, expectedUpdatedAt: appliedUpdatedAtRef.current ?? note.updatedAt },
       sourceId: editorSourceIdRef.current,
     };
 
-    if (saving) {
-      return;
-    }
     if (autoSaveTimerRef.current !== null) {
       window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
     }
+    if (saving || failedSave || externalUpdateAvailable) return;
     autoSaveTimerRef.current = window.setTimeout(() => {
       autoSaveTimerRef.current = null;
       if (dirtyRef.current && !savingRef.current) {
         void saveRef.current();
       }
     }, 800);
-  }, [color, dirty, editor, linkedPaperIds, markdownDraft, note, revision, saving, tagText, title, viewMode]);
+  }, [color, dirty, editor, externalUpdateAvailable, failedSave, linkedPaperIds, markdownDraft, note, revision, saving, tagText, title, viewMode]);
 
   useEffect(() => {
     const handleBeforeUnload = () => {
@@ -1961,10 +1992,20 @@ export function NoteEditor({
         'flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--pq-surface-1)]',
         compact ? 'pq-note-editor-compact' : '',
       )}
+      onKeyDownCapture={(event) => {
+        // ProseMirror handles Enter before bubbling through atomic inline nodes.
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        const link = (event.target as Element).closest('[data-type="noteAnchorLink"]');
+        const id = link?.getAttribute('data-note-anchor-id');
+        if (!id) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) jumpToAnchorId(id);
+      }}
       onKeyDown={handleEditorKeyDown}
     >
       <div className={cn('border-b border-[var(--pq-border)]', compact ? 'px-3 py-2.5' : 'px-4 py-3')}>
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className={cn('flex min-w-0 items-center', compact ? 'flex-wrap gap-x-2 gap-y-1.5' : 'gap-2.5')}>
           {note.type === 'ai-chat' ? (
             <span title="LLM 生成" className="shrink-0 text-[var(--pq-accent)]">
               <Sparkles className="h-4 w-4" strokeWidth={1.9} />
@@ -1974,17 +2015,19 @@ export function NoteEditor({
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             placeholder={TEXT.untitled}
+            title={title}
+            aria-label={l('笔记标题', 'Note title')}
             className={cn(
               'min-w-0 flex-1 bg-transparent font-semibold leading-tight text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]',
               compact ? 'text-base' : 'text-xl',
             )}
           />
 
-          <div className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--pq-text-faint)]">
-            <div className="hidden items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5 sm:inline-flex">
+          <div className={cn('flex shrink-0 items-center gap-1.5 text-xs text-[var(--pq-text-faint)]', compact && 'w-full flex-wrap')}>
+            <div className="mr-auto inline-flex items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5">
               {([
-                { id: 'rich' as const, label: '文档' },
-                { id: 'md-edit' as const, label: '源码' },
+                { id: 'rich' as const, label: l('文档', 'Document') },
+                { id: 'md-edit' as const, label: l('源码', 'Source') },
               ]).map((mode) => (
                 <button
                   key={mode.id}
@@ -1995,9 +2038,14 @@ export function NoteEditor({
                       const exported = getEditorMarkdownSafe(editor);
                       setMarkdownDraft(exported || note.content || note.contentText || '');
                       savedMarkdownRef.current = exported || note.content || note.contentText || '';
-                    } else if (viewMode !== 'rich' && mode.id === 'rich' && editor && !editor.isDestroyed) {
+                    } else if (viewMode !== 'rich' && mode.id === 'rich' && editor && !editor.isDestroyed &&
+                      markdownDraft !== getEditorMarkdownSafe(editor)) {
                       try {
-                        editor.commands.setContent(normalizeMarkdownMath(markdownDraft), { contentType: 'markdown' });
+                        const source = normalizeMarkdownMath(markdownDraft);
+                        const parsed = editor.markdown?.parse(source);
+                        const anchors = mergeAnchors(note.anchors, pendingAnchorsRef.current.values());
+                        if (parsed) editor.commands.setContent(restoreNoteReferences(parsed, anchors));
+                        else editor.commands.setContent(source, { contentType: 'markdown' });
                       } catch {
                         editor.commands.setContent(noteContentToTiptap({ ...note, content: markdownDraft, contentJson: null }));
                       }
@@ -2023,7 +2071,9 @@ export function NoteEditor({
                 {TEXT.externalUpdate}
               </span>
             ) : null}
-            <span>{saving ? TEXT.saving : dirty ? TEXT.dirty : TEXT.saved}</span>
+            <span role="status" className={cn('whitespace-nowrap', failedSave && 'text-[var(--pq-error)]')}>
+              {saving ? TEXT.saving : failedSave ? TEXT.failed : dirty ? TEXT.dirty : TEXT.saved}
+            </span>
 
             <div ref={paperLinkRef} className="relative">
               <button
@@ -2219,7 +2269,7 @@ export function NoteEditor({
 
       {viewMode === 'rich' ? (
         <>
-          <NoteEditorToolbar editor={editor} />
+          <NoteEditorToolbar editor={editor} compact={compact} />
 
           <div
             ref={editorBodyRef}
@@ -2292,7 +2342,7 @@ export function NoteEditor({
 
       <div className="flex items-center justify-between gap-3 border-t border-[var(--pq-border)] px-3 py-2 text-xs text-[var(--pq-text-faint)]">
         <span className="tabular-nums">
-          {viewMode === 'rich' ? snapshotRef.current.wordCount || 0 : countMarkdownWords(markdownDraft)} words
+          {countMarkdownWords(viewMode === 'rich' ? snapshotRef.current.contentText : markdownDraft)} {l('字', 'words')}
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -2303,7 +2353,7 @@ export function NoteEditor({
             title="Ctrl / Cmd + S"
           >
             <Save className="h-3.5 w-3.5" strokeWidth={1.8} />
-            {saving ? TEXT.saving : TEXT.save}
+            {saving ? TEXT.saving : failedSave ? TEXT.retry : TEXT.save}
           </button>
         </div>
       </div>

@@ -5,7 +5,8 @@ import type {
   KnowledgeGraphSnapshot,
 } from '../../types/knowledgeGraph';
 import type { LiteratureCategory, LiteraturePaper } from '../../types/library';
-import { lookupCcfRank, type CcfTier } from '../../utils/ccfRank.ts';
+import type { CcfTier } from '../../utils/ccfRank.ts';
+import { lookupVenueRankings } from '../../utils/venueRankings.ts';
 
 export type WorkspaceViewMode = 'graph' | 'timeline' | 'matrix';
 export type TimelineGrouping = 'category' | 'tag' | 'venue';
@@ -149,11 +150,11 @@ export function formatVenueBadge(
   const yearNum = extractYearNumber(paper?.year ?? fallbackSubtitle);
   const year = yearNum ? String(yearNum) : '';
   const rawPub = (paper?.publication || '').trim();
-  const ccf = lookupCcfRank(rawPub || fallbackSubtitle);
+  const { ccf, icore, shortName } = lookupVenueRankings(rawPub || fallbackSubtitle, paper ?? undefined);
 
   let venue = '';
-  if (ccf?.shortName) {
-    venue = ccf.shortName;
+  if (ccf || icore) {
+    venue = shortName;
   } else if (rawPub) {
     // Prefer parenthesized acronym like "(POPL)" or "(ICSE '24)"
     const paren = rawPub.match(/\(([A-Za-z][A-Za-z0-9&/+ -]{1,14})\)/);
@@ -185,7 +186,7 @@ export function buildCardNodeLabel(
 ): string {
   if (node.type === 'paper') {
     const badge = formatVenueBadge(paper, node.subtitle);
-    const titleLine = shortenText(node.label, 30);
+    const titleLine = shortenText(node.label, 42);
     if (badge.compactBadge) {
       return `${badge.compactBadge}\n${titleLine}`;
     }
@@ -652,6 +653,36 @@ export function extractMatrixRow(
 
 function escapeMarkdownCell(value: string): string {
   return value.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim() || '—';
+}
+
+/** The same bounded input identifies both an AI result and the rows it may enhance. */
+export function matrixEvidence(papers: LiteraturePaper[], locale: 'zh-CN' | 'en-US') {
+  const included = papers.slice(0, 12);
+  const paperDossier = included
+    .map((paper, idx) => {
+      const badge = formatVenueBadge(paper);
+      const authors = (paper.authors ?? [])
+        .slice(0, 4)
+        .map((a) => a.name)
+        .join(', ');
+      const parts = [
+        `[${idx + 1}] paperId: "${paper.id}"`,
+        `Title: ${paper.title}`,
+        badge.compactBadge ? `Venue/Year: ${badge.compactBadge}` : '',
+        authors ? `Authors: ${authors}` : '',
+        paper.keywords?.length ? `Keywords: ${paper.keywords.slice(0, 8).join(', ')}` : '',
+        paper.aiSummary ? `AI Summary: ${shortenText(paper.aiSummary, 600)}` : '',
+        paper.abstractText ? `Abstract: ${shortenText(paper.abstractText, 650)}` : '',
+        paper.userNote ? `User Notes: ${shortenText(paper.userNote, 300)}` : '',
+      ].filter(Boolean);
+      return parts.join('\n');
+    })
+    .join('\n\n---\n\n');
+  const metadataOnly = included.filter(p => ![p.aiSummary, p.abstractText, p.userNote].some(t => t?.trim())).length;
+  return {
+    key: JSON.stringify([locale, papers.map(paper => paper.id), paperDossier]),
+    paperDossier, count: included.length, metadataOnly,
+  };
 }
 
 export function buildMatrixMarkdown(

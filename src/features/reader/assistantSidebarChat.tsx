@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import {
+  ArrowUp,
   BookOpen,
   Bot,
   Brain,
   Camera,
   Check,
+  CircleHelp,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -25,10 +27,18 @@ import {
   Plus,
   Quote,
   RotateCcw,
+  Search,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
+import { previousPageAnswer, searchBuddyChats } from './buddyHistory';
+import { BuddyAttachments } from './BuddyAttachments';
+import { BuddyReadingBar, BuddyReferenceLinks, BuddySectionChips, BuddyFragmentPicker, BuddyAnswerSource, BuddyStarter, BuddyPinAction } from './BuddyReadingBar';
+import { BuddyEvidencePanel } from './BuddyEvidencePanel';
+import { inspectBuddyEvidence } from './buddyEvidence';
+import type { BuddyIndex } from './buddyIndex';
+import { formatBuddyAnswerMarkdown } from './buddyMarkdown';
 import { ReaderBuddyToolsBar } from './ReaderBuddyToolsBar';
 import { injectPageJumpLinks } from './readerBuddyTools';
 import type { LiteraturePaper } from '../../types/library';
@@ -57,6 +67,8 @@ import { formatFileSize } from '../../utils/files';
 import { cleanQaAssistantOutput } from '../../utils/qaOutput';
 import { MarkdownPreview, SectionCard } from './assistantSidebarPrimitives';
 import {
+  cliImageIssue,
+  formatBuddyIssue,
   formatQaContextBadge,
   formatQaContextHint,
   getQaContextBadgeTone,
@@ -236,6 +248,12 @@ type HtmlAnswerSegment =
       content: string;
     };
 
+async function copyChatText(text: string) {
+  if (window.paperquay?.clipboard?.writeText) return window.paperquay.clipboard.writeText(text);
+  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
+  throw new Error('Clipboard unavailable');
+}
+
 function appendMarkdownSegment(segments: HtmlAnswerSegment[], content: string) {
   const trimmed = content.trim();
 
@@ -384,6 +402,32 @@ function shouldRenderHtmlAnswerPreview(content: string): boolean {
       trimmed,
     )
   );
+}
+
+// The composer changes on every keypress and PDF scroll. Only the current
+// streamed reply needs to be parsed again. History uses immutable messages.
+function messagePresenter(index: BuddyIndex | null | undefined) {
+  function format(message: DocumentChatMessage, streaming: boolean) {
+    const assistant = message.role === 'assistant';
+    const rawMessageContent = (assistant ? cleanQaAssistantOutput(message.content) : message.content).trim();
+    const htmlAnswer = assistant && message.renderMode === 'html';
+    const renderHtmlPreview = htmlAnswer && shouldRenderHtmlAnswerPreview(rawMessageContent);
+    const checks = assistant && index !== null && !renderHtmlPreview && !streaming
+      ? inspectBuddyEvidence(index, rawMessageContent) : [];
+    const renderedMessageContent = assistant && !renderHtmlPreview
+      ? injectPageJumpLinks(injectCitationLinks(injectQaSourceAnchorLinks(rawMessageContent), message.citations))
+      : rawMessageContent;
+    return { rawMessageContent, htmlAnswer, renderHtmlPreview, checks, renderedMessageContent };
+  }
+  const cache = new WeakMap<DocumentChatMessage, ReturnType<typeof format>>();
+  return (message: DocumentChatMessage, streaming: boolean) => {
+    if (streaming) return format(message, true);
+    const previous = cache.get(message);
+    if (previous) return previous;
+    const result = format(message, false);
+    cache.set(message, result);
+    return result;
+  };
 }
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
@@ -729,11 +773,12 @@ export interface ChatWorkspacePanelProps {
   onQuoteAttachmentClick?: (attachment: DocumentChatAttachment, messageId?: string) => void;
   onClearAiPinnedTarget?: () => void;
   currentPdfPage?: number;
+  buddyControls?: import('./useBuddyReading').BuddyControls;
   activePinnedAnchorKey?: string | null;
   activePinnedMessageId?: string | null;
   buddyLocateSignal?: { messageId: string; anchorKey?: string; nonce: number } | null;
   onSaveAssistantMessageAsNote?: (message: DocumentChatMessage) => void;
-  onPinAssistantMessageToPdf?: (message: DocumentChatMessage) => void;
+  onPinAssistantMessageToPdf?: (message: DocumentChatMessage, distill?: boolean) => void;
   pinningMessageId?: string | null;
   onJumpToPdfPage?: (pageNumber: number) => void;
   onAddAttachment?: (attachment: DocumentChatAttachment) => void;
@@ -744,7 +789,8 @@ export interface ChatWorkspacePanelProps {
   documentWorkspaceId?: string;
   readerLens?: string;
   onReaderLensChange?: (lens: string) => void;
-  hasLivingNote?: boolean;
+  livingNoteMessageIds?: readonly string[];
+  notesSaving?: boolean;
 }
 
 export function ChatWorkspacePanel({
@@ -794,6 +840,7 @@ export function ChatWorkspacePanel({
   onQuoteAttachmentClick,
   onClearAiPinnedTarget: _onClearAiPinnedTarget,
   currentPdfPage,
+  buddyControls,
   activePinnedAnchorKey = null,
   activePinnedMessageId = null,
   buddyLocateSignal = null,
@@ -809,7 +856,8 @@ export function ChatWorkspacePanel({
   documentWorkspaceId = '',
   readerLens = 'default',
   onReaderLensChange,
-  hasLivingNote = false,
+  livingNoteMessageIds,
+  notesSaving = false,
 }: ChatWorkspacePanelProps) {
   const l = useReaderChatLocaleText();
   const locale = l('zh-CN', 'en-US') as 'zh-CN' | 'en-US';
@@ -829,6 +877,11 @@ export function ChatWorkspacePanel({
   const handleHistoryWheelCapture = useWheelScrollDelegate({ rootRef: historyRootRef });
   const handleChatWheelCapture = useWheelScrollDelegate({ rootRef: chatRootRef });
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historyTarget, setHistoryTarget] = useState<{ session: string; message: string } | null>(null);
+  useEffect(() => {
+    if (!historyOpen) setHistoryQuery('');
+  }, [historyOpen]);
   const [spotlightTarget, setSpotlightTarget] = useState<{
     messageId: string;
     anchorKey?: string;
@@ -898,7 +951,8 @@ export function ChatWorkspacePanel({
         const anchorEl = msgEl.querySelector<HTMLElement>(`[data-src-anchor-key="${escapedKey}"]`);
         if (anchorEl) targetEl = anchorEl;
       }
-      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      const block = targetEl.offsetHeight > container.clientHeight ? 'start' : 'center';
+      targetEl.scrollIntoView({ behavior: 'smooth', block, inline: 'nearest' });
     });
     spotlightTimerRef.current = window.setTimeout(() => {
       spotlightTimerRef.current = null;
@@ -971,47 +1025,48 @@ export function ChatWorkspacePanel({
     modelLabel?: string;
   } | null>(null);
   const selectionQuotePopoverRef = useRef<HTMLDivElement | null>(null);
-  const estimatedContextTokens = useMemo(() => {
-    const windowMessages = messages.slice(-12);
-    let total = 0;
-    for (const msg of windowMessages) {
-      const text = msg.content || '';
-      const cjkMatches = text.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g);
-      const cjkCount = cjkMatches ? cjkMatches.length : 0;
-      const otherCount = Math.max(0, text.length - cjkCount);
-      total += Math.ceil(cjkCount / 1.5 + otherCount / 4);
-      if (msg.attachments && msg.attachments.length > 0) {
-        for (const att of msg.attachments) {
-          if (att.textContent) {
-            total += Math.ceil(att.textContent.length / 3.2);
-          }
-        }
-      }
-    }
-    return total;
-  }, [messages]);
-  const formattedContextTokens = useMemo(() => {
-    if (estimatedContextTokens <= 0) return '';
-    if (estimatedContextTokens >= 1000) {
-      return `~${(estimatedContextTokens / 1000).toFixed(1)}k tok`;
-    }
-    return `~${estimatedContextTokens} tok`;
-  }, [estimatedContextTokens]);
-  const activePreset =
-    qaModelPresets.find((preset) => preset.id === selectedQaPresetId) ?? qaModelPresets[0] ?? null;
+  const chosenSections = buddyControls?.scope === 'sections' ? buddyControls.sections : null;
+  useEffect(() => {
+    if (!chosenSections?.length) return;
+    const frame = window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [chosenSections]);
+  const lastAttachment = attachments[attachments.length - 1];
+  useEffect(() => {
+    if (lastAttachment?.kind !== 'quote' && lastAttachment?.kind !== 'screenshot') return;
+    const frame = window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [lastAttachment?.id]);
   const runningSessionIdSet = useMemo(() => new Set(runningSessionIds), [runningSessionIds]);
   const workspaceMode = layoutMode === 'workspace';
   const orderedSessions = useMemo(
     () => [...sessions].sort((left, right) => right.updatedAt - left.updatedAt),
     [sessions],
   );
+  const questionContext = buddyControls?.preview?.reading;
+  const previousAnswer = useMemo(() => {
+    if (loading || attachments.length || !questionContext?.page || !input.trim()) return;
+    return previousPageAnswer(orderedSessions, questionContext.page, input, questionContext);
+  }, [orderedSessions, loading, attachments.length, questionContext, input]);
+  const resumeAnswer = (session: string, message: string) => {
+    setHistoryTarget({ session, message });
+    if (session !== selectedSessionId) onSessionSelect(session);
+  };
+  const chatMatches = useMemo(() => historyOpen ? searchBuddyChats(orderedSessions, historyQuery) : [],
+    [historyOpen, orderedSessions, historyQuery]);
   const activeSession =
     orderedSessions.find((session) => session.id === selectedSessionId) ?? orderedSessions[0] ?? null;
+  const [sourceReview, setSourceReview] = useState<{ messageId: string; index: number }>();
+  useEffect(() => setSourceReview(undefined), [selectedSessionId]);
+  const savedAnswerIds = useMemo(() => new Set(livingNoteMessageIds), [livingNoteMessageIds]);
+  const hasLivingNote = livingNoteMessageIds !== undefined;
   const selectedSessionRunning = Boolean(
     activeSession && runningSessionIdSet.has(activeSession.id),
   );
   const streamingAssistantMessage =
     selectedSessionRunning && messages[messages.length - 1]?.role === 'assistant';
+  const evidenceIndex = buddyControls ? buddyControls.index : null;
+  const presentMessage = useMemo(() => messagePresenter(evidenceIndex), [evidenceIndex]);
   const handleCreateSessionClick = useCallback(() => {
     onSessionCreate();
     setHistoryOpen(false);
@@ -1024,11 +1079,7 @@ export function ChatWorkspacePanel({
 
     try {
       const cleanText = stripQaSourceAnchors(content);
-      if (window.paperquay?.clipboard?.writeText) {
-        window.paperquay.clipboard.writeText(cleanText);
-      } else if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(cleanText);
-      }
+      await copyChatText(cleanText);
       setCopiedMessageId(messageId);
       window.setTimeout(() => {
         setCopiedMessageId((current) => (current === messageId ? null : current));
@@ -1049,7 +1100,9 @@ export function ChatWorkspacePanel({
     const blocks: string[] = [header];
     let turn = 0;
     for (const msg of messages) {
-      const clean = stripQaSourceAnchors(msg.role === 'assistant' ? cleanQaAssistantOutput(msg.content) : msg.content).trim();
+      const clean = msg.role === 'assistant'
+        ? formatBuddyAnswerMarkdown(buddyControls?.index, cleanQaAssistantOutput(msg.content), locale === 'en-US')
+        : stripQaSourceAnchors(msg.content).trim();
       if (!clean) continue;
       if (msg.role === 'user') {
         turn += 1;
@@ -1060,7 +1113,7 @@ export function ChatWorkspacePanel({
       }
     }
     return blocks.join('\n\n---\n\n');
-  }, [activeSession?.title, documentTitle, l, locale, messages]);
+  }, [activeSession?.title, buddyControls?.index, documentTitle, l, locale, messages]);
   const handleDownloadSessionMarkdown = useCallback(() => {
     if (messages.length === 0) return;
     const md = buildSessionMarkdown();
@@ -1083,11 +1136,7 @@ export function ChatWorkspacePanel({
     if (messages.length === 0) return;
     try {
       const md = buildSessionMarkdown();
-      if (window.paperquay?.clipboard?.writeText) {
-        window.paperquay.clipboard.writeText(md);
-      } else if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(md);
-      }
+      await copyChatText(md);
       setExportCopied(true);
       window.setTimeout(() => setExportCopied(false), 1600);
       setExportMenuOpen(false);
@@ -1191,26 +1240,29 @@ export function ChatWorkspacePanel({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [selectionQuotePopover]);
-  const suggestionPrompts = [
-    l('审稿视角核查核心 Claim 与实验支撑', 'Audit core claims against experiments as a reviewer'),
-    l('梳理文中关键符号与公式定义（附页码）', 'Build a symbol & equation table with page numbers'),
-    l('整理组会 3 分钟提纲与复现清单', 'Draft a 3-min talk outline and repro checklist'),
-  ];
-  const canSubmit = composerInput.value.trim().length > 0 && !selectedSessionRunning;
+  const promptReady = composerInput.value.trim().length > 0 && !selectedSessionRunning && !buddyControls?.loadingAttachments && !screenshotLoading;
+  const issue = promptReady && hasBlocks ? buddyControls?.preview?.issue : undefined;
+  // If indexing failed, allow an explicit retry. Always recheck the exact
+  // characters submitted, even if the deferred preview is a keystroke behind.
+  const activeQaPreset =
+    qaModelPresets.find((preset) => preset.id === selectedQaPresetId) ?? qaModelPresets[0] ?? null;
+  const imageIssue = cliImageIssue(activeQaPreset, attachments, l);
+  const canSubmit = promptReady && !imageIssue && issue !== 'too-many-pages';
+  const issueText = imageIssue || (issue ? formatBuddyIssue(issue, l) : '');
   const composerActions = [
     {
       key: 'image',
       icon: ImagePlus,
       label: l('添加图片', 'Add images'),
       onClick: onSelectImageAttachments,
-      disabled: false,
+      disabled: Boolean(buddyControls?.loadingAttachments),
     },
     {
       key: 'file',
       icon: Paperclip,
       label: l('添加文件', 'Add files'),
       onClick: onSelectFileAttachments,
-      disabled: false,
+      disabled: Boolean(buddyControls?.loadingAttachments),
     },
     {
       key: 'screenshot',
@@ -1237,8 +1289,6 @@ export function ChatWorkspacePanel({
   const compactComposer = composerWidth > 0 && composerWidth <= CHAT_COMPOSER_COMPACT_WIDTH;
   const ultraCompactComposer =
     composerWidth > 0 && composerWidth <= CHAT_COMPOSER_ULTRA_COMPACT_WIDTH;
-  const activeQaPreset =
-    qaModelPresets.find((preset) => preset.id === selectedQaPresetId) ?? qaModelPresets[0] ?? null;
   const qaReasoningCapability = useMemo(
     () => resolveModelReasoningCapability(activeQaPreset),
     [activeQaPreset],
@@ -1286,6 +1336,7 @@ export function ChatWorkspacePanel({
 
     previousLastMessageIdRef.current = lastMessageId;
 
+    if (!loading && spotlightTimerRef.current !== null) return;
     if (lastMessageChanged) {
       shouldStickToBottomRef.current = true;
     }
@@ -1298,6 +1349,7 @@ export function ChatWorkspacePanel({
     window.requestAnimationFrame(() => {
       const nextScrollElement = chatScrollRef.current;
 
+      if (!loading && spotlightTimerRef.current !== null) return;
       if (!nextScrollElement || (!shouldStickToBottomRef.current && !isNearScrollBottom(nextScrollElement))) {
         return;
       }
@@ -1305,6 +1357,12 @@ export function ChatWorkspacePanel({
       nextScrollElement.scrollTop = nextScrollElement.scrollHeight;
     });
   }, [loading, messages]);
+
+  useEffect(() => {
+    if (historyTarget?.session !== selectedSessionId || !historyTarget) return;
+    triggerSpotlight(historyTarget.message);
+    setHistoryTarget(null);
+  }, [selectedSessionId, historyTarget, triggerSpotlight]);
 
   useEffect(() => {
     const composerElement = composerRef.current;
@@ -1420,8 +1478,8 @@ export function ChatWorkspacePanel({
             className="pq-reader-sidebar-chat-toolbar grid min-h-7 grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5"
           >
             <div className="min-w-0 pr-1">
-              <div className="truncate text-pq-base font-semibold text-[var(--pq-text)]">
-                {activeSession?.title || l('新对话', 'New Chat')}
+              <div className="truncate text-pq-base font-semibold text-[var(--pq-text)]" title={activeSession?.title}>
+                {messages.length ? activeSession?.title || 'Buddy' : l('Buddy 伴读', 'Buddy')}
               </div>
             </div>
 
@@ -1492,6 +1550,7 @@ export function ChatWorkspacePanel({
                       {onSaveSessionAsNote ? (
                         <button
                           type="button"
+                          disabled={selectedSessionRunning || notesSaving}
                           onClick={() => {
                             onSaveSessionAsNote();
                             setExportMenuOpen(false);
@@ -1618,54 +1677,34 @@ export function ChatWorkspacePanel({
               shouldStickToBottomRef.current = false;
             }
           }}
-          className="pq-reader-sidebar-chat-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-transparent px-4 py-6"
+          className="pq-reader-sidebar-chat-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-transparent px-4 py-4"
         >
           {messages.length === 0 ? (
-            <div className="flex min-h-full flex-col items-center justify-center px-3 py-6">
-              <div className="w-full max-w-[300px]">
-                <h2 className="text-center text-pq-md font-semibold tracking-tight text-[var(--pq-text)]">
-                  ReadEx Buddy
-                </h2>
-                <div className="mt-4 space-y-1.5">
-                  {suggestionPrompts.slice(0, 3).map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      onClick={() => onInputChange(prompt)}
-                      className="flex w-full items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-transparent px-3 py-2 text-left text-pq-base leading-[1.45] text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
-                    >
-                      <span className="truncate">{prompt}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
+            buddyControls ? (
+              <BuddyStarter controls={buddyControls} sessions={orderedSessions} onResume={resumeAnswer}
+                onFill={question => {
+                  onInputChange(question);
+                  window.requestAnimationFrame(() => textareaRef.current?.focus());
+                }}
+              />
+            ) : <div className="text-center text-pq-base text-[var(--pq-text-muted)]">ReadEx Buddy</div>
           ) : (
             <div
-              className="mx-auto max-w-3xl space-y-6"
+              className="mx-auto max-w-3xl space-y-2.5"
               onMouseLeave={() => scheduleClearQaHover(120)}
             >
               {messages.map((message) => {
                 const assistantMessage = message.role === 'assistant';
-                const rawMessageContent = (
-                  assistantMessage ? cleanQaAssistantOutput(message.content) : message.content
-                ).trim();
-                const htmlAnswer = assistantMessage && message.renderMode === 'html';
-                const renderHtmlPreview = htmlAnswer && shouldRenderHtmlAnswerPreview(rawMessageContent);
+                const isInNote = savedAnswerIds.has(message.id);
+                const { rawMessageContent, htmlAnswer, renderHtmlPreview, checks, renderedMessageContent } =
+                  presentMessage(message, streamingAssistantMessage && messages[messages.length - 1]?.id === message.id);
                 const qaContextBadge = assistantMessage ? formatQaContextBadge(message.qaContext, l) : null;
                 const qaContextHint = assistantMessage ? formatQaContextHint(message.qaContext, l) : null;
                 const qaContextBadgeTone = assistantMessage
                   ? getQaContextBadgeTone(message.qaContext)
                   : 'neutral';
-                const renderedMessageContent = assistantMessage && !renderHtmlPreview
-                  ? injectPageJumpLinks(
-                      injectCitationLinks(
-                        injectQaSourceAnchorLinks(rawMessageContent),
-                        message.citations,
-                      ),
-                    )
-                  : rawMessageContent;
                 const buildBlockHoverPayload = (element: HTMLElement): QaPassageHoverPayload | null => {
+                  if (element.querySelector('[data-src-unverified]')) return null;
                   const text = element.textContent?.trim() ?? '';
                   if (!text) return null;
                   const citationLabels = Array.from(
@@ -1843,6 +1882,26 @@ export function ChatWorkspacePanel({
                               a: ({ href, children, ...props }) => {
                                 const sourceAnchor = href ? parseQaSourceAnchorHref(href) : null;
                                 if (sourceAnchor) {
+                                  const checkIndex = checks.findIndex(item => item.anchor.anchorKey === sourceAnchor.anchorKey &&
+                                    item.anchor.quote === sourceAnchor.quote);
+                                  const check = checks[checkIndex];
+                                  if (check && check.status !== 'matched' && check.status !== 'pending') {
+                                    const hint = check.status === 'elsewhere' && check.excerpt
+                                      ? l('页码不符，查看第 ' + check.excerpt.page + ' 页候选', 'Page mismatch. Check p.' + check.excerpt.page)
+                                      : l('引文待核对，查看详情', 'Unverified quote. Check the source');
+                                    return (
+                                      <button type="button" data-src-unverified={check.status} className="pq-source-warning"
+                                        title={hint} aria-label={'p.' + sourceAnchor.pageNumber + ' · ' + hint}
+                                        onClick={event => {
+                                          event.stopPropagation();
+                                          cancelHoverTimers();
+                                          onQaPassageHover?.(null);
+                                          setSourceReview({ messageId: message.id, index: checkIndex });
+                                        }}>
+                                        <CircleHelp size={12} />{children}
+                                      </button>
+                                    );
+                                  }
                                   const isPinnedChip =
                                     activePinnedMessageId === message.id &&
                                     Boolean(activePinnedAnchorKey) &&
@@ -2022,7 +2081,23 @@ export function ChatWorkspacePanel({
                           </div>
                         ) : null}
 
-                        {qaContextHint ? (
+                        {checks.length > 0 && (
+                          <BuddyEvidencePanel
+                            items={checks}
+                            onCopy={() => copyChatText(formatBuddyAnswerMarkdown(
+                              buddyControls?.index, rawMessageContent, locale === 'en-US', documentTitle,
+                            ))}
+                            review={sourceReview?.messageId === message.id ? sourceReview : undefined}
+                            messageId={message.id}
+                            onJump={onQaPassagePin ?? onQaPassageDoubleClick}
+                            onPage={onJumpToPdfPage}
+                            onQuote={onAddAttachment}
+                          />
+                        )}
+                        {message.qaContext?.reading && rawMessageContent ? (
+                          <BuddyAnswerSource message={message} onJump={onJumpToPdfPage} onReuse={buddyControls?.chooseSections}
+                            index={buddyControls?.index} onPassage={onQaPassagePin ?? onQaPassageDoubleClick} />
+                        ) : qaContextHint && !message.qaContext?.reading ? (
                           <p className="mt-1.5 text-pq-xs leading-4 text-[var(--pq-text-faint)]">
                             {qaContextHint}
                           </p>
@@ -2096,8 +2171,7 @@ export function ChatWorkspacePanel({
                           </div>
                         ) : null}
 
-                        {/* Hover-reveal meta + actions row, below the answer */}
-                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-pq-xs text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100">
+                        <div className="pq-answer-actions flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-pq-xs text-[var(--pq-text-muted)]">
                           <div className="flex min-w-0 items-center gap-1.5">
                             {message.modelLabel ? (
                               <span
@@ -2112,7 +2186,7 @@ export function ChatWorkspacePanel({
                                 HTML
                               </span>
                             ) : null}
-                            {qaContextBadge ? (
+                            {qaContextBadge && !message.qaContext?.reading ? (
                               <span
                                 className={cn(
                                   'shrink-0 whitespace-nowrap rounded-[var(--pq-radius-sm)] border px-1.5 py-0.5 text-pq-xs font-medium',
@@ -2179,27 +2253,13 @@ export function ChatWorkspacePanel({
                               {(onPinAssistantMessageToPdf || onSaveAssistantMessageAsNote) ? (
                                 <span className="mx-1 h-3 w-px shrink-0 bg-[var(--pq-border)]" aria-hidden="true" />
                               ) : null}
-                              {onPinAssistantMessageToPdf ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onPinAssistantMessageToPdf({
-                                      ...message,
-                                      content: rawMessageContent,
-                                    })
-                                  }
+                              {onPinAssistantMessageToPdf && (
+                                <BuddyPinAction
+                                  working={pinningMessageId === message.id}
                                   disabled={Boolean(pinningMessageId)}
-                                  className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[var(--pq-radius-sm)] px-1.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)] disabled:cursor-not-allowed disabled:opacity-60"
-                                  title={l('批注到 PDF', 'Pin to PDF')}
-                                >
-                                  <Pin className="h-3 w-3 shrink-0" strokeWidth={1.8} />
-                                  {pinningMessageId === message.id ? (
-                                    <span className="pq-shimmer-text">{l('提炼中…', 'Pinning…')}</span>
-                                  ) : (
-                                    <span>{l('批注', 'Pin')}</span>
-                                  )}
-                                </button>
-                              ) : null}
+                                  onPin={distill => onPinAssistantMessageToPdf({ ...message, content: rawMessageContent }, distill)}
+                                />
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -2208,16 +2268,17 @@ export function ChatWorkspacePanel({
                                     content: rawMessageContent,
                                   })
                                 }
-                                disabled={!onSaveAssistantMessageAsNote}
+                                data-reading-note={isInNote ? 'saved' : 'save'}
+                                disabled={!onSaveAssistantMessageAsNote || selectedSessionRunning || notesSaving}
                                 className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[var(--pq-radius-sm)] px-1.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-50"
                                 title={
-                                  hasLivingNote
+                                  isInNote ? l('已存入精读笔记，点击查看', 'Saved. Open reading note') : hasLivingNote
                                     ? l('追加到本篇精读笔记', 'Append to reading note')
                                     : l('创建本篇精读笔记', 'Create reading note')
                                 }
                               >
-                                <FilePlus2 className="h-3 w-3 shrink-0" strokeWidth={1.8} />
-                                <span>{hasLivingNote ? l('追加笔记', 'Append') : l('笔记', 'Note')}</span>
+                                {isInNote ? <BookOpen size={13} /> : <FilePlus2 size={13} />}
+                                <span>{isInNote ? l('看笔记', 'Open note') : hasLivingNote ? l('追加笔记', 'Append') : l('笔记', 'Note')}</span>
                               </button>
                             </div>
                           ) : null}
@@ -2303,7 +2364,8 @@ export function ChatWorkspacePanel({
                                         : Paperclip;
 
                               const quotePageNumber =
-                                attachment.kind === 'quote' ? attachment.pdfLocation?.pageNumber : undefined;
+                                attachment.kind === 'quote' || attachment.kind === 'screenshot'
+                                  ? attachment.pdfLocation?.pageNumber : undefined;
                               if (quotePageNumber && onQuoteAttachmentClick) {
                                 return (
                                   <button
@@ -2348,7 +2410,7 @@ export function ChatWorkspacePanel({
                         ) : null}
 
                         {editingMessageId !== message.id ? (
-                          <span className="mt-1 flex items-center gap-1.5 px-1 text-pq-xs text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                          <span className="mt-1 flex items-center gap-1.5 px-1 text-pq-xs text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100">
                             <span>{formatChatSessionTime(message.createdAt, locale)}</span>
                             {onEditUserMessage ? (
                               <button
@@ -2430,6 +2492,17 @@ export function ChatWorkspacePanel({
 
         <div className="pq-reader-sidebar-chat-composer-footer shrink-0 bg-transparent px-3 pb-3 pt-1.5">
           <div className="mx-auto w-full max-w-3xl">
+          {previousAnswer && (
+            <button type="button" className="pq-previous-answer mb-1 flex w-full items-center gap-1.5 rounded-md bg-[var(--pq-accent-soft)] px-2.5 py-1.5 text-left text-pq-sm text-[var(--pq-accent)]"
+              onClick={() => resumeAnswer(previousAnswer.session, previousAnswer.message)}>
+              <BookOpen size={14} className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{questionContext?.scope === 'passage'
+                ? l('这一段问过相同问题', 'Already asked about this passage')
+                : questionContext?.scope === 'sections' ? l('相同选节下问过这个问题', 'Already asked about this selection')
+                  : l('这一页问过相同问题', 'Already asked on this page')}</span>
+              <span className="shrink-0 font-medium">{l('查看上次回答', 'View answer')}</span>
+            </button>
+          )}
           <ReaderBuddyToolsBar
             documentWorkspaceId={documentWorkspaceId}
             documentTitle={documentTitle}
@@ -2442,69 +2515,26 @@ export function ChatWorkspacePanel({
             onOpenLibraryPaper={onOpenLibraryPaper}
             hasPdf={hasBlocks}
           />
-          {attachments.length > 0 ? (
-            <div className="mb-2 flex flex-wrap gap-1.5">
-              {attachments.map((attachment) => {
-                const isQuote = attachment.kind === 'quote';
-                const isPaper = attachment.kind === 'paper';
-                const isAccent = isQuote || isPaper;
-                const AttachmentIcon = isQuote
-                  ? Quote
-                  : isPaper
-                    ? BookOpen
-                    : attachment.kind === 'image'
-                      ? ImagePlus
-                      : attachment.kind === 'screenshot'
-                        ? Camera
-                        : Paperclip;
-
-                return (
-                  <div
-                    key={attachment.id}
-                    title={attachment.textContent || attachment.summary || attachment.name}
-                    className={cn(
-                      'inline-flex max-w-full items-center gap-1.5 rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm',
-                      isAccent
-                        ? 'border-[var(--pq-accent-border)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
-                        : 'border-[var(--pq-border)] bg-[var(--pq-surface-2)] text-[var(--pq-text-muted)]',
-                    )}
-                  >
-                    {attachment.dataUrl &&
-                    (attachment.kind === 'image' || attachment.kind === 'screenshot') ? (
-                      <img
-                        src={attachment.dataUrl}
-                        alt={attachment.name}
-                        className="h-5 w-5 rounded-[var(--pq-radius-sm)] object-cover"
-                      />
-                    ) : (
-                      <AttachmentIcon className="h-3 w-3 shrink-0" strokeWidth={1.9} />
-                    )}
-                    <span className={cn('shrink-0 font-medium', isAccent ? 'text-[var(--pq-accent)]' : 'text-[var(--pq-text)]')}>
-                      {attachment.name}
-                    </span>
-                    {isAccent && attachment.summary ? (
-                      <span className="max-w-[180px] truncate opacity-80">{attachment.summary}</span>
-                    ) : (
-                      <span className="shrink-0 text-pq-xs opacity-70">{formatFileSize(attachment.size)}</span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onRemoveAttachment(attachment.id)}
-                      className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] opacity-70 hover:bg-[var(--pq-hover)] hover:opacity-100"
-                      aria-label={l('移除', 'Remove')}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })}
+          {buddyControls?.loadingAttachments && (
+            <div role="status" className="mb-2 flex items-center gap-2 text-pq-sm text-[var(--pq-text-muted)]">
+              <Loader2 size={13} className="animate-spin" />{l('正在本机读取附件…', 'Reading attachments locally…')}
             </div>
-          ) : null}
+          )}
+          {attachments.length > 0 && <BuddyAttachments items={attachments} onRemove={onRemoveAttachment} />}
 
           <div
             ref={composerRef}
-            className="pq-chat-composer pq-assistant-composer px-2.5 pb-1.5 pt-2"
+            className="pq-chat-composer pq-assistant-composer px-2.5 pb-2 pt-2"
           >
+            {buddyControls && hasBlocks && <BuddyReadingBar controls={buddyControls} hasAttachments={attachments.length > 0} />}
+            {buddyControls && <BuddyReferenceLinks controls={buddyControls} />}
+            {buddyControls && <BuddySectionChips controls={buddyControls} onJump={onJumpToPdfPage} />}
+            {buddyControls && <BuddyFragmentPicker controls={buddyControls} onJump={onQaPassagePin ?? onQaPassageDoubleClick} />}
+            {issueText && issueText !== error && (
+              <div role="status" className="px-1 pb-1 text-pq-sm leading-relaxed text-[var(--pq-error)]">
+                {issueText}
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               value={composerInput.value}
@@ -2526,10 +2556,21 @@ export function ChatWorkspacePanel({
               }}
               placeholder={
                 hasBlocks
-                  ? l('问 Buddy…', 'Ask Buddy…')
+                  ? attachments.some(a => a.kind === 'screenshot')
+                    ? l('想了解图里的哪一部分？', 'Ask about the selected region…')
+                    : attachments.some(a => a.kind === 'quote')
+                      ? l('想问这段原文的什么问题？', 'Ask about the selected passage…')
+                      : chosenSections?.length === 2
+                        ? l('想对照这两节了解什么？', 'Compare the two selected sections…')
+                        : chosenSections?.length
+                          ? l('围绕选中的章节提问…', 'Ask about the selected section…')
+                          : buddyControls?.scope === 'passage'
+                            ? l('问问这一段，不带对话历史…', 'Ask about this passage without history…')
+                            : l('问问这一页，或追问刚才的回答…', 'Ask about this page or follow up…')
                   : l('打开 PDF 后提问…', 'Open a PDF first…')
               }
-              className="min-h-[28px] w-full resize-none overflow-y-auto border-0 bg-transparent px-0.5 py-0 text-pq-base leading-[1.45] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
+              aria-label={l('向 Buddy 提问', 'Ask Buddy')}
+              className="min-h-[36px] w-full resize-none overflow-y-auto border-0 bg-transparent px-0.5 py-0 text-pq-base leading-[1.45] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
             />
 
             <div className="mt-1 flex flex-nowrap items-center justify-between gap-1.5">
@@ -2646,18 +2687,7 @@ export function ChatWorkspacePanel({
                 ) : null}
               </div>
 
-              <div className="flex min-w-0 shrink-0 items-center gap-0.5">
-                {formattedContextTokens ? (
-                  <span
-                    className="mr-0.5 inline-flex shrink-0 rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] px-1.5 py-0.5 text-pq-xs tabular-nums text-[var(--pq-text-faint)]"
-                    title={l(
-                      `当前上下文窗口（最近 ${Math.min(messages.length, 12)} 条消息）约 ${estimatedContextTokens} tokens`,
-                      `Context window (last ${Math.min(messages.length, 12)} messages): ~${estimatedContextTokens} tokens`,
-                    )}
-                  >
-                    {formattedContextTokens}
-                  </span>
-                ) : null}
+              <div className="pq-composer-models flex min-w-0 items-center gap-0.5">
                 <ModelPresetPicker
                   l={l}
                   presets={qaModelPresets}
@@ -2687,7 +2717,7 @@ export function ChatWorkspacePanel({
                       className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-error-bg)] px-2 text-pq-xs font-medium text-[var(--pq-error)] transition-colors hover:opacity-90"
                     >
                       <Square className="h-2.5 w-2.5 fill-current" strokeWidth={2} />
-                      <span>{l('停止', 'Stop')}</span>
+                      <span className="sr-only">{l('停止', 'Stop')}</span>
                     </button>
                   ) : (
                     <span
@@ -2697,7 +2727,13 @@ export function ChatWorkspacePanel({
                       <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
                     </span>
                   )
-                ) : null}
+                ) : (
+                  <button type="button" disabled={!canSubmit} className="pq-ask-submit"
+                    title={issueText || l('发送 (Enter)，Shift + Enter 换行', 'Send (Enter), Shift + Enter for a new line')}
+                    aria-label={l('发送', 'Send')} onClick={() => onSubmit(composerInput.value)}>
+                    <ArrowUp size={16} strokeWidth={2.2} />
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -2726,21 +2762,32 @@ export function ChatWorkspacePanel({
             </button>
           </div>
 
+          <label className="pq-history-search">
+            <Search size={14} />
+            <input
+              autoFocus
+              type="search"
+              value={historyQuery}
+              onChange={event => setHistoryQuery(event.target.value)}
+              placeholder={l('搜问题、回答或页码，如 p.3', 'Search chats or pages, e.g. p.3')}
+              aria-label={l('搜索本文对话', 'Search chats in this paper')}
+            />
+          </label>
           <div
             ref={historyRootRef}
             onWheelCapture={handleHistoryWheelCapture}
             data-wheel-scroll-target
             className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-2"
           >
-            {orderedSessions.length > 0 ? (
+            {chatMatches.length > 0 ? (
               <div className="space-y-0.5">
-                {orderedSessions.map((session) => {
+                {chatMatches.map(({ session, messageId, page, snippet }) => {
                   const active = session.id === selectedSessionId;
                   const running = runningSessionIdSet.has(session.id);
 
                   return (
                     <div
-                      key={session.id}
+                      key={messageId || session.id}
                       className={cn(
                         'group flex items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 py-1.5 transition',
                         active ? 'bg-[var(--pq-accent-soft)]' : 'hover:bg-[var(--pq-hover)]',
@@ -2749,6 +2796,7 @@ export function ChatWorkspacePanel({
                       <button
                         type="button"
                         onClick={() => {
+                          if (messageId) setHistoryTarget({ session: session.id, message: messageId });
                           onSessionSelect(session.id);
                           setHistoryOpen(false);
                         }}
@@ -2762,14 +2810,18 @@ export function ChatWorkspacePanel({
                         >
                           {session.title || l('未命名对话', 'Untitled Chat')}
                         </div>
+                        <div className="mt-1 flex items-center gap-1.5 text-pq-xs text-[var(--pq-text-muted)]">
+                          {page && <span className="shrink-0 text-[var(--pq-accent)]">p.{page}</span>}
+                          <span className="truncate">{snippet || formatChatSessionTime(session.updatedAt, locale)}</span>
+                        </div>
                       </button>
-                      {running ? (
+                      {running && !messageId ? (
                         <Loader2
                           className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--pq-accent)]"
                           strokeWidth={1.8}
                         />
                       ) : null}
-                      <button
+                      {!messageId && <button
                         type="button"
                         disabled={running}
                         onClick={() => onSessionDelete(session.id)}
@@ -2778,14 +2830,15 @@ export function ChatWorkspacePanel({
                         title={l('删除会话', 'Delete chat')}
                       >
                         <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />
-                      </button>
+                      </button>}
                     </div>
                   );
                 })}
               </div>
             ) : (
               <div className="rounded-[var(--pq-radius-sm)] border border-dashed border-[var(--pq-border)] px-4 py-6 text-center text-sm leading-6 text-[var(--pq-text-muted)]">
-                {l('还没有问答历史。创建新对话后即可开始。', 'No chat history yet. Create a new chat to get started.')}
+                {historyQuery.trim() ? l('这篇论文中没有匹配的对话。', 'No matching chats in this paper.') :
+                  l('暂无对话记录。', 'No chat history yet.')}
               </div>
             )}
           </div>

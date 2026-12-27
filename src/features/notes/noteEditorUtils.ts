@@ -64,6 +64,12 @@ export function buildNoteEditorDraftKey(editorSourceId: string, noteId: string):
   return `${editorSourceId}::${noteId}`;
 }
 
+/** Appending from the chat must not move the version underneath a failed
+ * autosave. Peek without cloning the editor contents or clearing the draft. */
+export function hasNoteEditorDraft(editorSourceId: string, noteId: string) {
+  return noteEditorDrafts.has(buildNoteEditorDraftKey(editorSourceId, noteId));
+}
+
 export function readNoteEditorDraft(
   editorSourceId: string,
   noteId: string,

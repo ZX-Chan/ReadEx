@@ -50,3 +50,11 @@ test('appendUniqueChatAttachments preserves the original array when nothing is a
 
   assert.equal(next, existing);
 });
+
+test('different quotes and crops of equal byte size can be attached together', () => {
+  const a = attachment({ kind: 'quote', textContent: 'alpha', name: 'p.1' });
+  const b = attachment({ kind: 'quote', textContent: 'bravo', name: 'p.1' });
+  const c = attachment({ kind: 'screenshot', dataUrl: 'data:image/png;base64,a', name: 'p.1' });
+  const d = attachment({ kind: 'screenshot', dataUrl: 'data:image/png;base64,b', name: 'p.1' });
+  assert.deepEqual(appendUniqueChatAttachments([a], [b, c, a, d, c]), [a, b, c, d]);
+});

@@ -1,5 +1,7 @@
 export interface LibraryFilterSnapshot {
   ccfFilters: string[];
+  icoreFilters?: string[];
+  journalFilters?: string[];
   venueFilters: string[];
   yearFrom: string;
   yearTo: string;

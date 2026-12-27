@@ -181,4 +181,8 @@ $RECYCLE.BIN/
 AGENTS.md
 
 # Unused upstream demo media (~48 MB show.gif and old screenshots)
-docs/assets/
+docs/assets/*
+!docs/assets/readex-reader-zh.png
+!docs/assets/readex-reader-en.png
+!docs/assets/readex-library-zh.png
+!docs/assets/readex-library-en.png

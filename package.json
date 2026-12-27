@@ -1,7 +1,7 @@
 {
   "name": "readex",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "AI-assisted desktop literature reader and library manager.",
   "author": {
     "name": "ReadEx",
@@ -15,6 +15,7 @@
     "dev": "node electron/dev.cjs",
     "electron:dev": "node electron/dev.cjs",
     "build": "tsc && vite build",
+    "test:reader": "node tests/buddyReader.smoke.cjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "electron:build": "npm run build && node electron/build.cjs"
   },

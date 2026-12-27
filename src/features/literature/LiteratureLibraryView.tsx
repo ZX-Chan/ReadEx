@@ -8,7 +8,9 @@ import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { citationIdentity } from '../../../electron/backend/publicationIdentifiers.mjs';
+import { useVenueVerification } from './useVenueVerification';
+import { MetadataReviewDialog } from './components/MetadataReviewDialog';
 import { Bot, Copy, FileDown, FileText, FolderMinus, FolderTree, GitCompare, RotateCcw, Sparkles, Star, Tag, Trash2, X } from 'lucide-react';
 import { CITATIONS_CACHE_UPDATED_EVENT } from '../../utils/sqliteUiMetaSync';
 import { QuickAddIdentifierDialog } from './components/QuickAddIdentifierDialog';
@@ -29,7 +31,11 @@ import {
 import { listNotes } from '../../services/notes';
 import type { Note } from '../../types/notes';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
-import { useLocaleText } from '../../i18n/uiLanguage';
+import { useAppLocale, useLocaleText } from '../../i18n/uiLanguage';
+import { loadPaperHistoryMap } from '../../utils/paperHistory';
+import { createQuickNotes } from './quickNotes';
+import { collectPaperResumes, type DiscussionLink, type PaperResume } from './readingResume';
+import './libraryReading.css';
 import { lookupLiteratureMetadata } from '../../services/metadata';
 import { groupDuplicatePapers } from '../../utils/paperDuplicates';
 import {
@@ -86,11 +92,13 @@ import { getFileNameFromPath } from '../../utils/text';
 import ImportConfirmationDialog from './components/ImportConfirmationDialog';
 import LibraryConfirmDialog from './components/LibraryConfirmDialog';
 import { HeyBuddyModal } from './components/HeyBuddyModal';
+import { parseHeySearch } from './heySearch';
 import LibraryTextInputDialog from './components/LibraryTextInputDialog';
 import {
   mergeLocalPdfMetadataIntoDraft,
   mergeRemoteMetadataIntoDraft,
-  titleFromPdfPath,
+  importLookupRequest,
+  sameImportIdentity,
 } from './importMetadata';
 import type { ImportDraftItem } from './importTypes';
 import LiteratureCategorySidebar from './components/LiteratureCategorySidebar';
@@ -99,7 +107,7 @@ import LiteraturePaperList, {
   type LiteraturePaperListStatus,
   type TitleDisplayMode,
 } from './components/LiteraturePaperList';
-import { flattenCategories, paperPdfPath } from './literatureUi';
+import { categoryDisplayName, flattenCategories, paperPdfPath } from './literatureUi';
 import {
   filterZoteroItemsOutsideCollections,
   uniqueZoteroItems,
@@ -129,7 +137,7 @@ import {
   filterDemoPapers,
   metadataFromDraft,
   metadataFromZoteroItem,
-  metadataUpdateForPaper,
+
   reorderPaperList,
   resolveSelectedPaperId,
   type LiteratureLibraryDemoState,
@@ -138,6 +146,7 @@ import {
 interface LiteratureLibraryViewProps {
   active?: boolean;
   onOpenPaper: (paper: LiteraturePaper) => void;
+  onOpenDiscussion?: (paper: LiteraturePaper, link: DiscussionLink) => void;
   mineruCacheDir?: string;
   autoLoadSiblingJson?: boolean;
   showReadingHeatmap?: boolean;
@@ -170,58 +179,11 @@ interface PaperContextMenuState {
   y: number;
 }
 
-interface MetadataDialogState {
-  paper: LiteraturePaper;
-  title: string;
-  doi: string;
-}
-
-function buildManualMetadataUpdateRequest(
-  paper: LiteraturePaper,
-  metadata: Awaited<ReturnType<typeof lookupLiteratureMetadata>>,
-  draft: Pick<MetadataDialogState, 'title' | 'doi'>,
-): UpdatePaperRequest | null {
-  const request: UpdatePaperRequest = {
-    paperId: paper.id,
-  };
-  let changed = false;
-  const assignString = (
-    key: 'title' | 'year' | 'publication' | 'doi' | 'url' | 'abstractText',
-    currentValue: string | null,
-    nextValue: string | null | undefined,
-  ) => {
-    const normalized = nextValue?.trim();
-
-    if (!normalized || normalized === currentValue?.trim()) {
-      return;
-    }
-
-    request[key] = normalized;
-    changed = true;
-  };
-
-  assignString('title', paper.title, metadata?.title || draft.title);
-  assignString('doi', paper.doi, metadata?.doi || draft.doi);
-
-  if (metadata) {
-    assignString('year', paper.year, metadata.year);
-    assignString('publication', paper.publication, metadata.publication);
-    assignString('url', paper.url, metadata.url);
-    assignString('abstractText', paper.abstractText, metadata.abstractText);
-
-    const nextAuthors = metadata.authors.map((author) => author.trim()).filter(Boolean);
-
-    if (nextAuthors.length > 0) {
-      const currentAuthors = paper.authors.map((author) => author.name.trim()).filter(Boolean);
-
-      if (nextAuthors.join('\n').toLocaleLowerCase() !== currentAuthors.join('\n').toLocaleLowerCase()) {
-        request.authors = nextAuthors;
-        changed = true;
-      }
-    }
-  }
-
-  return changed ? request : null;
+function updateReviewQueue(current: ReadonlySet<string>, result: Awaited<ReturnType<typeof resolveLibraryVenues>>) {
+  const next = new Set(current);
+  for (const id of result.checkedPaperIds) next.delete(id);
+  for (const id of result.reviewPaperIds) next.add(id);
+  return next;
 }
 
 type CategoryNameDialogState =
@@ -281,6 +243,7 @@ function loadPaperSortState(): {
 export default function LiteratureLibraryView({
   active = true,
   onOpenPaper,
+  onOpenDiscussion,
   mineruCacheDir = '',
   autoLoadSiblingJson = false,
   showReadingHeatmap = true,
@@ -297,20 +260,29 @@ export default function LiteratureLibraryView({
   onGenerateSummary,
 }: LiteratureLibraryViewProps) {
   const l = useLocaleText();
+  const locale = useAppLocale();
   const demoMode = Boolean(demoLibrary);
   const [settings, setSettings] = useState<LibrarySettings | null>(null);
   const [categories, setCategories] = useState<LiteratureCategory[]>([]);
   const [tags, setTags] = useState<LiteratureTag[]>([]);
-  const [papers, setPapers] = useState<LiteraturePaper[]>([]);
+  const [paperRecords, setPapers] = useState<LiteraturePaper[]>([]);
+  const papers = useVenueVerification(paperRecords, demoMode);
+  const quickNotes = useMemo(() => demoMode ? null : createQuickNotes(async (paperId, value) => {
+    const saved = await updateLibraryPaper({ paperId, userNote: value.trim() || null });
+    setPapers(current => current.map(paper =>
+      paper.id === paperId ? { ...paper, userNote: saved.userNote } : paper,
+    ));
+  }), [demoMode]);
   const [paperStatuses, setPaperStatuses] = useState<Record<string, LiteraturePaperListStatus>>({});
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchInput, setSearchQuery] = useState('');
+  const searchQuery = parseHeySearch(searchInput) === null ? searchInput : '';
   const [heyModalState, setHeyModalState] = useState<{ open: boolean; query: string }>({
     open: false,
     query: '',
   });
-  const isHeyQuery = /^\/hey(?:\s|$)/i.test(searchQuery);
+
   const [selectedTagId, setSelectedTagId] = useState<string | null>(null);
   const [titleDisplayMode, setTitleDisplayMode] = useState<TitleDisplayMode>(() => {
     try {
@@ -366,6 +338,7 @@ const CITATIONS_CACHE_KEY = 'readit-citations-v1';
 const CITATIONS_REFRESH_INTERVAL_MS = 14 * 24 * 60 * 60 * 1000;
 
 interface CitationCacheEntry {
+  identity: string;
   count: number;
   updatedAt: number;
 }
@@ -399,7 +372,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
   }, []);
 
   useEffect(() => {
-    if (demoLibrary || isHeyQuery || searchQuery.trim().length < 2) {
+    if (demoLibrary || searchQuery.trim().length < 2) {
       setFulltextSnippets({});
       return undefined;
     }
@@ -420,7 +393,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [demoLibrary, isHeyQuery, searchQuery]);
+  }, [demoLibrary, searchQuery]);
 
   const [resolvingVenues, setResolvingVenues] = useState(false);
   const [savedViews, setSavedViews] = useState<SavedLibraryView[]>(() => loadSavedLibraryViews());
@@ -438,13 +411,12 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
   const [citationsCache, setCitationsCache] = useState<Record<string, CitationCacheEntry>>(readCitationsCache);
   const citationsByPaperId = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const [paperId, entry] of Object.entries(citationsCache)) {
-      if (typeof entry?.count === 'number') {
-        map[paperId] = entry.count;
-      }
+    for (const paper of papers) {
+      const entry = citationsCache[paper.id];
+      if (typeof entry?.count === 'number' && entry.identity === citationIdentity(paper)) map[paper.id] = entry.count;
     }
     return map;
-  }, [citationsCache]);
+  }, [citationsCache, papers]);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
@@ -508,8 +480,8 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
   }, []);
   const [paperContextMenu, setPaperContextMenu] =
     useState<PaperContextMenuState | null>(null);
-  const [metadataDialog, setMetadataDialog] = useState<MetadataDialogState | null>(null);
-  const [metadataDialogBusy, setMetadataDialogBusy] = useState(false);
+  const [metadataDialog, setMetadataDialog] = useState<LiteraturePaper | null>(null);
+  const [reviewPaperIds, setReviewPaperIds] = useState<Set<string>>(() => new Set());
   const [paperDragOverCategoryId, setPaperDragOverCategoryId] = useState<string | null>(null);
   const [tagDialogPaper, setTagDialogPaper] = useState<LiteraturePaper | null>(null);
   const [paperSort, setPaperSort] = useState(loadPaperSortState);
@@ -577,9 +549,31 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
   );
   const libraryStorageDir = settings?.storageDir ?? '';
   const selectedPaper = useMemo(
-    () => papers.find((paper) => paper.id === selectedPaperId) ?? papers[0] ?? null,
+    () => papers.find((paper) => paper.id === selectedPaperId) ?? null,
     [papers, selectedPaperId],
   );
+
+  const [resumes, setResumes] = useState<Map<string, PaperResume>>(() => new Map());
+  // A read-only snapshot once on returning from the reader. Filtering and
+  // moving the selection reuse the snapshot without re-reading localStorage.
+  useEffect(() => {
+    if (!active || demoLibrary) return;
+    const timer = window.setTimeout(() => setResumes(collectPaperResumes(loadPaperHistoryMap())), 0);
+    return () => window.clearTimeout(timer);
+  }, [active, demoLibrary]);
+
+  const recentPapers = useMemo(() => papers
+    .filter(paper => (paper.lastReadAt || resumes.has(paper.id)) && paperPdfPath(paper, libraryStorageDir))
+    .map(paper => ({ paper, resume: resumes.get(paper.id) }))
+    .sort((a, b) => Math.max(b.paper.lastReadAt ?? 0, b.resume?.openedAt ?? 0) -
+      Math.max(a.paper.lastReadAt ?? 0, a.resume?.openedAt ?? 0))
+    .slice(0, 3), [papers, resumes, libraryStorageDir]);
+  const selectedResume = selectedPaper ? resumes.get(selectedPaper.id) : undefined;
+  const openRecent = (paper: LiteraturePaper) => {
+    setCategoryDrawerOpen(false);
+    setSelectedPaperId(paper.id);
+    onOpenPaper(paper);
+  };
 
   const resolveDemoPapers = useCallback(
     (nextCategoryId = selectedCategoryId, nextTagId = selectedTagId) => {
@@ -647,7 +641,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       const nextPapers = await listLibraryPapers({
         categoryId: nextCategoryId,
         tagId: nextTagId,
-        search: isHeyQuery ? '' : searchQuery,
+        search: searchQuery,
         sortBy: paperSort.sortBy,
         sortDirection: paperSort.sortDirection,
         limit: 500,
@@ -656,7 +650,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       setPapers(nextPapers);
       setSelectedPaperId((current) => resolveSelectedPaperId(current, nextPapers));
     },
-    [demoLibrary, isHeyQuery, paperSort.sortBy, paperSort.sortDirection, resolveDemoPapers, searchQuery, selectedCategoryId, selectedTagId],
+    [demoLibrary, paperSort.sortBy, paperSort.sortDirection, resolveDemoPapers, searchQuery, selectedCategoryId, selectedTagId],
   );
 
   const refreshAll = useCallback(async () => {
@@ -669,7 +663,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       setPapers(nextPapers);
       setSelectedPaperId((current) => resolveSelectedPaperId(current, nextPapers));
       setStatusMessage(demoLibrary.statusMessage);
-      return;
+      return nextPapers;
     }
 
     const [nextCategories, nextTags, , allPapers] = await Promise.all([
@@ -687,6 +681,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     setTags(nextTags);
     setSelectedTagId((current) => nextTags.some((tag) => tag.id === current) ? current : null);
     void refreshMineruStatusesForPapers(allPapers);
+    return allPapers;
   }, [demoLibrary, refreshMineruStatusesForPapers, refreshPapers, resolveDemoPapers]);
 
   const hydrateImportDraftsFromLocalPdf = useCallback(
@@ -707,7 +702,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
 
           setImportDrafts((current) =>
             current.map((item) => {
-              if (item.path !== draft.path) {
+              if (!sameImportIdentity(item, draft)) {
                 return item;
               }
 
@@ -857,9 +852,10 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
         return;
       }
 
-      if (event.key === '/') {
+      if (event.key === '/' && !event.isComposing && !event.repeat) {
         event.preventDefault();
         searchInputRef.current?.focus();
+        searchInputRef.current?.select();
         return;
       }
 
@@ -881,7 +877,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
         )
           .map((element) => element.dataset.paperRowId ?? '')
           .filter(Boolean);
-        const navIds = renderedIds.length > 0 ? renderedIds : papers.map((p) => p.id);
+        const navIds = renderedIds;
         if (navIds.length === 0) return;
         event.preventDefault();
         const currentIndex = selectedPaper ? navIds.indexOf(selectedPaper.id) : -1;
@@ -1057,7 +1053,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
         setSelectedCategoryId(allCategory?.id ?? snapshot.categories[0]?.id ?? null);
         setPapers(snapshot.papers);
         setSelectedPaperId(snapshot.papers[0]?.id ?? null);
-        setStatusMessage(l('文献库已就绪', 'Library is ready'));
+        setStatusMessage('');
       } catch (nextError) {
         if (!cancelled) {
           const message =
@@ -1645,15 +1641,9 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
 
       try {
         for (const draft of draftsToLookup) {
-          const metadata = await lookupLiteratureMetadata({
-            doi: draft.doi || null,
-            title: draft.title || titleFromPdfPath(draft.path),
-            authors: draft.authors.split(/[,;，；]/).map((s) => s.trim()).filter(Boolean),
-            year: draft.year || null,
-            path: draft.path,
-          });
+          const metadata = await lookupLiteratureMetadata(importLookupRequest(draft)).catch(() => null);
 
-          if (!metadata) {
+          if (!metadata || metadata.reviewReason) {
             missedCount += 1;
             continue;
           }
@@ -1675,7 +1665,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
 
           setImportDrafts((current) =>
             current.map((item) =>
-              item.path === draft.path ? mergeRemoteMetadataIntoDraft(item, metadata) : item,
+              sameImportIdentity(item, draft) ? mergeRemoteMetadataIntoDraft(item, metadata) : item,
             ),
           );
           filledCount += 1;
@@ -1836,7 +1826,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       return;
     }
 
-    if (bulkMetadataWorking) {
+    if (bulkMetadataWorking || resolvingVenues) {
       return;
     }
 
@@ -1844,70 +1834,14 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     setError('');
 
     try {
-      const allPapers = await listLibraryPapers({
-        sortBy: 'manual',
-        sortDirection: 'asc',
-        limit: 1000,
-      });
-
-      if (allPapers.length === 0) {
-        setStatusMessage(l('当前文库没有可解析的文献', 'There are no papers to parse.'));
-        return;
-      }
-
-      let updatedCount = 0;
-      let unchangedCount = 0;
-      let missedCount = 0;
-      let failedCount = 0;
-
-      for (const [index, paper] of allPapers.entries()) {
-        setStatusMessage(
-          l(
-            `正在解析元数据：${index + 1}/${allPapers.length} - ${paper.title}`,
-            `Parsing metadata: ${index + 1}/${allPapers.length} - ${paper.title}`,
-          ),
-        );
-
-        try {
-          const metadata = await lookupLiteratureMetadata({
-            doi: paper.doi,
-            title: paper.title,
-            authors: paper.authors.map((a) => a.name),
-            year: paper.year,
-            path: paperPdfPath(paper, libraryStorageDir),
-          });
-
-          if (!metadata) {
-            missedCount += 1;
-            continue;
-          }
-
-          const updateRequest = metadataUpdateForPaper(paper, metadata);
-
-          if (!updateRequest) {
-            unchangedCount += 1;
-            continue;
-          }
-
-          await updateLibraryPaper(updateRequest);
-          updatedCount += 1;
-        } catch {
-          failedCount += 1;
-        }
-      }
-
-      await refreshAll();
-
-      const message = l(
-        `元数据解析完成：更新 ${updatedCount}，无需更新 ${unchangedCount}，未匹配 ${missedCount}，失败 ${failedCount}。`,
-        `Metadata parsing finished: ${updatedCount} updated, ${unchangedCount} unchanged, ${missedCount} not matched, ${failedCount} failed.`,
-      );
-
-      setStatusMessage(message);
-
-      if (failedCount > 0) {
-        setError(message);
-      }
+      setStatusMessage(l('正在核对文库的 DOI、作者和收录信息…', 'Checking DOI, authors and venues across the library…'));
+      const result = await resolveLibraryVenues({force: true});
+      setReviewPaperIds((prev) => updateReviewQueue(prev, result));
+      if (result.updated) await refreshAll();
+      setStatusMessage(l(
+        `已核对 ${result.checked} 篇，更新 ${result.updated} 篇，待核对 ${result.reviewPaperIds.length} 篇，未匹配 ${result.missed} 篇，查询失败 ${result.failed} 篇。`,
+        `Checked ${result.checked} papers. Updated ${result.updated}, review ${result.reviewPaperIds.length}, unmatched ${result.missed}, unavailable ${result.failed}.`,
+      ));
     } catch (nextError) {
         const message =
           nextError instanceof Error
@@ -2515,79 +2449,28 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
 
     setPaperContextMenu(null);
 
-    if (paper) {
-      setMetadataDialog({
-        paper,
-        title: paper.title,
-        doi: paper.doi ?? '',
-      });
-    }
+    if (paper) setMetadataDialog(paper);
   };
 
-  const handleSubmitMetadataDialog = async () => {
-    if (demoMode) {
-      showDemoLockedMessage();
-      setMetadataDialog(null);
-      return;
-    }
-
-    if (!metadataDialog || metadataDialogBusy) {
-      return;
-    }
-
-    const title = metadataDialog.title.trim();
-    const doi = metadataDialog.doi.trim();
-
-    if (!title && !doi) {
-      setError(l('请输入标题或 DOI 后再解析元数据。', 'Enter a title or DOI before parsing metadata.'));
-      return;
-    }
-
-    setMetadataDialogBusy(true);
-    setError('');
-
-    try {
-      const metadata = await lookupLiteratureMetadata({
-        doi: doi || null,
-        title: title || metadataDialog.paper.title,
-        authors: metadataDialog.paper.authors.map((a) => a.name),
-        year: metadataDialog.paper.year,
-        path: paperPdfPath(metadataDialog.paper, libraryStorageDir),
+  const saveReviewedMetadata = async (request: UpdatePaperRequest) => {
+    if (demoMode) return;
+    const updated = await updateLibraryPaper(request);
+    setMetadataDialog(null);
+    setReviewPaperIds((prev) => {
+      const next = new Set(prev);
+      next.delete(request.paperId);
+      return next;
+    });
+    if (request.doi || request.title) {
+      setCitationsCache((prev) => {
+        const next = { ...prev };
+        delete next[request.paperId];
+        writeCitationsCache(next);
+        return next;
       });
-      const updateRequest = buildManualMetadataUpdateRequest(
-        metadataDialog.paper,
-        metadata,
-        { title, doi },
-      );
-
-      if (!metadata && !updateRequest) {
-        setStatusMessage(l('未匹配到元数据，请调整标题或 DOI 后重试。', 'No metadata matched. Adjust the title or DOI and try again.'));
-        setError(l('未匹配到元数据。', 'No metadata matched.'));
-        return;
-      }
-
-      if (!updateRequest) {
-        setMetadataDialog(null);
-        setStatusMessage(l('文献元数据已是最新。', 'Paper metadata is already up to date.'));
-        return;
-      }
-
-      const updatedPaper = await updateLibraryPaper(updateRequest);
-      await reloadAfterPaperUpdate(updatedPaper);
-      setMetadataDialog(null);
-      setStatusMessage(
-        metadata
-          ? l('文献元数据已更新。', 'Paper metadata updated.')
-          : l('未匹配到远程元数据，已保存手动输入的标题或 DOI。', 'No remote metadata matched. Manual title or DOI saved.'),
-      );
-    } catch (nextError) {
-      const message =
-        nextError instanceof Error ? nextError.message : l('解析文献元数据失败', 'Failed to parse paper metadata');
-      setError(message);
-      setStatusMessage(message);
-    } finally {
-      setMetadataDialogBusy(false);
     }
+    setStatusMessage(l('已保存勾选的元数据。','Selected metadata saved.'));
+    await reloadAfterPaperUpdate(updated).catch(() => setError(l('已保存，请刷新文库。','Saved. Refresh the library to see changes.')));
   };
 
   const handleToggleFavoriteFromContextMenu = async () => {
@@ -2930,7 +2813,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
   };
 
   const handleResolveVenues = async () => {
-    if (demoMode || resolvingVenues) {
+    if (demoMode || resolvingVenues || bulkMetadataWorking) {
       return;
     }
     setResolvingVenues(true);
@@ -2938,39 +2821,41 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
     try {
       const targetIds = papers.map((paper) => paper.id);
       const result = await resolveLibraryVenues({ paperIds: targetIds });
+      setReviewPaperIds((prev) => updateReviewQueue(prev, result));
+      const latest = result.updated ? await refreshAll() : papers;
+      if (result.checked) {
+        const parts = [
+          l(`核对 ${result.checked} 篇`, `Checked ${result.checked}`),
+          result.doisUpdated && l(`补全 ${result.doisUpdated} 个 DOI`, `${result.doisUpdated} DOIs`),
+          result.venuesUpdated && l(`${result.venuesUpdated} 篇收录`, `${result.venuesUpdated} venues`),
+          result.authorsUpdated && l(`${result.authorsUpdated} 篇作者`, `${result.authorsUpdated} author lists`),
+          result.reviewPaperIds.length && l(`${result.reviewPaperIds.length} 篇待核对`, `${result.reviewPaperIds.length} for review`),
+          result.failed && l(`${result.failed} 篇查询失败`, `${result.failed} unavailable`),
+        ];
+        setStatusMessage(parts.filter(Boolean).join(' · '));
+      }
       const nowMs = Date.now();
-      const staleCitationIds = targetIds.filter((paperId) => {
-        const entry = citationsCache[paperId];
-        return !entry || nowMs - entry.updatedAt >= CITATIONS_REFRESH_INTERVAL_MS;
-      });
+      const targetSet = new Set(targetIds);
+      const staleCitationIds = latest.filter(paper => {
+        if (!targetSet.has(paper.id)) return false;
+        const entry = citationsCache[paper.id];
+        return !entry || entry.identity !== citationIdentity(paper) || nowMs - entry.updatedAt >= CITATIONS_REFRESH_INTERVAL_MS;
+      }).map(paper => paper.id);
       if (staleCitationIds.length > 0) {
         const fetched = await fetchLibraryCitations({ paperIds: staleCitationIds });
         if (Object.keys(fetched).length > 0) {
           setCitationsCache((current) => {
             const next = { ...current };
             for (const [paperId, info] of Object.entries(fetched)) {
-              next[paperId] = { count: info.count, updatedAt: nowMs };
+              next[paperId] = { count: info.count, identity: info.identity, updatedAt: nowMs };
             }
             writeCitationsCache(next);
             return next;
           });
         }
       }
-      if (result.updated > 0 || staleCitationIds.length > 0) {
-        await refreshAll();
-      }
-      if (result.updated > 0) {
-        const parts: string[] = [];
-        if ((result.authorsUpdated ?? 0) > 0) parts.push(l(`${result.authorsUpdated} 篇作者`, `${result.authorsUpdated} author list(s)`));
-        if ((result.venuesUpdated ?? 0) > 0) parts.push(l(`${result.venuesUpdated} 篇会议`, `${result.venuesUpdated} venue(s)`));
-        setStatusMessage(
-          parts.length > 0
-            ? l(`已补齐 ${parts.join(' · ')}`, `Updated ${parts.join(' · ')}`)
-            : l(`已更新 ${result.updated} 篇文献信息`, `Updated ${result.updated} paper(s)`),
-        );
-      }
     } catch {
-      // silent background refresh
+      setStatusMessage(l('在线元数据暂时不可用，现有记录已保留。','Online metadata is unavailable. Existing records are unchanged.'));
     } finally {
       setResolvingVenues(false);
     }
@@ -3066,6 +2951,8 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
           >
             <div className="h-full min-h-0" style={{ width: effectiveCategoryWidth }}>
               <LiteratureCategorySidebar
+              recentPapers={recentPapers}
+              onOpenRecent={openRecent}
               categories={flatCategories}
               selectedCategoryId={selectedCategoryId}
               tags={tags}
@@ -3099,6 +2986,12 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
 
         <div data-tour="paper-list" className="h-full min-h-0 min-w-0 flex-1 overflow-hidden">
           <LiteraturePaperList
+            reviewPaperIds={reviewPaperIds}
+            onFilteredSelection={setSelectedPaperId}
+            onReviewMetadata={demoMode ? undefined : setMetadataDialog}
+            collectionName={selectedTagId ? tags.find(tag => tag.id === selectedTagId)?.name :
+              selectedCategory ? categoryDisplayName(selectedCategory, locale) : undefined}
+            resumes={resumes}
             loading={loading}
             working={working}
             papers={papers}
@@ -3114,7 +3007,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             allowHorizontalScroll={allowHorizontalScroll}
             selectedPaper={selectedPaper}
             selectedPaperIds={selectedPaperIds}
-            searchQuery={searchQuery}
+            searchQuery={searchInput}
             fulltextSnippets={fulltextSnippets}
             searchInputRef={searchInputRef}
             titleDisplayMode={titleDisplayMode}
@@ -3138,7 +3031,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               if (tagId) setSelectedCategoryId(categories.find((category) => category.systemKey === 'all')?.id ?? null);
             }}
             onSortChange={(sortBy, sortDirection) => setPaperSort({ sortBy, sortDirection })}
-            resolvingVenues={resolvingVenues}
+            resolvingVenues={resolvingVenues || bulkMetadataWorking}
             onImportPdfs={() => void handleImportPdfs()}
             onImportPdfFolder={demoMode ? undefined : () => void handleImportPdfFolder()}
             onQuickAddIdentifier={
@@ -3224,6 +3117,12 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
           >
             <div className="h-full min-h-0" style={{ width: effectiveDetailsWidth }}>
               <LiteraturePaperDetails
+                onReviewMetadata={demoMode ? undefined : setMetadataDialog}
+                needsMetadataReview={Boolean(selectedPaper && reviewPaperIds.has(selectedPaper.id))}
+                quickNotes={quickNotes}
+                resume={selectedResume}
+                hasLocalPdf={Boolean(selectedPaperPath)}
+                onOpenDiscussion={onOpenDiscussion}
                 selectedPaper={selectedPaper}
                 allTags={tags}
                 categories={categories}
@@ -3320,6 +3219,8 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             onClick={(event) => event.stopPropagation()}
           >
             <LiteratureCategorySidebar
+              recentPapers={recentPapers}
+              onOpenRecent={openRecent}
               categories={flatCategories}
               selectedCategoryId={selectedCategoryId}
               tags={tags}
@@ -3367,6 +3268,12 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             onClick={(event) => event.stopPropagation()}
           >
             <LiteraturePaperDetails
+              onReviewMetadata={demoMode ? undefined : setMetadataDialog}
+              needsMetadataReview={Boolean(selectedPaper && reviewPaperIds.has(selectedPaper.id))}
+              quickNotes={quickNotes}
+              resume={selectedResume}
+              hasLocalPdf={Boolean(selectedPaperPath)}
+              onOpenDiscussion={onOpenDiscussion}
               selectedPaper={selectedPaper}
               allTags={tags}
               categories={categories}
@@ -3535,7 +3442,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               className="flex h-7 w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
-              <span>{l('解析元数据', 'Parse Metadata')}</span>
+              <span>{l('核对元数据', 'Review metadata')}</span>
             </button>
             <button
               type="button"
@@ -3601,102 +3508,10 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         </FloatingMenuSurface>
       ) : null}
 
-      {metadataDialog ? createPortal(
-        <div
-          className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/35 p-4 dark:bg-black/60"
-          onMouseDown={() => {
-            if (!metadataDialogBusy) {
-              setMetadataDialog(null);
-            }
-          }}
-        >
-          <form
-            className="pq-card w-[min(520px,calc(100vw-32px))] p-4 shadow-[var(--pq-shadow-dialog)]"
-            onMouseDown={(event) => event.stopPropagation()}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void handleSubmitMetadataDialog();
-            }}
-          >
-            <div className="flex items-start gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--pq-radius-lg)] bg-[var(--pq-accent-bg)] text-[var(--pq-accent)]">
-                <Sparkles className="h-4 w-4" strokeWidth={1.75} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h2 className="text-base font-semibold text-[var(--pq-text)]">
-                  {l('解析元数据', 'Parse Metadata')}
-                </h2>
-                <p className="mt-1 text-sm leading-6 text-[var(--pq-text-muted)]">
-                  {l('先修正标题或 DOI，再用这些信息重新匹配并更新文献元数据。', 'Correct the title or DOI first, then use them to match and update paper metadata.')}
-                </p>
-              </div>
-            </div>
-
-            <label className="mt-4 block">
-              <span className="mb-1.5 block text-xs font-medium text-[var(--pq-text-muted)]">
-                {l('标题', 'Title')}
-              </span>
-              <input
-                value={metadataDialog.title}
-                onChange={(event) =>
-                  setMetadataDialog((current) =>
-                    current ? { ...current, title: event.target.value } : current,
-                  )
-                }
-                className="pq-input h-10 w-full px-3 text-sm"
-                autoFocus
-              />
-            </label>
-
-            <label className="mt-3 block">
-              <span className="mb-1.5 block text-xs font-medium text-[var(--pq-text-muted)]">
-                DOI
-              </span>
-              <input
-                value={metadataDialog.doi}
-                onChange={(event) =>
-                  setMetadataDialog((current) =>
-                    current ? { ...current, doi: event.target.value } : current,
-                  )
-                }
-                placeholder="10.xxxx/xxxxx"
-                className="pq-input h-10 w-full px-3 text-sm"
-              />
-            </label>
-
-            <div className="mt-3 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--pq-text-faint)]">
-              <div className="font-medium text-[var(--pq-text-muted)]">{l('PDF 文件', 'PDF File')}</div>
-              <div
-                className="mt-0.5 truncate"
-                title={paperPdfPath(metadataDialog.paper, libraryStorageDir) || undefined}
-              >
-                {paperPdfPath(metadataDialog.paper, libraryStorageDir) ||
-                  l('未找到 PDF 路径', 'No PDF path found')}
-              </div>
-            </div>
-
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setMetadataDialog(null)}
-                disabled={metadataDialogBusy}
-                className="pq-button h-9 px-3 text-sm"
-              >
-                {l('取消', 'Cancel')}
-              </button>
-              <button
-                type="submit"
-                disabled={metadataDialogBusy}
-                className="pq-button-primary h-9 px-3 text-sm disabled:opacity-60"
-              >
-                <Sparkles className="h-4 w-4" strokeWidth={1.9} />
-                {metadataDialogBusy ? l('解析中...', 'Parsing...') : l('解析并更新', 'Parse and Update')}
-              </button>
-            </div>
-          </form>
-        </div>,
-        document.body,
-      ) : null}
+      {metadataDialog && (
+        <MetadataReviewDialog key={metadataDialog.id} paper={metadataDialog}
+          onClose={() => setMetadataDialog(null)} onSave={saveReviewedMetadata} />
+      )}
 
       <QuickAddIdentifierDialog
         open={quickAddOpen}

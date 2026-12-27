@@ -928,7 +928,12 @@ function createNoteStore(appPaths) {
       const existing = getNoteById(db, noteId, { includeDeleted: true });
       if (!existing) throw new Error(`Note does not exist: ${noteId}`);
 
+      const expected = request.patch?.expectedUpdatedAt;
+      if (expected !== undefined && (expected !== existing.updatedAt || existing.deletedAt)) {
+        throw new Error('笔记已在其他位置更改，请重新载入后再保存。');
+      }
       const note = normalizeNoteInput({ ...existing, ...(request.patch ?? {}), id: noteId }, existing);
+      note.updatedAt = Math.max(existing.updatedAt + 1, note.updatedAt);
       upsertNote(db, note);
       return getNoteById(db, note.id, { includeDeleted: true });
     });

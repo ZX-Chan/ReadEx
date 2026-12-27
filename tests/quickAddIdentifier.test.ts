@@ -24,3 +24,14 @@ test('parseQuickAddIdentifier handles DOI links, prefixes, and bare DOIs', () =>
   assert.equal(parseQuickAddIdentifier('10.52202/085713-0530')?.kind, 'doi');
   assert.equal(parseQuickAddIdentifier('just some random text'), null);
 });
+
+test('quick add uses the same URL and suffix rules as the main process',()=>{
+  assert.equal(parseQuickAddIdentifier('https://doi.org/10.1000/Name(A)?download=1#p2')?.id,'10.1000/Name(A)');
+  assert.deepEqual(parseQuickAddIdentifier('https://aclanthology.org/2026.acl-long.164.pdf'),{
+    kind:'anthology',id:'2026.acl-long.164',
+  });
+  for(const raw of ['https://aclanthology.org/2026.acl-long.0/','https://aclanthology.org.example/2026.acl-long.164/',
+    'https://other.example/10.1000/abc','https://notarxiv.org/abs/2501.12345','https://aclanthology.org/volumes/2025.acl-short/']) {
+    assert.equal(parseQuickAddIdentifier(raw),null,raw);
+  }
+});

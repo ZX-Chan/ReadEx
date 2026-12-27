@@ -9,6 +9,13 @@ const {
 } = require('./libraryStore.cjs');
 const { recordLocalTombstones } = require('./syncTombstones.cjs');
 const { appFetch } = require('./networkFetch.cjs');
+const { anthologyDoiHint, proceedings } = require('./proceedings.mjs');
+const { citationIdentity } = require('./publicationIdentifiers.mjs');
+const { createMetadataResolver } = require('./metadataResolver.cjs');
+const {
+  normalizeDoi, extractArxivId, decodeHtmlEntities, normalizeTitleForMatching, authorsOverlap,
+  isPreprintDoi, needsVenueLookup, hasIncompleteAuthors, planMetadataUpdate,
+} = require('./metadataIdentity.cjs');
 const {
   cleanString,
   ensureFile,
@@ -18,11 +25,9 @@ const {
   id,
   isPdf,
   now,
-  readRequestJson,
   safeFileName,
 } = require('./utils.cjs');
 
-const OPENALEX_API_BASE = 'https://api.openalex.org';
 const LIBRARY_REFERENCE_PROGRESS_EVENT = 'paperquay://library-reference-progress';
 const MAX_CROSSREF_REFERENCES_PER_PAPER = 200;
 
@@ -113,31 +118,6 @@ async function migrateLibraryStorageDirectory(library, previousStorageDir, nextS
   return { copiedFiles, updatedAttachments };
 }
 
-function normalizeDoi(value) {
-  return cleanString(value)
-    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
-    .replace(/^doi:/i, '')
-    .trim()
-    .toLowerCase();
-}
-
-function decodeHtmlEntities(value) {
-  return String(value ?? '')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
-      const code = Number.parseInt(hex, 16);
-      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : _;
-    })
-    .replace(/&#(\d+);/g, (_, dec) => {
-      const code = Number.parseInt(dec, 10);
-      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : _;
-    });
-}
-
 function firstString(...values) {
   for (const value of values) {
     if (typeof value === 'string' && value.trim()) {
@@ -168,63 +148,6 @@ function doiUrl(doi) {
   return normalized ? `https://doi.org/${normalized}` : '';
 }
 
-function normalizeTitleForMatching(value) {
-  return cleanString(value)
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function titleTokens(value) {
-  return normalizeTitleForMatching(value)
-    .split(' ')
-    .filter((token) => token.length > 1);
-}
-
-function diceCoefficient(left, right) {
-  const leftTokens = titleTokens(left);
-  const rightTokens = titleTokens(right);
-
-  if (leftTokens.length === 0 || rightTokens.length === 0) {
-    return 0;
-  }
-
-  const rightCounts = new Map();
-  for (const token of rightTokens) {
-    rightCounts.set(token, (rightCounts.get(token) ?? 0) + 1);
-  }
-
-  let matches = 0;
-  for (const token of leftTokens) {
-    const count = rightCounts.get(token) ?? 0;
-    if (count <= 0) continue;
-    matches += 1;
-    rightCounts.set(token, count - 1);
-  }
-
-  return (2 * matches) / (leftTokens.length + rightTokens.length);
-}
-
-function titleSimilarity(left, right) {
-  const normalizedLeft = normalizeTitleForMatching(left);
-  const normalizedRight = normalizeTitleForMatching(right);
-
-  if (!normalizedLeft || !normalizedRight) {
-    return 0;
-  }
-
-  if (normalizedLeft === normalizedRight) {
-    return 1;
-  }
-
-  return diceCoefficient(normalizedLeft, normalizedRight);
-}
-
-const STRICT_TITLE_MATCH_THRESHOLD = 0.9;
-const DOI_CONTRADICTION_THRESHOLD = 0.72;
-
 function stripAuthorPlaceholderSuffix(value) {
   return decodeHtmlEntities(cleanString(value))
     .replace(/\b(?:et\s+al\.?|and\s+others)\b/gi, '')
@@ -236,66 +159,6 @@ function isPlaceholderAuthorName(value) {
   const cleaned = stripAuthorPlaceholderSuffix(value).toLowerCase();
   if (!cleaned) return true;
   return /^(?:anonymous(?:\s+authors?)?|unknown(?:\s+authors?)?|n\/?a|none|author)$/.test(cleaned);
-}
-
-function hasIncompleteAuthors(authors) {
-  if (!Array.isArray(authors) || authors.length === 0) return true;
-  const rawNames = authors
-    .map((entry) => (typeof entry === 'string' ? entry : entry?.name || entry?.family || ''))
-    .map(cleanString)
-    .filter(Boolean);
-  if (rawNames.length === 0) return true;
-  if (rawNames.every(isPlaceholderAuthorName)) return true;
-  if (rawNames.length === 1 && /\bet\s+al\.?\b/i.test(rawNames[0])) return true;
-  return false;
-}
-
-function extractAuthorLastNames(authors) {
-  if (!Array.isArray(authors)) return [];
-  const names = [];
-  for (const entry of authors) {
-    const raw =
-      typeof entry === 'string'
-        ? entry
-        : entry?.family || entry?.name || entry?.author?.display_name || entry?.text || '';
-    const cleaned = stripAuthorPlaceholderSuffix(raw);
-    if (!cleaned || isPlaceholderAuthorName(cleaned)) continue;
-    const parts = cleaned.replace(/[,;]+/g, ' ').trim().split(/\s+/).filter(Boolean);
-    const last = (parts[parts.length - 1] || '')
-      .normalize('NFKD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '');
-    if (last.length >= 2) {
-      names.push(last);
-    }
-  }
-  return [...new Set(names)];
-}
-
-function hasAuthorOverlap(localAuthors, candidateAuthors) {
-  const local = extractAuthorLastNames(localAuthors);
-  const candidate = extractAuthorLastNames(candidateAuthors);
-  if (local.length === 0 || candidate.length === 0) {
-    return true;
-  }
-  const candidateSet = new Set(candidate);
-  return local.some((name) => candidateSet.has(name));
-}
-
-function parseNumericYear(value) {
-  const text = cleanString(value);
-  const match = text.match(/\b((?:19|20)\d{2})\b/);
-  if (!match) return null;
-  const year = Number.parseInt(match[1], 10);
-  return Number.isFinite(year) ? year : null;
-}
-
-function isYearPlausible(localYear, candidateYear) {
-  const local = parseNumericYear(localYear);
-  const candidate = parseNumericYear(candidateYear);
-  if (!local || !candidate) return true;
-  return candidate >= local - 2 && candidate <= local + 3;
 }
 
 function extractVenueYear(venue) {
@@ -313,7 +176,7 @@ function extractVenueYear(venue) {
 
 function hasVenueYearMismatch(venue, paperYear) {
   const vYear = extractVenueYear(venue);
-  const pYear = parseNumericYear(paperYear);
+  const pYear = Number(normalizeYear(paperYear));
   if (!vYear || !pYear) return false;
   return Math.abs(vYear - pYear) > 2;
 }
@@ -322,12 +185,8 @@ function hasHtmlEntity(value) {
   return /&(?:amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);/i.test(cleanString(value));
 }
 
-function isOpenAlexEntityUrl(value) {
-  return /^https?:\/\/(?:api\.)?openalex\.org\/W\d+/i.test(cleanString(value));
-}
-
 const READIT_FETCH_HEADERS = {
-  'User-Agent': 'ReadEx/0.1.26 (mailto:readex@example.com)',
+  'User-Agent': 'ReadEx/' + require('../../package.json').version,
 };
 
 function libraryFetch(url, init = {}, timeoutMs = 15_000) {
@@ -340,568 +199,6 @@ function httpFetch(url, init) {
 
 function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function pickOpenAlexVenue(item) {
-  const candidates = [
-    item.primary_location?.source?.display_name,
-    item.host_venue?.display_name,
-    ...(Array.isArray(item.locations) ? item.locations.map((loc) => loc?.source?.display_name) : []),
-  ]
-    .map(cleanString)
-    .filter(Boolean);
-  return candidates.find((name) => !isPreprintVenue(name)) || candidates[0] || null;
-}
-
-function bestOpenAlexTitleMatch(results, requestedTitle, { authors, year } = {}) {
-  const candidates = (Array.isArray(results) ? results : [])
-    .map((item) => {
-      const venue = pickOpenAlexVenue(item);
-      const itemAuthors = (item.authorships ?? []).map((a) => a?.author?.display_name).filter(Boolean);
-      const itemYear = normalizeYear(item.publication_year);
-      return {
-        item,
-        score: titleSimilarity(requestedTitle, firstString(item?.title, item?.display_name)),
-        isPreprint: isPreprintVenue(venue),
-        authorOk: hasAuthorOverlap(authors, itemAuthors),
-        yearOk: isYearPlausible(year, itemYear),
-      };
-    })
-    .filter((candidate) => candidate.score >= STRICT_TITLE_MATCH_THRESHOLD && candidate.authorOk && candidate.yearOk)
-    .sort((left, right) => Number(left.isPreprint) - Number(right.isPreprint) || right.score - left.score);
-
-  return candidates[0]?.item ?? null;
-}
-
-function bestCrossrefTitleMatch(items, requestedTitle, { authors, year } = {}) {
-  const candidates = (Array.isArray(items) ? items : [])
-    .map((item) => {
-      const venue = firstString(item?.['container-title'], item?.event?.name);
-      const isPeerReviewed = item?.type === 'proceedings-article' || item?.type === 'journal-article';
-      const itemAuthors = Array.isArray(item?.author) ? item.author : [];
-      const itemYear = normalizeYear(item?.issued?.['date-parts']?.[0]?.[0] ?? item?.published?.['date-parts']?.[0]?.[0]);
-      return {
-        item,
-        score: titleSimilarity(requestedTitle, firstString(Array.isArray(item?.title) ? item.title[0] : item?.title)),
-        isPreprint: isPreprintVenue(venue) || item?.type === 'posted-content',
-        isPeerReviewed,
-        authorOk: hasAuthorOverlap(authors, itemAuthors),
-        yearOk: isYearPlausible(year, itemYear),
-      };
-    })
-    .filter((candidate) => candidate.score >= STRICT_TITLE_MATCH_THRESHOLD && candidate.authorOk && candidate.yearOk)
-    .sort(
-      (left, right) =>
-        Number(left.isPreprint) - Number(right.isPreprint) ||
-        Number(right.isPeerReviewed) - Number(left.isPeerReviewed) ||
-        right.score - left.score,
-    );
-
-  return candidates[0]?.item ?? null;
-}
-
-function buildUrl(base, params) {
-  const url = new URL(base);
-
-  for (const [key, value] of Object.entries(params ?? {})) {
-    const normalized = cleanString(value);
-    if (normalized) {
-      url.searchParams.set(key, normalized);
-    }
-  }
-
-  return url.toString();
-}
-
-function hasMetadataValue(metadata) {
-  return Boolean(
-    metadata &&
-    (
-      cleanString(metadata.doi) ||
-      cleanString(metadata.title) ||
-      cleanString(metadata.year) ||
-      cleanString(metadata.publication) ||
-      cleanString(metadata.url) ||
-      cleanString(metadata.abstractText) ||
-      (Array.isArray(metadata.authors) && metadata.authors.length > 0)
-    ),
-  );
-}
-
-function abstractFromOpenAlexInvertedIndex(invertedIndex) {
-  if (!invertedIndex || typeof invertedIndex !== 'object') {
-    return null;
-  }
-
-  const positionedWords = [];
-
-  for (const [word, positions] of Object.entries(invertedIndex)) {
-    if (!Array.isArray(positions)) continue;
-
-    for (const position of positions) {
-      if (Number.isInteger(position) && position >= 0) {
-        positionedWords[position] = word;
-      }
-    }
-  }
-
-  const abstract = positionedWords.filter(Boolean).join(' ').trim();
-  return abstract || null;
-}
-
-function mapOpenAlexWork(item) {
-  if (!item || typeof item !== 'object') {
-    return null;
-  }
-
-  const publication = pickOpenAlexVenue(item);
-  const doi = normalizeDoi(item.doi);
-  const landingUrl =
-    item.locations?.find((loc) => loc?.source?.display_name && !isPreprintVenue(loc.source.display_name) && loc?.landing_page_url)?.landing_page_url ||
-    item.primary_location?.landing_page_url ||
-    null;
-
-  return {
-    source: 'openalex',
-    doi: doi || null,
-    title: firstString(item.title, item.display_name),
-    authors: (item.authorships ?? [])
-      .map((authorship) => cleanString(authorship?.author?.display_name))
-      .filter(Boolean),
-    year: normalizeYear(item.publication_year ?? item.publication_date),
-    publication: cleanString(publication) || null,
-    url: firstString(landingUrl, doiUrl(doi)),
-    citedByCount: Number.isFinite(Number(item.cited_by_count)) ? Number(item.cited_by_count) : null,
-    abstractText: abstractFromOpenAlexInvertedIndex(item.abstract_inverted_index),
-  };
-}
-
-function resolveCrossrefVenue(item) {
-  const container = firstString(item?.['container-title'], item?.event?.name);
-  const issue = cleanString(item?.issue || item?.['journal-issue']?.issue);
-  const containerLower = container.toLowerCase();
-
-  if (
-    containerLower.includes('proceedings of the acm on software engineering') ||
-    containerLower.includes('proc. acm softw. eng')
-  ) {
-    if (/^(?:FSE|ISSTA)\b/i.test(issue)) {
-      return issue.toUpperCase().replace(/\s+/g, ' ').trim();
-    }
-  }
-  if (
-    containerLower.includes('proceedings of the acm on programming languages') ||
-    containerLower.includes('proc. acm program. lang')
-  ) {
-    if (/^OOPSLA\d*$/i.test(issue)) return 'OOPSLA';
-    if (/^(?:POPL|PLDI|ICFP|OOPSLA)\b/i.test(issue)) {
-      return issue.toUpperCase().replace(/\s+/g, ' ').trim();
-    }
-  }
-  if (containerLower.includes('proceedings of the acm on management of data')) {
-    return 'SIGMOD';
-  }
-  if (containerLower.includes('proceedings of the acm on networking') && /conext/i.test(issue)) {
-    return 'CoNEXT';
-  }
-  if (containerLower.includes('proceedings of the vldb endowment')) {
-    return 'VLDB';
-  }
-  if (
-    containerLower.includes('proceedings of the acm on human-computer interaction') &&
-    issue
-  ) {
-    return issue.toUpperCase().replace(/\d+$/, '').trim();
-  }
-  return container;
-}
-
-function mapCrossrefWork(item) {
-  if (!item || typeof item !== 'object') {
-    return null;
-  }
-
-  return {
-    source: 'crossref',
-    doi: normalizeDoi(item.DOI) || null,
-    title: firstString(item.title),
-    authors: (item.author ?? [])
-      .map((author) => [author.given, author.family].filter(Boolean).join(' '))
-      .map(cleanString)
-      .filter(Boolean),
-    year: normalizeYear(item.issued?.['date-parts']?.[0]?.[0] ?? item.published?.['date-parts']?.[0]?.[0]),
-    publication: resolveCrossrefVenue(item),
-    url: firstString(item.URL, doiUrl(item.DOI)),
-    abstractText: firstString(item.abstract),
-  };
-}
-
-function mergeMetadataResults(...results) {
-  const usefulResults = results.filter(hasMetadataValue);
-  if (usefulResults.length === 0) {
-    return null;
-  }
-
-  const merged = {
-    source: usefulResults.map((result) => result.source).join('+'),
-    doi: null,
-    title: null,
-    authors: [],
-    year: null,
-    publication: null,
-    url: null,
-    abstractText: null,
-  };
-
-  for (const result of usefulResults) {
-    merged.doi ||= cleanString(result.doi) || null;
-    merged.title ||= cleanString(result.title) || null;
-    merged.year ||= cleanString(result.year) || null;
-    merged.publication ||= cleanString(result.publication) || null;
-    merged.url ||= cleanString(result.url) || null;
-    merged.abstractText ||= cleanString(result.abstractText) || null;
-
-    if (merged.authors.length === 0 && Array.isArray(result.authors) && result.authors.length > 0) {
-      merged.authors = result.authors.map(cleanString).filter(Boolean);
-    }
-  }
-
-  return merged;
-}
-
-function normalizeMatchTitle(value) {
-  return cleanString(value)
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, ' ')
-    .trim();
-}
-
-function isPreprintVenue(venue) {
-  const raw = cleanString(venue);
-  const lower = raw.toLowerCase();
-  if (!lower || lower === 'corr' || lower.includes('arxiv') || lower.includes('biorxiv') || lower.includes('medrxiv') || lower.includes('ssrn')) {
-    return true;
-  }
-  // Treat broken ACM CCS subject classification strings leaked from PDF metadata as invalid venues.
-  if (
-    raw.startsWith('-') ||
-    raw.includes('->') ||
-    /;\s*$/.test(raw) ||
-    lower.includes('software and its engineering') ||
-    lower.includes('human-centered computing') ||
-    lower.includes('computing methodologies') ||
-    lower === 'lecture notes in computer science' ||
-    lower === 'proceedings of the acm on software engineering' ||
-    lower === 'proceedings of the acm on programming languages' ||
-    lower === 'proceedings of the acm on management of data' ||
-    lower === 'pacmse' ||
-    lower === 'pacmpl'
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function titleTokenSimilarity(left, right) {
-  const a = new Set(normalizeMatchTitle(left).split(' ').filter((token) => token.length > 1));
-  const b = new Set(normalizeMatchTitle(right).split(' ').filter((token) => token.length > 1));
-  if (a.size === 0 || b.size === 0) return 0;
-  let overlap = 0;
-  for (const token of a) {
-    if (b.has(token)) overlap += 1;
-  }
-  return overlap / Math.max(a.size, b.size);
-}
-
-async function lookupDblpMetadata({ title, authors, year }) {
-  const cleanTitle = cleanString(title);
-  if (!cleanTitle) return null;
-
-  const endpoint = `https://dblp.org/search/publ/api?q=${encodeURIComponent(cleanTitle)}&format=json&h=8`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
-  try {
-    const response = await libraryFetch(endpoint, { signal: controller.signal }, 0);
-    if (!response.ok) return null;
-    const data = await response.json();
-    const rawHits = data?.result?.hits?.hit;
-    const hits = Array.isArray(rawHits) ? rawHits : rawHits ? [rawHits] : [];
-    const targetNorm = normalizeMatchTitle(cleanTitle);
-
-    const candidates = hits
-      .map((hit) => hit?.info)
-      .filter(Boolean)
-      .map((info) => {
-        const hitTitle = cleanString(String(info.title || '').replace(/\.$/, ''));
-        const hitNorm = normalizeMatchTitle(hitTitle);
-        const exact = hitNorm === targetNorm;
-        const score = exact ? 1 : titleTokenSimilarity(cleanTitle, hitTitle);
-        const venue = Array.isArray(info.venue) ? cleanString(info.venue[0]) : cleanString(info.venue);
-        const isPreprint = isPreprintVenue(venue);
-        const rawHitAuthors = info.authors?.author;
-        const hitAuthors = (Array.isArray(rawHitAuthors) ? rawHitAuthors : rawHitAuthors ? [rawHitAuthors] : [])
-          .map((a) => cleanString(typeof a === 'string' ? a : a?.text))
-          .filter(Boolean);
-        return {
-          info,
-          score,
-          venue: decodeHtmlEntities(venue),
-          isPreprint,
-          authorOk: hasAuthorOverlap(authors, hitAuthors),
-          yearOk: isYearPlausible(year, info.year),
-          type: cleanString(info.type),
-        };
-      })
-      .filter((item) => item.score >= STRICT_TITLE_MATCH_THRESHOLD && item.venue && item.authorOk && item.yearOk)
-      .sort((a, b) =>
-        Number(a.isPreprint) - Number(b.isPreprint) ||
-        b.score - a.score ||
-        (Number(b.info.year) || 0) - (Number(a.info.year) || 0),
-      );
-
-    const best = candidates[0];
-    if (!best) return null;
-
-    const rawAuthors = best.info.authors?.author;
-    const authors = (Array.isArray(rawAuthors) ? rawAuthors : rawAuthors ? [rawAuthors] : [])
-      .map((a) => cleanString(typeof a === 'string' ? a : a?.text))
-      .filter(Boolean);
-
-    return {
-      source: 'dblp',
-      title: cleanString(String(best.info.title || '').replace(/\.$/, '')) || cleanTitle,
-      authors,
-      year: cleanString(best.info.year) || null,
-      publication: best.venue || null,
-      doi: normalizeDoi(best.info.doi) || null,
-      url: cleanString(best.info.ee || best.info.url) || null,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function lookupOpenReviewMetadata({ title, authors, year }) {
-  const cleanTitle = cleanString(title);
-  if (!cleanTitle) return null;
-
-  const endpoint = `https://api2.openreview.net/notes/search?term=${encodeURIComponent(cleanTitle)}&limit=8`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
-  try {
-    const response = await httpFetch(endpoint, { signal: controller.signal, headers: READIT_FETCH_HEADERS });
-    if (!response.ok) return null;
-    const data = await response.json();
-    const notes = Array.isArray(data?.notes) ? data.notes : [];
-    const readVal = (field) => (field && typeof field === 'object' ? cleanString(field.value) : cleanString(field));
-
-    const candidates = notes
-      .map((note) => {
-        const hitTitle = readVal(note?.content?.title);
-        const rawVenue = readVal(note?.content?.venue);
-        const venueLower = rawVenue.toLowerCase();
-        const rejected =
-          !rawVenue ||
-          /submitted to|withdrawn|rejected|desk reject|under review|workshop|corr|arxiv/i.test(venueLower);
-        const score = titleSimilarity(cleanTitle, hitTitle);
-        const cleanVenue = rawVenue
-          .replace(/\s+(?:oral|poster|spotlight|regular|tiny\s*papers?|notable[- ]top[- ]\d+%?)\b.*$/i, '')
-          .trim();
-        const yearMatch = rawVenue.match(/\b(20\d{2})\b/);
-        const hitYear = yearMatch ? yearMatch[1] : null;
-        const rawHitAuthors = note?.content?.authors?.value ?? note?.content?.authors;
-        const hitAuthors = Array.isArray(rawHitAuthors) ? rawHitAuthors.map(cleanString).filter(Boolean) : [];
-        return {
-          note,
-          hitTitle,
-          rawVenue,
-          cleanVenue: decodeHtmlEntities(cleanVenue),
-          rejected,
-          score,
-          authorOk: hasAuthorOverlap(authors, hitAuthors),
-          yearOk: isYearPlausible(year, hitYear),
-          year: hitYear,
-        };
-      })
-      .filter((item) => !item.rejected && item.score >= STRICT_TITLE_MATCH_THRESHOLD && item.cleanVenue && item.authorOk && item.yearOk)
-      .sort((a, b) => b.score - a.score);
-
-    const best = candidates[0];
-    if (!best) return null;
-
-    const rawAuthors = best.note?.content?.authors?.value ?? best.note?.content?.authors;
-    const authors = Array.isArray(rawAuthors) ? rawAuthors.map(cleanString).filter(Boolean) : [];
-
-    return {
-      source: 'openreview',
-      title: best.hitTitle || cleanTitle,
-      authors,
-      year: best.year,
-      publication: best.cleanVenue,
-      doi: null,
-      url: best.note?.id ? `https://openreview.net/forum?id=${best.note.id}` : null,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function extractArxivId(doi, url) {
-  const hay = `${cleanString(doi)} ${cleanString(url)}`;
-  const match = hay.match(/(?:arXiv[:/]|arxiv\.org\/(?:abs|pdf)\/)(\d{4}\.\d{4,5}(?:v\d+)?)/i);
-  return match ? match[1] : '';
-}
-
-function parseVenueFromArxivComment(comment) {
-  const text = cleanString(comment);
-  if (!text) return '';
-  const match = text.match(
-    /(?:accepted\s+(?:at|to|by|in|for)|published\s+(?:at|in)|to\s+appear\s+(?:at|in)|appears\s+in)\s+([^.;(\n]{3,70})/i,
-  );
-  if (!match) return '';
-  const candidate = match[1]
-    .replace(/\s*\([^)]*\)\s*$/, '')
-    .replace(/,\s*(?:oral|poster|spotlight|highlight|best paper|demo|camera ready).*$/i, '')
-    .trim();
-  if (/workshop|arxiv|corr/i.test(candidate)) return '';
-  return candidate;
-}
-
-function readXmlTag(xml, tag) {
-  const match = xml.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
-  return match ? cleanString(decodeHtmlEntities(match[1].replace(/\s+/g, ' '))) : '';
-}
-
-async function lookupArxivMetadata({ doi, url, title, authors, year }) {
-  const arxivId = extractArxivId(doi, url);
-  const cleanTitle = cleanString(title);
-  if (!arxivId && !cleanTitle) return null;
-
-  const query = arxivId
-    ? `id_list=${encodeURIComponent(arxivId)}`
-    : `search_query=${encodeURIComponent(`ti:"${cleanTitle.replace(/"/g, '')}"`)}&max_results=5`;
-  const endpoint = `https://export.arxiv.org/api/query?${query}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
-  try {
-    const response = await httpFetch(endpoint, { signal: controller.signal, headers: READIT_FETCH_HEADERS });
-    if (!response.ok) return null;
-    const xml = await response.text();
-    const entries = xml.match(/<entry>[\s\S]*?<\/entry>/gi) || [];
-
-    let fallbackResult = null;
-    for (const entry of entries) {
-      const hitTitle = readXmlTag(entry, 'title');
-      if (cleanTitle && titleSimilarity(cleanTitle, hitTitle) < STRICT_TITLE_MATCH_THRESHOLD) {
-        continue;
-      }
-      const authorMatches = [...entry.matchAll(/<author>\s*<name>([\s\S]*?)<\/name>/gi)].map((m) =>
-        decodeHtmlEntities(cleanString(m[1])),
-      );
-      if (!hasAuthorOverlap(authors, authorMatches)) {
-        continue;
-      }
-      const published = readXmlTag(entry, 'published');
-      const entryYear = normalizeYear(published);
-      if (!isYearPlausible(year, entryYear)) {
-        continue;
-      }
-      const journalRef = readXmlTag(entry, 'arxiv:journal_ref');
-      const comment = readXmlTag(entry, 'arxiv:comment');
-      const venue = (!isPreprintVenue(journalRef) ? journalRef : '') || parseVenueFromArxivComment(comment);
-      const entryDoi = normalizeDoi(readXmlTag(entry, 'arxiv:doi'));
-      const idUrl = readXmlTag(entry, 'id');
-      const summary = readXmlTag(entry, 'summary');
-      const candidate = {
-        source: 'arxiv',
-        title: hitTitle || cleanTitle,
-        authors: authorMatches,
-        year: entryYear,
-        publication: venue ? decodeHtmlEntities(venue) : null,
-        doi: entryDoi || null,
-        url: entryDoi ? doiUrl(entryDoi) : (idUrl && /^https?:\/\//i.test(idUrl) ? idUrl : null),
-        abstractText: summary || null,
-      };
-      if (venue) {
-        return candidate;
-      }
-      if (!fallbackResult && (authorMatches.length > 0 || summary)) {
-        fallbackResult = candidate;
-      }
-    }
-    return fallbackResult;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function lookupOpenAlexMetadata({ doi, title, authors, year, settings }) {
-  if (settings?.openAlexEnabled === false) {
-    return null;
-  }
-
-  const params = {
-    api_key: settings?.openAlexApiKey,
-    mailto: cleanString(settings?.openAlexMailto) || 'readex@example.com',
-  };
-
-  if (doi) {
-    const endpoint = buildUrl(`${OPENALEX_API_BASE}/works/${encodeURIComponent(doiUrl(doi))}`, params);
-    const response = await httpFetch(endpoint, { headers: READIT_FETCH_HEADERS });
-    if (response.status === 429) return { _rateLimited: true, source: 'openalex' };
-    if (!response.ok) return null;
-    const data = await readRequestJson(response, 'OpenAlex metadata');
-    const mapped = mapOpenAlexWork(data);
-    if (mapped && title && mapped.title && titleSimilarity(title, mapped.title) < DOI_CONTRADICTION_THRESHOLD) {
-      return { _doiMismatch: true, source: 'openalex' };
-    }
-    return mapped;
-  }
-
-  if (!title) return null;
-
-  const sanitized = cleanString(title).replace(/[:,&]/g, ' ').replace(/\s+/g, ' ').trim();
-  const attempts = [
-    buildUrl(`${OPENALEX_API_BASE}/works`, { ...params, filter: `title.search:${sanitized}`, 'per-page': '10' }),
-    buildUrl(`${OPENALEX_API_BASE}/works`, { ...params, search: title, 'per-page': '10' }),
-  ];
-
-  for (const endpoint of attempts) {
-    const response = await httpFetch(endpoint, { headers: READIT_FETCH_HEADERS });
-    if (response.status === 429) return { _rateLimited: true, source: 'openalex' };
-    if (!response.ok) continue;
-    const data = await readRequestJson(response, 'OpenAlex metadata');
-    const item = bestOpenAlexTitleMatch(data?.results, title, { authors, year });
-    const mapped = mapOpenAlexWork(item);
-    if (mapped) return mapped;
-  }
-  return null;
-}
-
-async function lookupCrossrefMetadata({ doi, title, authors, year }) {
-  const endpoint = doi
-    ? `https://api.crossref.org/works/${encodeURIComponent(doi)}`
-    : title
-      ? `https://api.crossref.org/works?rows=10&query.title=${encodeURIComponent(title)}`
-      : '';
-
-  if (!endpoint) {
-    return null;
-  }
-
-  const data = await readRequestJson(await httpFetch(endpoint, { headers: READIT_FETCH_HEADERS }), 'Crossref metadata');
-  const item = doi ? data.message : bestCrossrefTitleMatch(data.message?.items, title, { authors, year });
-  const mapped = mapCrossrefWork(item);
-  if (mapped && doi && title && mapped.title && titleSimilarity(title, mapped.title) < DOI_CONTRADICTION_THRESHOLD) {
-    return { _doiMismatch: true, source: 'crossref' };
-  }
-  return mapped;
 }
 
 function emitLibraryReferenceProgress(sender, payload) {
@@ -958,24 +255,18 @@ function mapCrossrefReference(reference, index, paperId) {
   };
 }
 
-async function fetchCrossrefReferences(doi, paperId = '') {
-  const normalizedDoi = normalizeDoi(doi);
-  if (!normalizedDoi) {
-    return [];
-  }
-
-  const endpoint = `https://api.crossref.org/works/${encodeURIComponent(normalizedDoi)}`;
-  const data = await readRequestJson(await libraryFetch(endpoint, { headers: READIT_FETCH_HEADERS }, 15_000), 'Crossref references');
-  const references = Array.isArray(data?.message?.reference) ? data.message.reference : [];
-
-  return references
-    .slice(0, MAX_CROSSREF_REFERENCES_PER_PAPER)
-    .map((reference, index) => mapCrossrefReference(reference, index, paperId))
-    .filter((reference) => reference.doi || reference.title || reference.unstructured);
-}
-
 function createLibraryCommands(context) {
   const { appPaths, store } = context;
+  const metadata = context.metadataResolver || createMetadataResolver({ headers: READIT_FETCH_HEADERS });
+
+  async function fetchCrossrefReferences(paper, force = false) {
+    const doi = normalizeDoi(paper.doi);
+    if (!doi || extractArxivId(doi)) return [];
+    const references = await metadata.references(doi, force);
+    return references.slice(0, MAX_CROSSREF_REFERENCES_PER_PAPER)
+      .map((reference, index) => mapCrossrefReference(reference, index, paper.id))
+      .filter((reference) => reference.doi || reference.title || reference.unstructured);
+  }
 
   const commands = {
     async library_init() {
@@ -1311,10 +602,10 @@ function createLibraryCommands(context) {
           continue;
         }
 
-        fetchCrossrefReferences(paper.doi, paper.id)
+        fetchCrossrefReferences(paper)
           .then((refs) => {
             if (refs.length > 0) {
-              store.saveReferences(paper.id, refs);
+              store.saveReferences(paper.id, refs, paper.doi);
             }
           })
           .catch((error) => {
@@ -1338,6 +629,9 @@ function createLibraryCommands(context) {
       const library = store.load();
       const paper = library.papers.find((item) => item.id === request.paperId);
       if (!paper) throw new Error('Paper does not exist');
+      if (request.expectedUpdatedAt != null && request.expectedUpdatedAt !== paper.updatedAt) {
+        throw new Error('METADATA_CHANGED');
+      }
 
       for (const key of ['title', 'translatedTitle', 'year', 'publication', 'doi', 'url', 'abstractText', 'userNote', 'aiSummary', 'citation']) {
         if (request[key] !== undefined) paper[key] = request[key];
@@ -1414,7 +708,7 @@ function createLibraryCommands(context) {
         throw new Error('Paper does not exist');
       }
 
-      if (!paper.doi) {
+      if (!normalizeDoi(paper.doi) || extractArxivId(paper.doi)) {
         return { paperId: targetPaperId, fetched: 0, skipped: true, references: [] };
       }
 
@@ -1423,13 +717,13 @@ function createLibraryCommands(context) {
         return { paperId: targetPaperId, fetched: cached.length, skipped: true, references: cached };
       }
 
-      const refs = await fetchCrossrefReferences(paper.doi, targetPaperId);
-      const saved = store.saveReferences(targetPaperId, refs);
+      const refs = await fetchCrossrefReferences(paper, force);
+      const saved = store.saveReferences(targetPaperId, refs, paper.doi);
       return { paperId: targetPaperId, fetched: saved.length, skipped: false, references: saved };
     },
 
     async library_fetch_all_references({ force = false } = {}, event) {
-      const papers = store.load().papers.filter((paper) => normalizeDoi(paper.doi));
+      const papers = store.load().papers.filter((paper) => normalizeDoi(paper.doi) && !extractArxivId(paper.doi));
       let fetched = 0;
       let skipped = 0;
       let failed = 0;
@@ -1462,8 +756,8 @@ function createLibraryCommands(context) {
         }
 
         try {
-          const refs = await fetchCrossrefReferences(paper.doi, paper.id);
-          store.saveReferences(paper.id, refs);
+          const refs = await fetchCrossrefReferences(paper, force);
+          store.saveReferences(paper.id, refs, paper.doi);
           fetched += 1;
         } catch (error) {
           failed += 1;
@@ -1494,263 +788,109 @@ function createLibraryCommands(context) {
     },
 
     async lookup_literature_metadata({ request }) {
-      const library = store.load();
-      const doi = normalizeDoi(request?.doi);
-      const title = cleanString(request?.title);
-      const authors = Array.isArray(request?.authors) ? request.authors : [];
-      const year = cleanString(request?.year);
-      if (!doi && !title) return null;
-
-      const [rawCrossref, openReviewResult, arxivResult, rawOpenAlex] = await Promise.all([
-        lookupCrossrefMetadata({ doi, title, authors, year }).catch(() => null),
-        lookupOpenReviewMetadata({ title, authors, year }).catch(() => null),
-        lookupArxivMetadata({ doi, url: request?.url, title, authors, year }).catch(() => null),
-        lookupOpenAlexMetadata({ doi, title, authors, year, settings: library.settings }).catch(() => null),
-      ]);
-      const crossrefResult = rawCrossref && !rawCrossref._doiMismatch ? rawCrossref : null;
-      const openAlexResult = rawOpenAlex && !rawOpenAlex._doiMismatch && !rawOpenAlex._rateLimited ? rawOpenAlex : null;
-
-      const merged = mergeMetadataResults(crossrefResult, openReviewResult, arxivResult, openAlexResult);
-      if (merged && isPreprintVenue(merged.publication)) {
-        const nonPreprint = [crossrefResult, openReviewResult, arxivResult, openAlexResult].find(
-          (item) => item?.publication && !isPreprintVenue(item.publication),
-        );
-        if (nonPreprint) merged.publication = nonPreprint.publication;
-      }
-      return merged;
+      return metadata.lookup(request, store.load().settings);
     },
 
     async library_resolve_venues({ request = {} }) {
-      const library = store.load();
-      const targetIds = Array.isArray(request?.paperIds) && request.paperIds.length > 0
-        ? new Set(request.paperIds)
-        : null;
-      const force = Boolean(request?.force);
-      const candidates = library.papers.filter((paper) => {
-        if (targetIds && !targetIds.has(paper.id)) return false;
-        if (!cleanString(paper.title)) return false;
-        return (
-          force ||
-          isPreprintVenue(paper.publication) ||
-          isOpenAlexEntityUrl(paper.url) ||
-          hasHtmlEntity(paper.publication) ||
-          hasVenueYearMismatch(paper.publication, paper.year) ||
-          hasIncompleteAuthors(paper.authors)
-        );
-      });
-
-      let updated = 0;
-      let checked = 0;
-      let authorsUpdated = 0;
-      let venuesUpdated = 0;
-      const concurrency = 2;
+      const { papers, settings } = store.load();
+      const targetIds = Array.isArray(request.paperIds) ? new Set(request.paperIds) : null;
+      const candidates = papers.filter((paper) => (!targetIds || targetIds.has(paper.id)) &&
+        (cleanString(paper.title) || normalizeDoi(paper.doi)) &&
+        (request.force || !normalizeDoi(paper.doi) || isPreprintDoi(normalizeDoi(paper.doi)) ||
+          needsVenueLookup(paper.publication, paper) || hasIncompleteAuthors(paper.authors) ||
+          hasVenueYearMismatch(paper.publication, paper.year) || hasHtmlEntity(paper.publication)));
+      const result = {
+        checked: candidates.length, updated: 0, authorsUpdated: 0, venuesUpdated: 0,
+        doisUpdated: 0, missed: 0, failed: 0, reviewPaperIds: [], checkedPaperIds: [],
+      };
+      const pending = new Map();
+      const identity = (paper) => JSON.stringify([paper.title, paper.doi, paper.url, paper.year, paper.publication,
+        paper.authors?.map((a) => a.name)]);
       let cursor = 0;
-
-      const runWorker = async () => {
+      const worker = async () => {
         while (cursor < candidates.length) {
-          const index = cursor;
-          cursor += 1;
-          const paper = candidates[index];
-          checked += 1;
-          let changed = false;
-
-          // Immediately decode HTML entities left in previously imported fields (e.g. "&amp;").
-          if (hasHtmlEntity(paper.publication)) {
-            const decodedPub = decodeHtmlEntities(paper.publication);
-            if (decodedPub !== paper.publication) {
-              paper.publication = decodedPub;
-              changed = true;
-            }
+          const paper = candidates[cursor++];
+          const original = identity(paper);
+          try {
+            const hit = await metadata.lookup(paper, settings);
+            result.checkedPaperIds.push(paper.id);
+            if (!hit) result.missed++;
+            else if (hit.reviewReason) result.reviewPaperIds.push(paper.id);
+            else pending.set(paper.id, { original, hit });
+          } catch {
+            result.failed++;
           }
-          if (hasHtmlEntity(paper.title)) {
-            const decodedTitle = decodeHtmlEntities(paper.title);
-            if (decodedTitle !== paper.title) {
-              paper.title = decodedTitle;
-              changed = true;
-            }
-          }
-
-          const existingDoi = normalizeDoi(paper.doi);
-          const matchHints = { authors: paper.authors, year: paper.year };
-          let [rawCrossref, openReview] = await Promise.all([
-            lookupCrossrefMetadata({ doi: existingDoi, title: paper.title, ...matchHints }).catch(() => null),
-            lookupOpenReviewMetadata({ title: paper.title, ...matchHints }).catch(() => null),
-          ]);
-          const doiWasWrong = Boolean(existingDoi && rawCrossref?._doiMismatch);
-          if (doiWasWrong) {
-            paper.doi = '';
-            if (cleanString(paper.url) && (!/^https?:\/\//i.test(paper.url) || paper.url.toLowerCase().includes(existingDoi.toLowerCase()))) {
-              paper.url = '';
-            }
-            changed = true;
-            rawCrossref = await lookupCrossrefMetadata({ doi: '', title: paper.title, ...matchHints }).catch(() => null);
-          }
-          if (isOpenAlexEntityUrl(paper.url)) {
-            paper.url = '';
-            changed = true;
-          }
-
-          const crossref = rawCrossref && !rawCrossref._doiMismatch ? rawCrossref : null;
-          const merged = mergeMetadataResults(crossref, openReview);
-          let nextPublication = merged?.publication && !isPreprintVenue(merged.publication) ? merged.publication : '';
-          let nextYear = merged?.year || '';
-          let nextDoi = merged?.doi || '';
-          let nextUrl = merged?.url || '';
-          let nextAuthors = Array.isArray(merged?.authors) && merged.authors.length > 0 ? merged.authors : [];
-          let nextAbstract = cleanString(merged?.abstractText);
-
-          if (!nextPublication || nextAuthors.length === 0) {
-            const [arxivMeta, rawOpenAlex] = await Promise.all([
-              lookupArxivMetadata({ doi: paper.doi, url: paper.url, title: paper.title, ...matchHints }).catch(() => null),
-              lookupOpenAlexMetadata({ doi: doiWasWrong ? '' : existingDoi, title: paper.title, ...matchHints, settings: library.settings }).catch(() => null),
-            ]);
-            const openAlex = rawOpenAlex && !rawOpenAlex._doiMismatch && !rawOpenAlex._rateLimited ? rawOpenAlex : null;
-            const fallbackMerged = mergeMetadataResults(openAlex, arxivMeta);
-            if (!nextPublication && fallbackMerged?.publication && !isPreprintVenue(fallbackMerged.publication)) {
-              nextPublication = fallbackMerged.publication;
-            }
-            if (!nextYear && fallbackMerged?.year) nextYear = fallbackMerged.year;
-            if (!nextDoi && fallbackMerged?.doi) nextDoi = fallbackMerged.doi;
-            if (!nextUrl && fallbackMerged?.url && !isOpenAlexEntityUrl(fallbackMerged.url)) {
-              nextUrl = fallbackMerged.url;
-            }
-            if (nextAuthors.length === 0 && Array.isArray(fallbackMerged?.authors) && fallbackMerged.authors.length > 0) {
-              nextAuthors = fallbackMerged.authors;
-            }
-            if (!nextAbstract && cleanString(fallbackMerged?.abstractText)) {
-              nextAbstract = cleanString(fallbackMerged.abstractText);
-            }
-          }
-
-          const currentMismatch = hasVenueYearMismatch(paper.publication, paper.year);
-          if (nextPublication && nextPublication !== cleanString(paper.publication)) {
-            paper.publication = nextPublication;
-            venuesUpdated += 1;
-            changed = true;
-          } else if (!nextPublication && currentMismatch && !existingDoi) {
-            // Clear demonstrably stale/wrong cross-decade venue matches (e.g. 2025 paper tagged SCC'05).
-            paper.publication = '';
-            changed = true;
-          }
-
-          // Upgrade preprint year (e.g. 2025 -> 2026) when a verified peer-reviewed publication year exists.
-          const curYearNum = parseNumericYear(paper.year);
-          const nextYearNum = parseNumericYear(nextYear);
-          const venueYearNum = extractVenueYear(nextPublication || paper.publication);
-          const resolvedPubYear = nextYearNum ?? venueYearNum;
-          if (!cleanString(paper.year) && resolvedPubYear) {
-            paper.year = String(resolvedPubYear);
-            changed = true;
-          } else if (
-            nextPublication &&
-            curYearNum &&
-            resolvedPubYear &&
-            resolvedPubYear > curYearNum &&
-            resolvedPubYear <= curYearNum + 2
-          ) {
-            paper.year = String(resolvedPubYear);
-            changed = true;
-          }
-          if (!cleanString(paper.doi) && nextDoi) {
-            paper.doi = nextDoi;
-            changed = true;
-          }
-          if (!cleanString(paper.url) && nextUrl && !isOpenAlexEntityUrl(nextUrl)) {
-            paper.url = nextUrl;
-            changed = true;
-          }
-          if (hasIncompleteAuthors(paper.authors) && nextAuthors.length > 0) {
-            const normalizedNext = nextAuthors
-              .map((name) => decodeHtmlEntities(cleanString(name)))
-              .filter((name) => name && !isPlaceholderAuthorName(name))
-              .map(normalizeAuthor);
-            if (normalizedNext.length > 0) {
-              paper.authors = normalizedNext;
-              authorsUpdated += 1;
-              changed = true;
-            }
-          }
-          if (!cleanString(paper.abstractText) && nextAbstract) {
-            paper.abstractText = decodeHtmlEntities(nextAbstract.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-            changed = true;
-          }
-          if (changed) {
-            paper.updatedAt = now();
-            updated += 1;
-          }
-          await sleepMs(150);
+          if (cursor < candidates.length) await sleepMs(300);
         }
       };
+      await Promise.all(Array.from({ length: Math.min(2, candidates.length) }, worker));
+      if (!pending.size) return result;
 
-      await Promise.all(
-        Array.from({ length: Math.min(concurrency, candidates.length) }, () => runWorker()),
-      );
-
-      if (updated > 0) {
-        await store.save(library);
+      // A lookup may take several seconds. Apply the patch to the latest library,
+      // preserving concurrent notes, moves and deletions, and skip edited identities.
+      const current = store.load();
+      for (const paper of current.papers) {
+        const match = pending.get(paper.id);
+        if (!match) continue;
+        if (identity(paper) !== match.original) {
+          result.reviewPaperIds.push(paper.id);
+          continue;
+        }
+        const patch = planMetadataUpdate(paper, match.hit);
+        if (!patch.publication && hasHtmlEntity(paper.publication)) {
+          patch.publication = decodeHtmlEntities(paper.publication);
+        }
+        if (patch.authors) {
+          patch.authors = patch.authors.filter((name) => !isPlaceholderAuthorName(name)).map(normalizeAuthor);
+          if (!patch.authors.length) delete patch.authors;
+        }
+        if (!Object.keys(patch).length) continue;
+        if (patch.authors) result.authorsUpdated++;
+        if (patch.publication) result.venuesUpdated++;
+        if (patch.doi) result.doisUpdated++;
+        Object.assign(paper, patch, { updatedAt: now() });
+        result.updated++;
       }
-
-      return { checked, updated, authorsUpdated, venuesUpdated };
+      if (result.updated) await store.save(current);
+      return result;
     },
 
     async library_quick_add_identifier({ request = {} }) {
-      const library = store.load();
+      let library = store.load();
       const rawInput = cleanString(request?.input);
       const targetCategoryId = cleanString(request?.categoryId) || null;
       if (!rawInput) throw new Error('Identifier is required.');
 
-      const arxivMatch =
-        rawInput.match(/arxiv\.org\/(?:abs|pdf|html)\/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?/i) ||
-        rawInput.match(/arxiv\.org\/(?:abs|pdf)\/([a-z-]+(?:\.[a-z-]+)?\/\d{7})(?:v\d+)?(?:\.pdf)?/i) ||
-        rawInput.match(/^arxiv:\s*(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z-]+)?\/\d{7})(?:v\d+)?$/i) ||
-        rawInput.match(/^(\d{4}\.\d{4,5})(?:v\d+)?$/i);
-      const doiMatch = rawInput.match(/(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/[^\s"'<>]+)/i);
-      const arxivId = arxivMatch ? arxivMatch[1].trim() : '';
-      const doiId = !arxivId && doiMatch ? doiMatch[1].replace(/[.,;)\]]+$/, '').trim() : '';
-
+      const arxivId = extractArxivId(rawInput);
+      const anthologyHint = anthologyDoiHint(rawInput);
+      const doiId = normalizeDoi(rawInput) || anthologyHint;
       if (!arxivId && !doiId) {
-        throw new Error('Could not recognize an arXiv URL/ID or DOI.');
+        throw new Error('Could not recognize a DOI, arXiv ID or ACL Anthology link.');
       }
 
-      // 1. Fetch metadata from authoritative sources
-      const [arxivMeta, rawCrossref, rawOpenAlex] = await Promise.all([
-        arxivId
-          ? lookupArxivMetadata({ doi: `arXiv:${arxivId}`, url: `https://arxiv.org/abs/${arxivId}`, title: '' }).catch(() => null)
-          : Promise.resolve(null),
-        doiId
-          ? lookupCrossrefMetadata({ doi: doiId, title: '' }).catch(() => null)
-          : Promise.resolve(null),
-        doiId
-          ? lookupOpenAlexMetadata({ doi: doiId, title: '', settings: library.settings }).catch(() => null)
-          : Promise.resolve(null),
-      ]);
+      let openAccessPdf = '';
+      const merged = await metadata.lookup({
+        doi: doiId,
+        url: arxivId ? 'https://arxiv.org/abs/' + arxivId : anthologyHint ? rawInput : '',
+      }, library.settings, url => { openAccessPdf = url; });
+      if (merged?.reviewReason) throw new Error('Multiple or conflicting records found. Use a publication DOI.');
 
-      const crossrefMeta = rawCrossref && !rawCrossref._doiMismatch ? rawCrossref : null;
-      const openAlexMeta = rawOpenAlex && !rawOpenAlex._doiMismatch && !rawOpenAlex._rateLimited ? rawOpenAlex : null;
-      let merged = mergeMetadataResults(crossrefMeta, arxivMeta, openAlexMeta);
-
-      // For arXiv papers, also check OpenReview / Crossref by title to grab the accepted venue!
-      if (arxivId && merged?.title) {
-        const [orMeta, crByTitle] = await Promise.all([
-          lookupOpenReviewMetadata({ title: merged.title, authors: merged.authors, year: merged.year }).catch(() => null),
-          lookupCrossrefMetadata({ doi: '', title: merged.title, authors: merged.authors, year: merged.year }).catch(() => null),
-        ]);
-        const validCr = crByTitle && !crByTitle._doiMismatch ? crByTitle : null;
-        merged = mergeMetadataResults(validCr, orMeta, merged);
-      }
-
-      if (!merged?.title) {
+      if (!merged?.title || (anthologyHint && normalizeDoi(merged.doi) !== anthologyHint)) {
         throw new Error('No metadata found for this identifier.');
       }
 
       // Check duplicate DOI or exact normalized title before downloading PDF
       const normDoi = normalizeDoi(merged.doi || doiId);
       const normTitle = normalizeTitleForMatching(merged.title);
-      const existing = library.papers.find((paper) => {
-        if (normDoi && normalizeDoi(paper.doi) === normDoi) return true;
-        if (normTitle.length >= 10 && normalizeTitleForMatching(paper.title) === normTitle) return true;
-        return false;
+      const findDuplicate = () => library.papers.find((paper) => {
+        const existingDoi = normalizeDoi(paper.doi);
+        if (normDoi && existingDoi === normDoi) return true;
+        if (normDoi && existingDoi && !isPreprintDoi(existingDoi) && !isPreprintDoi(normDoi)) return false;
+        return normTitle.length >= 10 && normalizeTitleForMatching(paper.title) === normTitle &&
+          authorsOverlap(paper.authors, merged.authors) !== false;
       });
+      library = store.load();
+      const existing = findDuplicate();
       if (existing) {
         return { duplicated: true, paper: existing, downloadedPdf: false };
       }
@@ -1764,41 +904,24 @@ function createLibraryCommands(context) {
       if (metaArxiv && metaArxiv !== arxivId) {
         pdfCandidates.push(`https://arxiv.org/pdf/${metaArxiv}.pdf`);
       }
-      if (doiId) {
-        // Ask OpenAlex directly for open-access best_oa_location.pdf_url
-        try {
-          const oaEndpoint = buildUrl(`${OPENALEX_API_BASE}/works/${encodeURIComponent(doiUrl(doiId))}`, {
-            api_key: library.settings?.openAlexApiKey,
-            mailto: cleanString(library.settings?.openAlexMailto) || 'readex@example.com',
-          });
-          const oaResp = await httpFetch(oaEndpoint, { headers: READIT_FETCH_HEADERS });
-          if (oaResp.ok) {
-            const oaData = await oaResp.json();
-            const pdfUrl =
-              cleanString(oaData?.best_oa_location?.pdf_url) ||
-              (Array.isArray(oaData?.locations)
-                ? oaData.locations.map((loc) => cleanString(loc?.pdf_url)).find(Boolean)
-                : '');
-            if (pdfUrl && /^https?:\/\//i.test(pdfUrl)) {
-              pdfCandidates.push(pdfUrl);
-            }
-          }
-        } catch {
-          // Ignore OA lookup failures
-        }
+      // Reuse the exact DOI lookup. A second, unverified search can attach
+      // another paper's PDF or spend a second OpenAlex request unnecessarily.
+      const volume = proceedings(merged.publication, merged);
+      if (volume?.anthologyId && volume.track !== 'conflict' && normDoi === '10.18653/v1/' + volume.anthologyId) {
+        pdfCandidates.push(`https://aclanthology.org/${volume.anthologyId}.pdf`);
+      }
+      if (openAccessPdf && !arxivId && normDoi === doiId && library.settings.openAlexEnabled !== false) {
+        pdfCandidates.push(openAccessPdf);
       }
 
       // 3. Download PDF and verify %PDF- header
       let pdfBytes = null;
       for (const pdfUrl of [...new Set(pdfCandidates)]) {
         try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 30_000);
           const resp = await httpFetch(pdfUrl, {
-            signal: controller.signal,
+            signal: AbortSignal.timeout(30_000),
             headers: READIT_FETCH_HEADERS,
           });
-          clearTimeout(timer);
           if (!resp.ok) continue;
           const buf = Buffer.from(await resp.arrayBuffer());
           if (buf.length > 1024 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
@@ -1809,6 +932,10 @@ function createLibraryCommands(context) {
           // Try next candidate
         }
       }
+
+      library = store.load();
+      const addedWhileDownloading = findDuplicate();
+      if (addedWhileDownloading) return { duplicated: true, paper: addedWhileDownloading, downloadedPdf: false };
 
       const paperId = id('paper');
       const attachments = [];
@@ -1839,7 +966,7 @@ function createLibraryCommands(context) {
         downloadedPdf = true;
       }
 
-      const venue = merged.publication && !isPreprintVenue(merged.publication) ? merged.publication : (arxivId ? `arXiv:${arxivId}` : null);
+      const venue = merged.publication || (arxivId ? 'arXiv' : null);
       const paper = {
         id: paperId,
         title: cleanString(merged.title),
@@ -1875,7 +1002,7 @@ function createLibraryCommands(context) {
 
     async library_fetch_citations({ request = {} }) {
       const library = store.load();
-      const targetIds = Array.isArray(request?.paperIds) && request.paperIds.length > 0
+      const targetIds = Array.isArray(request?.paperIds)
         ? new Set(request.paperIds)
         : null;
       const candidates = library.papers.filter((paper) => {
@@ -1884,7 +1011,6 @@ function createLibraryCommands(context) {
       });
 
       const results = {};
-      let mutated = false;
       const concurrency = 3;
       let cursor = 0;
 
@@ -1894,70 +1020,27 @@ function createLibraryCommands(context) {
           const index = cursor;
           cursor += 1;
           const paper = candidates[index];
-          const existingDoi = normalizeDoi(paper.doi);
-          let openAlex = await lookupOpenAlexMetadata({
-            doi: existingDoi,
-            title: paper.title,
-            settings: library.settings,
-          }).catch(() => null);
-
+          const openAlex = await metadata.citations(paper, library.settings).catch(() => null);
           if (openAlex?._rateLimited) {
             openAlexRateLimited = true;
             break;
           }
-
-          if (openAlex?._doiMismatch) {
-            paper.doi = '';
-            if (cleanString(paper.url) && paper.url.toLowerCase().includes(existingDoi.toLowerCase())) {
-              paper.url = '';
-            }
-            mutated = true;
-            openAlex = await lookupOpenAlexMetadata({
-              doi: '',
-              title: paper.title,
-              settings: library.settings,
-            }).catch(() => null);
-            if (openAlex?._rateLimited) {
-              openAlexRateLimited = true;
-              break;
-            }
-          }
-
-          if (isOpenAlexEntityUrl(paper.url)) {
-            paper.url = '';
-            mutated = true;
-          }
-
-          if (!openAlex || openAlex._doiMismatch || openAlex._rateLimited) continue;
-          const resolvedUrl = openAlex.doi
-            ? `https://doi.org/${openAlex.doi}`
-            : openAlex.url && !isOpenAlexEntityUrl(openAlex.url)
-              ? openAlex.url
-              : '';
+          if (!openAlex) continue;
+          const resolvedUrl = openAlex.url;
           if (typeof openAlex.citedByCount === 'number' && Number.isFinite(openAlex.citedByCount)) {
             results[paper.id] = {
               count: Math.max(0, Math.round(openAlex.citedByCount)),
+              identity: citationIdentity(paper),
               ...(resolvedUrl ? { url: resolvedUrl } : {}),
             };
           }
-          if (!cleanString(paper.doi) && openAlex.doi) {
-            paper.doi = openAlex.doi;
-            mutated = true;
-          }
-          if (!cleanString(paper.url) && resolvedUrl) {
-            paper.url = resolvedUrl;
-            mutated = true;
-          }
+          // Citation requests are read-only. Only metadata review can change identifiers.
         }
       };
 
       await Promise.all(
         Array.from({ length: Math.min(concurrency, candidates.length) }, () => runWorker()),
       );
-
-      if (mutated) {
-        await store.save(library);
-      }
 
       return results;
     },

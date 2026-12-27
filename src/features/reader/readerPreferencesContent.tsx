@@ -574,7 +574,7 @@ function LibraryColumnsEditor({
   ];
   const customByKey = new Map(customColCatalog.map((item) => [item.key, item.custom]));
   const inlineFlagCatalog: Array<{ key: ReaderSettings['libraryVisibleColumns'][number]; label: string }> = [
-    { key: 'ccf', label: l('CCF 等级', 'CCF Tier') },
+    { key: 'ccf', label: l('会议与期刊分级', 'Venue rankings') },
     { key: 'overview', label: l('概览标记', 'Overview') },
     { key: 'readStatus', label: l('阅读状态', 'Read Status') },
   ];
@@ -1745,7 +1745,7 @@ export function ReaderPreferencesContent({
           </div>
           {([
             { key: 'autoTranslateImportedTitles' as const, label: l('导入文献自动翻译标题', 'Auto-translate titles on import') },
-            { key: 'enableSelectionTranslation' as const, label: l('启用划词翻译浮层', 'Enable selection translation popover') },
+            { key: 'enableSelectionTranslation' as const, label: l('划词工具栏（翻译、溯源与提问）', 'Selection toolbar (translate, trace and ask)') },
             { key: 'autoTranslateSelection' as const, label: l('选中即自动翻译', 'Auto-translate on select') },
           ]).map((item) => (
             <div key={item.key} className="flex items-center justify-between gap-6 py-3">
@@ -1762,6 +1762,20 @@ export function ReaderPreferencesContent({
       {activeSection === 'summaryQa' ? (
         <div className="space-y-4">
           <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
+            <div className="flex items-center justify-between gap-6 py-3">
+              <label htmlFor="pref-prewarm-reader-cli" className="min-w-0">
+                <span className="text-pq-base font-medium text-[var(--pq-text)]">
+                  {l('提前启动本地问答', 'Warm up local chat')}
+                </span>
+                <span className="mt-1 block text-pq-sm text-[var(--pq-text-muted)]">
+                  {l('阅读时提前准备所选的 Codex 或 agy，空闲后自动释放。预热不发送问题和论文。',
+                    'Prepare the selected Codex or agy process while reading. It expires when idle. No paper or question is sent during warm-up.')}
+                </span>
+              </label>
+              <input type="checkbox" id="pref-prewarm-reader-cli" checked={settings.prewarmReaderCli}
+                className="h-4 w-4 shrink-0 accent-[var(--pq-accent)]"
+                onChange={event => onSettingChange('prewarmReaderCli', event.target.checked)} />
+            </div>
             <div className="flex items-center justify-between gap-6 py-3">
               <label htmlFor="pref-agent-reasoning-display" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('Buddy 思考过程', 'Buddy Reasoning')}

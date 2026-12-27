@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import {
   Activity,
   ChevronLeft,
@@ -10,6 +11,7 @@ import {
   Moon,
   MousePointer2,
   PenTool,
+  ScanLine,
   Search,
   Sun,
   Trash2,
@@ -45,6 +47,8 @@ interface ToolbarTool {
 }
 
 interface PdfViewerToolbarProps {
+  onToggleCrop?: () => void;
+  cropRequested?: boolean;
   activeColorTool: PdfAnnotationColorTool;
   annotationColors: PdfAnnotationToolColors;
   canShowReadingHeatmapBar: boolean;
@@ -262,6 +266,8 @@ function PdfZoomControl({
 }
 
 export function PdfViewerToolbar({
+  onToggleCrop,
+  cropRequested,
   activeColorTool,
   annotationColors,
   canShowReadingHeatmapBar,
@@ -301,6 +307,56 @@ export function PdfViewerToolbar({
 }: PdfViewerToolbarProps) {
   const resolvedTheme = useThemeStore((state) => state.resolved);
   const activeToolColor = annotationColors[activeColorTool];
+  const [colorMenu, setColorMenu] = useState<{ x: number; y: number } | null>(null);
+  const colors = (
+    <>
+      <div className="flex items-center gap-1.5">
+        {PDF_ANNOTATION_COLOR_PRESETS.map((preset) => {
+          const colorValue = getPdfAnnotationColorValue(preset, activeColorTool);
+          const active = colorValue.toLowerCase() === activeToolColor.toLowerCase();
+          const colorLabel = getPdfAnnotationColorLabel(preset.id, l);
+
+          return (
+            <button
+              key={`${activeColorTool}-${preset.id}`}
+              type="button"
+              aria-pressed={active}
+              onClick={() => {
+                onAnnotationToolColorChange(activeColorTool, colorValue);
+                setColorMenu(null);
+              }}
+              className={cn(
+                'h-5 w-5 rounded-full border-2 transition-colors',
+                active
+                  ? 'border-[var(--pq-text)] ring-2 ring-[var(--pq-surface-1)]'
+                  : 'border-[var(--pq-surface-1)] hover:border-[var(--pq-border-strong)]',
+              )}
+              style={{ backgroundColor: colorValue }}
+              title={colorLabel}
+              aria-label={colorLabel}
+            />
+          );
+        })}
+      </div>
+      <label
+        className="inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
+        title={l('自定义颜色', 'Custom color')}
+      >
+        <input
+          type="color"
+          value={activeToolColor}
+          aria-label={l('自定义颜色', 'Custom color')}
+          onChange={(event) => onAnnotationToolColorChange(activeColorTool, event.target.value)}
+          className="sr-only"
+        />
+        <span
+          className="h-3.5 w-3.5 rounded-full border border-[var(--pq-border)]"
+          style={{ backgroundColor: activeToolColor }}
+        />
+        <span className="hidden sm:inline">{l('自定义', 'Custom')}</span>
+      </label>
+    </>
+  );
   const translationProgressRatio = getPercentProgress(
     translationProgressCompleted,
     translationProgressTotal,
@@ -344,7 +400,7 @@ export function PdfViewerToolbar({
       aria-hidden={hideToolbar}
     >
       <div className="min-h-0 overflow-hidden">
-        <div className="border-b border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-3 py-2">
+        <div className="pq-pdf-toolbar border-b border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-3 py-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex flex-wrap items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-0.5">
           {toolbarTools.map((item) => (
@@ -352,6 +408,7 @@ export function PdfViewerToolbar({
               key={item.key}
               type="button"
               onClick={() => {
+                if (cropRequested) onToggleCrop?.();
                 if (item.key === 'highlight') {
                   onActiveColorToolChange('highlight');
                   void onCreateHighlight();
@@ -376,7 +433,7 @@ export function PdfViewerToolbar({
               aria-label={getToolLabel(item.key)}
               className={cn(
                 'inline-flex h-7 w-7 items-center justify-center rounded-[var(--pq-radius-sm)] border text-[var(--pq-text-muted)] transition-colors disabled:opacity-45',
-                ((item.key === 'select' && editorTool === 'none') ||
+                ((item.key === 'select' && editorTool === 'none' && !cropRequested) ||
                   (item.key !== 'select' &&
                     item.key !== 'highlight' &&
                     editorTool === item.key))
@@ -387,49 +444,39 @@ export function PdfViewerToolbar({
               {item.icon}
             </button>
           ))}
+          {onToggleCrop && (
+            <button
+              type="button"
+              onClick={onToggleCrop}
+              disabled={loading || saving}
+              title={l('框选图表问 Buddy (Alt + 拖动)', 'Ask about a PDF region (Alt + drag)')}
+              aria-label={l('框选问 Buddy', 'Ask about a PDF region')}
+              aria-pressed={Boolean(cropRequested)}
+              className="pq-icon-button pq-crop-trigger h-7 gap-1.5 px-2 text-pq-sm"
+            >
+              <ScanLine size={16} strokeWidth={1.8} />
+              <span>{l('框选提问', 'Ask Buddy')}</span>
+            </button>
+          )}
         </div>
 
-        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-1">
-          <div className="flex items-center gap-1.5">
-            {PDF_ANNOTATION_COLOR_PRESETS.map((preset) => {
-              const colorValue = getPdfAnnotationColorValue(preset, activeColorTool);
-              const active = colorValue.toLowerCase() === activeToolColor.toLowerCase();
-              const colorLabel = getPdfAnnotationColorLabel(preset.id, l);
-
-              return (
-                <button
-                  key={`${activeColorTool}-${preset.id}`}
-                  type="button"
-                  onClick={() => onAnnotationToolColorChange(activeColorTool, colorValue)}
-                  className={cn(
-                    'h-5 w-5 rounded-full border-2 transition-[transform,border-color] duration-150',
-                    active
-                      ? 'scale-110 border-[var(--pq-text)] ring-2 ring-[var(--pq-surface-1)]'
-                      : 'border-[var(--pq-surface-1)] hover:scale-105 hover:border-[var(--pq-border-strong)]',
-                  )}
-                  style={{ backgroundColor: colorValue }}
-                  title={colorLabel}
-                  aria-label={colorLabel}
-                />
-              );
-            })}
-          </div>
-          <label
-            className="inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
-            title={l('自定义颜色', 'Custom color')}
-          >
-            <input
-              type="color"
-              value={activeToolColor}
-              onChange={(event) => onAnnotationToolColorChange(activeColorTool, event.target.value)}
-              className="sr-only"
-            />
-            <span
-              className="h-3.5 w-3.5 rounded-full border border-[var(--pq-border)]"
-              style={{ backgroundColor: activeToolColor }}
-            />
-            <span className="hidden sm:inline">{l('自定义', 'Custom')}</span>
-          </label>
+        <div className="pq-pdf-colors">
+          {colors}
+          <button type="button" className="pq-icon-button pq-pdf-color-menu"
+            title={l('批注颜色', 'Annotation colors')} aria-label={l('批注颜色', 'Annotation colors')}
+            aria-expanded={Boolean(colorMenu)}
+            onClick={event => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setColorMenu({ x: rect.left, y: rect.bottom + 5 });
+            }}>
+            <span className="h-4 w-4 rounded-full border border-[var(--pq-border)]" style={{ backgroundColor: activeToolColor }} />
+          </button>
+          {colorMenu && (
+            <FloatingMenuSurface x={colorMenu.x} y={colorMenu.y} onClose={() => setColorMenu(null)}
+              className="pq-acrylic flex items-center gap-2 p-2">
+              {colors}
+            </FloatingMenuSurface>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -578,7 +625,7 @@ export function PdfViewerToolbar({
               <Activity className="h-3.5 w-3.5" strokeWidth={1.8} />
             </button>
           ) : null}
-          <button
+          {hasSelectedEditor && <button
             type="button"
             onClick={onDeleteSelected}
             disabled={!hasSelectedEditor || loading || saving}
@@ -592,7 +639,7 @@ export function PdfViewerToolbar({
           >
             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span className="hidden xl:inline">{l('删除批注', 'Delete')}</span>
-          </button>
+          </button>}
           <button
             type="button"
             onClick={() => void onSave()}

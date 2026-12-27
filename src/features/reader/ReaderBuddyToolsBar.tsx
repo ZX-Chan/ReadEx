@@ -6,7 +6,8 @@ import { lookupLiteratureMetadata } from '../../services/metadata';
 import type { LiteraturePaper } from '../../types/library';
 import type { DocumentChatAttachment } from '../../types/reader';
 import { cn } from '../../utils/cn';
-import { ccfBadgeClassName, formatVenueShortName, lookupCcfRank } from '../../utils/ccfRank';
+import { displayVenueName, lookupVenueRankings } from '../../utils/venueRankings';
+import { VenueBadges } from '../literature/components/VenueBadges';
 import {
   buildPaperContextAttachment,
   extractPdfReferenceEntry,
@@ -118,9 +119,10 @@ export function ReaderBuddyToolsBar({
       }
 
       try {
-        const meta = await lookupLiteratureMetadata({
-          title: parsed.searchTitle,
+        const candidate = await lookupLiteratureMetadata({
+          title: parsed.searchTitle, year: parsed.year,
         });
+        const meta = candidate?.reviewReason ? null : candidate;
         setRefResult({
           parsed,
           localPaper: null,
@@ -139,7 +141,7 @@ export function ReaderBuddyToolsBar({
     }
   };
 
-  const refCcf = refResult?.venue ? lookupCcfRank(refResult.venue) : null;
+  const refRanks = lookupVenueRankings(refResult?.venue, refResult ?? undefined);
   const refExternalUrl = refResult?.doi
     ? `https://doi.org/${refResult.doi.replace(/^https?:\/\/doi\.org\//i, '')}`
     : refResult?.url && !/openalex\.org\/W/i.test(refResult.url)
@@ -209,6 +211,10 @@ export function ReaderBuddyToolsBar({
             <button
               key={option.key}
               type="button"
+              title={option.key === 'brief' ? l(
+                '最多三句话。思考强度为自动时，支持低档的模型将使用低档。',
+                'Up to three sentences. Auto uses low reasoning effort when supported.',
+              ) : undefined}
               onClick={() => {
                 onReaderLensChange?.(option.key);
                 setOpenPanel(null);
@@ -253,7 +259,7 @@ export function ReaderBuddyToolsBar({
           ) : (
             <div className="space-y-1">
               {relatedPapers.map(({ paper, score, sharedTerms }) => {
-                const rank = lookupCcfRank(paper.publication);
+                const ranks = lookupVenueRankings(paper.publication, paper);
                 return (
                   <div
                     key={paper.id}
@@ -264,17 +270,7 @@ export function ReaderBuddyToolsBar({
                     </div>
                     <div className="mt-1 flex items-center gap-1.5 text-pq-xs text-[var(--pq-text-muted)]">
                       <span>{Math.round(score * 100)}%</span>
-                      {rank ? (
-                        <span
-                          className={cn(
-                            'inline-flex h-4 items-center rounded-[var(--pq-radius-sm)] border px-1 text-pq-xs font-semibold',
-                            ccfBadgeClassName(rank.tier),
-                          )}
-                        >
-                          {rank.tier}
-                          {rank.coreRank === 'A*' ? '*' : ''}
-                        </span>
-                      ) : null}
+                      <VenueBadges ranks={ranks} compact />
                       {paper.year ? <span>{paper.year}</span> : null}
                       {sharedTerms.length > 0 ? (
                         <span className="truncate opacity-80">{sharedTerms.slice(0, 2).join(' · ')}</span>
@@ -358,20 +354,8 @@ export function ReaderBuddyToolsBar({
                 {refResult.localPaper?.title || refResult.parsed.searchTitle}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-pq-xs text-[var(--pq-text-muted)]">
-                {refCcf ? (
-                  <span
-                    className={cn(
-                      'inline-flex h-4 items-center rounded-[var(--pq-radius-sm)] border px-1 text-pq-xs font-semibold',
-                      ccfBadgeClassName(refCcf.tier),
-                    )}
-                  >
-                    {refCcf.tier}
-                    {refCcf.coreRank === 'A*' ? '*' : ''}
-                  </span>
-                ) : null}
-                {refResult.venue ? (
-                  <span className="truncate">{formatVenueShortName(refResult.venue, refCcf)}</span>
-                ) : null}
+                <VenueBadges compact ranks={refRanks} />
+                {refResult.venue && <span className="truncate">{displayVenueName(refRanks.shortName, locale)}</span>}
                 {refResult.year ? <span>{refResult.year}</span> : null}
                 {refResult.localPaper ? (
                   <span className="font-medium text-emerald-600 dark:text-emerald-400">

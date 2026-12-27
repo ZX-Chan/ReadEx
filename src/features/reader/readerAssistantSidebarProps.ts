@@ -68,6 +68,7 @@ export interface BuildReaderAssistantSidebarInput {
   onQuoteAttachmentClick?: AssistantSidebarCoreProps['onQuoteAttachmentClick'];
   onClearAiPinnedTarget?: AssistantSidebarCoreProps['onClearAiPinnedTarget'];
   currentPdfPage?: AssistantSidebarCoreProps['currentPdfPage'];
+  buddyControls?: AssistantSidebarCoreProps['buddyControls'];
   activePinnedAnchorKey?: AssistantSidebarCoreProps['activePinnedAnchorKey'];
   activePinnedMessageId?: AssistantSidebarCoreProps['activePinnedMessageId'];
   buddyLocateSignal?: AssistantSidebarCoreProps['buddyLocateSignal'];
@@ -88,7 +89,7 @@ export interface BuildReaderAssistantSidebarInput {
   onLoadPdfText?: AssistantSidebarCoreProps['onLoadPdfText'];
   readerLens?: AssistantSidebarCoreProps['readerLens'];
   onReaderLensChange?: AssistantSidebarCoreProps['onReaderLensChange'];
-  hasLivingNote?: AssistantSidebarCoreProps['hasLivingNote'];
+  livingNoteMessageIds?: AssistantSidebarCoreProps['livingNoteMessageIds'];
   currentWorkspaceId?: AssistantSidebarCoreProps['currentWorkspaceId'];
   selectedExcerpt: AssistantSidebarCoreProps['selectedExcerpt'];
   selectedExcerptTranslation: AssistantSidebarCoreProps['selectedExcerptTranslation'];
@@ -168,6 +169,7 @@ export function buildReaderAssistantSidebarProps(
     onQuoteAttachmentClick: input.onQuoteAttachmentClick,
     onClearAiPinnedTarget: input.onClearAiPinnedTarget,
     currentPdfPage: input.currentPdfPage,
+    buddyControls: input.buddyControls,
     activePinnedAnchorKey: input.activePinnedAnchorKey,
     activePinnedMessageId: input.activePinnedMessageId,
     buddyLocateSignal: input.buddyLocateSignal,
@@ -188,7 +190,7 @@ export function buildReaderAssistantSidebarProps(
     onLoadPdfText: input.onLoadPdfText,
     readerLens: input.readerLens,
     onReaderLensChange: input.onReaderLensChange,
-    hasLivingNote: input.hasLivingNote,
+    livingNoteMessageIds: input.livingNoteMessageIds,
     currentWorkspaceId: input.currentWorkspaceId,
     selectedExcerpt: input.selectedExcerpt,
     selectedExcerptTranslation: input.selectedExcerptTranslation,

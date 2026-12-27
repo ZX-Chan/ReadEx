@@ -1,269 +1,207 @@
 import {
-  forwardRef,
-  memo,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-  type WheelEventHandler,
+  memo, useCallback, useEffect, useMemo, useRef, useState,
 } from 'react';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { cn } from '../../utils/cn';
+import { Bookmark, ListTree, PanelLeftClose } from 'lucide-react';
+import type { BuddySectionRange, PaperAnnotation } from '../../types/reader';
+import type { BuddyIndex } from '../reader/buddyIndex';
+import type { ReadingPosition } from '../reader/buddyContext';
+import { useLocaleText } from '../../i18n/uiLanguage';
+import { PdfNavigationList } from './PdfNavigationList';
+import { PdfThumbnailGrid } from './PdfThumbnailGrid';
+import { PdfReferenceList, type ReferenceListProps } from './PdfReferenceList';
+import { usePdfBookmarks, usePdfSections } from './usePdfNavigation';
+import type { NavigationMode, OutlineDocument, PdfNavigationTarget } from './pdfNavigation';
+import './pdfNavigation.css';
 
-type LocaleText = (zh: string, en: string) => string;
-
-const DEFAULT_THUMB_WIDTH = 168;
-const MIN_THUMB_WIDTH = 116;
-const MAX_THUMB_WIDTH = 380;
-const THUMB_WIDTH_STORAGE_KEY = 'readex-pdf-thumb-w-v1';
-
-function clampThumbWidth(value: number): number {
-  const viewportMax =
-    typeof window === 'undefined'
-      ? MAX_THUMB_WIDTH
-      : Math.max(MIN_THUMB_WIDTH, Math.min(MAX_THUMB_WIDTH, window.innerWidth - 180));
-  return Math.round(Math.min(viewportMax, Math.max(MIN_THUMB_WIDTH, value)));
-}
-
-function loadStoredThumbWidth(): number {
+const DEFAULT_WIDTH = 266;
+const WIDTH_KEY = 'readex-pdf-nav-width-v1';
+const clampWidth = (value: number) => Math.round(Math.max(236, Math.min(392, value)));
+function readWidth() {
   try {
-    const raw = Number(window.localStorage.getItem(THUMB_WIDTH_STORAGE_KEY));
-    return Number.isFinite(raw) && raw > 0 ? clampThumbWidth(raw) : DEFAULT_THUMB_WIDTH;
-  } catch {
-    return DEFAULT_THUMB_WIDTH;
-  }
+    const value = Number(window.localStorage.getItem(WIDTH_KEY));
+    if (Number.isFinite(value) && value > 0) return clampWidth(value);
+  } catch { /* Keep the default when storage is unavailable. */ }
+  return DEFAULT_WIDTH;
 }
 
-interface PdfThumbnailSidebarProps {
+interface SidebarProps {
+  active: boolean;
   collapsed: boolean;
+  setCollapsed: (collapsed: boolean) => void;
+  documentId: string;
+  pdf: OutlineDocument | null;
+  index?: BuddyIndex;
+  position?: ReadingPosition;
+  mode: NavigationMode;
+  onModeChange: (mode: NavigationMode) => void;
+  annotations: PaperAnnotation[];
   pageCount: number;
   currentPage: number;
   pageThumbnails: Record<number, string>;
-  onToggleCollapsed: () => void;
-  onScrollToPage: (pageIndex: number) => void;
-  onWheelCapture: WheelEventHandler<HTMLElement>;
-  l: LocaleText;
+  onThumbnailFocus: (page: number) => void;
+  onNavigate: (target: PdfNavigationTarget) => void;
+  onPreview: ReferenceListProps['onPreview'];
+  onChooseSections?: (sections: BuddySectionRange[]) => void;
+
 }
 
-export const PdfThumbnailSidebar = memo(forwardRef<HTMLElement, PdfThumbnailSidebarProps>(function PdfThumbnailSidebar(
-  {
-    collapsed,
-    pageCount,
-    currentPage,
-    pageThumbnails,
-    onToggleCollapsed,
-    onScrollToPage,
-    onWheelCapture,
-    l,
-  },
-  ref,
-) {
-  const [sidebarWidth, setSidebarWidth] = useState<number>(loadStoredThumbWidth);
-  const [isResizing, setIsResizing] = useState(false);
-  const asideNodeRef = useRef<HTMLElement | null>(null);
-  const toggleBtnRef = useRef<HTMLButtonElement | null>(null);
-  const rafRef = useRef<number | null>(null);
-
-  const assignAsideRef = useCallback(
-    (node: HTMLElement | null) => {
-      asideNodeRef.current = node;
-      if (typeof ref === 'function') {
-        ref(node);
-      } else if (ref) {
-        ref.current = node;
-      }
-    },
-    [ref],
-  );
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(THUMB_WIDTH_STORAGE_KEY, String(sidebarWidth));
-    } catch {
-      // Ignore storage quota errors.
+export const PdfThumbnailSidebar = memo(function PdfThumbnailSidebar({
+  active, collapsed, setCollapsed, documentId, pdf, index, position, mode, onModeChange, annotations, pageCount,
+  currentPage, pageThumbnails, onThumbnailFocus, onNavigate, onChooseSections, onPreview,
+}: SidebarProps) {
+  const l = useLocaleText();
+  const [width, setWidth] = useState(readWidth);
+  const drag = useRef<{ left: number; width: number }>();
+  const panel = useRef<HTMLElement | null>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  const { bookmarks: all, update, feedback } = usePdfBookmarks(documentId);
+  const { sections, inferred, loading } = usePdfSections(pdf, index, !collapsed && mode === 'outline');
+  const bookmarks = useMemo(() => all.filter(item => item.page <= pageCount), [all, pageCount]);
+  const current = bookmarks.find(item => item.page === currentPage);
+  const notes = useMemo(() => annotations.filter(mark =>
+    mark.pageIndex >= 0 && mark.pageIndex < pageCount &&
+    ['user-highlight', 'user-underline', 'buddy-note'].includes(mark.blockType),
+  ), [annotations, pageCount]);
+  const total = bookmarks.length + notes.length;
+  const changeBookmark = useCallback(() => {
+    if (!pageCount || !documentId) return;
+    if (current) update(current, 'remove');
+    else {
+      const ratio = position?.page === currentPage ? position.ratio : undefined;
+      update({ page: currentPage, ratio: ratio == null ? undefined : Math.max(0, Math.min(1, ratio)) }, 'add');
     }
-  }, [sidebarWidth]);
+  }, [current, currentPage, documentId, pageCount, position, update]);
+
+  const close = useCallback(() => {
+    setCollapsed(true);
+    window.requestAnimationFrame(() => toggle.current?.focus({ preventScroll: true }));
+  }, [setCollapsed]);
+  const docked = () => panel.current != null && getComputedStyle(panel.current).position === 'relative';
+  const navigate = (target: PdfNavigationTarget) => {
+    if (!docked()) close();
+    else if (document.activeElement?.matches('.pq-navigation-search input')) {
+      panel.current?.querySelector<HTMLButtonElement>('[data-pdf-go]')?.focus();
+    }
+    onNavigate(target);
+  };
 
   useEffect(() => {
-    return () => {
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
+    if (!active || !pageCount) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      if (event.key === 'Escape' && !collapsed && !document.querySelector('[data-ref-preview]')) {
+        event.preventDefault();
+        close();
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('textarea, input, select, [role="dialog"]') && !target.closest('.pq-navigation-search'))) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      if (event.key.toLowerCase() === 'd' && !event.shiftKey) {
+        event.preventDefault();
+        changeBookmark();
+      } else if (event.key.toLowerCase() === 'o' && event.shiftKey) {
+        event.preventDefault();
+        if (!collapsed && mode === 'outline') close();
+        else { onModeChange('outline'); setCollapsed(false); }
       }
     };
-  }, []);
+    const onOutside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (target instanceof Element && target.closest('.pq-navigation-feedback, [data-ref-preview]')) return;
+      if (!collapsed && !docked() && !panel.current?.contains(target) && !controls.current?.contains(target)) setCollapsed(true);
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onOutside, true);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onOutside, true);
+    };
+  }, [active, changeBookmark, close, collapsed, mode, onModeChange, pageCount, setCollapsed]);
 
-  const handleResizePointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (collapsed || event.button !== 0) return;
-      event.preventDefault();
-      event.stopPropagation();
+  if (!pageCount || !pdf) return null;
 
-      const startX = event.clientX;
-      const startWidth = sidebarWidth;
-      let latestWidth = startWidth;
-
-      setIsResizing(true);
-      document.body.style.cursor = 'col-resize';
-      document.body.style.userSelect = 'none';
-
-      const applyDomWidth = (nextWidth: number) => {
-        if (asideNodeRef.current) {
-          asideNodeRef.current.style.width = `${nextWidth}px`;
-        }
-        if (toggleBtnRef.current) {
-          toggleBtnRef.current.style.transform = `translateX(${Math.max(0, nextWidth - 46)}px)`;
-        }
-      };
-
-      const onMove = (moveEvent: PointerEvent) => {
-        latestWidth = clampThumbWidth(startWidth + (moveEvent.clientX - startX));
-        if (rafRef.current === null) {
-          rafRef.current = window.requestAnimationFrame(() => {
-            rafRef.current = null;
-            applyDomWidth(latestWidth);
-          });
-        }
-      };
-
-      const onUp = () => {
-        if (rafRef.current !== null) {
-          window.cancelAnimationFrame(rafRef.current);
-          rafRef.current = null;
-        }
-        applyDomWidth(latestWidth);
-        setSidebarWidth(latestWidth);
-        setIsResizing(false);
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
-      };
-
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
-    },
-    [collapsed, sidebarWidth],
-  );
-
-  const toggleLabel = collapsed
-    ? l('展开缩略图', 'Show thumbnails')
-    : l('收起缩略图', 'Hide thumbnails');
-
+  const label = l('阅读导航', 'Reading navigation');
+  const bookmarkLabel = current ? l('移除本页书签', 'Remove bookmark') : l('收藏当前页', 'Bookmark this page');
+  const tabs: Array<[NavigationMode, string]> = [
+    ['outline', l('目录', 'Outline')], ['references', l('图表', 'Index')],
+    ['bookmarks', l('书签', 'Marks')], ['pages', l('缩略图', 'Pages')],
+  ];
   return (
     <>
-      <button
-        ref={toggleBtnRef}
-        type="button"
-        onClick={onToggleCollapsed}
-        style={{
-          transform: collapsed ? 'translateX(0px)' : `translateX(${Math.max(0, sidebarWidth - 46)}px)`,
-          transition: isResizing
-            ? 'none'
-            : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, border-color 150ms ease, color 150ms ease',
-        }}
-        className={cn(
-          'absolute left-2.5 top-2.5 z-40 inline-flex h-7 w-7 items-center justify-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] shadow-[var(--pq-shadow-soft)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
-          !collapsed && 'border-transparent bg-transparent shadow-none',
-        )}
-        title={toggleLabel}
-        aria-label={toggleLabel}
-      >
-        {collapsed ? (
-          <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={1.8} />
-        ) : (
-          <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.8} />
-        )}
-      </button>
-
-      <aside
-        ref={assignAsideRef}
-        onWheelCapture={onWheelCapture}
-        aria-hidden={collapsed}
-        style={{
-          width: sidebarWidth,
-          transition: isResizing
-            ? 'none'
-            : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms cubic-bezier(0.22, 1, 0.36, 1)',
-        }}
-        className={cn(
-          'absolute inset-y-0 left-0 z-30 flex min-h-0 flex-col border-r border-[var(--pq-border)] bg-[var(--pq-surface-1)] shadow-[var(--pq-shadow-dialog)] will-change-transform',
-          collapsed
-            ? 'pointer-events-none -translate-x-full opacity-0'
-            : 'pointer-events-auto translate-x-0 opacity-100',
-        )}
-      >
-        <div className="flex h-12 shrink-0 items-center border-b border-[var(--pq-border-subtle)] px-3">
-          <span className="text-pq-sm font-medium text-[var(--pq-text-muted)]">
-            {l('缩略图', 'Pages')}
-          </span>
+      <div ref={controls} className="pq-navigation-controls" hidden={!collapsed || !active}>
+        <button type="button" ref={toggle} title={label + '  Ctrl + Shift + O'} aria-label={label}
+          aria-expanded={!collapsed} onClick={() => setCollapsed(false)}>
+          <ListTree size={16} />
+        </button>
+        <button type="button" title={bookmarkLabel + '  Ctrl + D'} aria-label={bookmarkLabel}
+          aria-pressed={Boolean(current)} onClick={changeBookmark}>
+          <Bookmark size={15} fill={current ? 'currentColor' : 'none'} />
+        </button>
+      </div>
+      {feedback && (
+        <div className="pq-navigation-feedback" role="status" data-open={!collapsed}
+          onPointerDown={event => event.stopPropagation()}>
+          {feedback.text}
+          {feedback.undo && (
+            <button type="button" onClick={() => update(feedback.undo!, 'add')}>{l('撤销', 'Undo')}</button>
+          )}
         </div>
-
-        <div
-          data-wheel-scroll-target
-          className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-2.5 py-2.5"
-        >
-          <div className="space-y-2">
-            {Array.from({ length: Math.max(pageCount, 0) }, (_, pageIndex) => {
-              const isActivePage = currentPage === pageIndex + 1;
-              const thumbnailUrl = pageThumbnails[pageIndex];
-
-              return (
-                <button
-                  key={`thumbnail-${pageIndex}`}
-                  type="button"
-                  tabIndex={collapsed ? -1 : 0}
-                  onClick={() => onScrollToPage(pageIndex)}
-                  className={cn(
-                    'w-full rounded-[var(--pq-radius-sm)] border p-1.5 text-left transition-colors',
-                    isActivePage
-                      ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
-                      : 'border-[var(--pq-border-subtle)] bg-transparent hover:border-[var(--pq-border-strong)] hover:bg-[var(--pq-hover)]',
-                  )}
-                >
-                  <div className="overflow-hidden rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)]">
-                    {thumbnailUrl ? (
-                      <img
-                        src={thumbnailUrl}
-                        alt={l(`第 ${pageIndex + 1} 页`, `Page ${pageIndex + 1}`)}
-                        className="block h-auto w-full"
-                      />
-                    ) : (
-                      <div className="flex aspect-[0.74] w-full items-center justify-center text-pq-xs text-[var(--pq-text-faint)]">
-                        {pageIndex + 1}
-                      </div>
-                    )}
-                  </div>
-                  <div className="mt-1 flex items-center justify-between text-pq-xs tabular-nums text-[var(--pq-text-muted)]">
-                    <span>{pageIndex + 1}</span>
-                    {isActivePage ? (
-                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--pq-accent)]" />
-                    ) : null}
-                  </div>
+      )}
+      {!collapsed && (
+        <aside ref={panel} style={{ width }} className="pq-pdf-navigation" aria-label={label}>
+          <div className="pq-navigation-header">
+            <div role="group" aria-label={label}>
+              {tabs.map(([name, title]) => (
+                <button type="button" key={name} data-pdf-panel={name} aria-pressed={mode === name}
+                  title={name === 'references' ? l('图表、公式与参考文献', 'Figures, tables, equations and references') : undefined}
+                  onClick={() => onModeChange(name)}>
+                  {title}{name === 'bookmarks' && total > 0 && <small>{total}</small>}
                 </button>
-              );
-            })}
+              ))}
+            </div>
+            <button type="button" title={l('收起导航', 'Close navigation')} onClick={close}>
+              <PanelLeftClose size={15} />
+            </button>
           </div>
-        </div>
-
-        <div
-          onPointerDown={handleResizePointerDown}
-          onDoubleClick={() => setSidebarWidth(DEFAULT_THUMB_WIDTH)}
-          title={l('拖动调整缩略图大小，双击恢复默认', 'Drag to resize thumbnails, double-click to reset')}
-          className="group/thumbresize absolute -right-[5px] bottom-0 top-0 z-40 flex w-[10px] cursor-col-resize touch-none items-center justify-center"
-        >
-          <span
-            className={cn(
-              'w-[2px] rounded-full transition-colors duration-150',
-              isResizing
-                ? 'h-full bg-[var(--pq-accent)]'
-                : 'h-10 bg-transparent group-hover/thumbresize:h-full group-hover/thumbresize:bg-[var(--pq-accent)]',
-            )}
-          />
-        </div>
-      </aside>
+          {mode === 'references' ? (
+            <PdfReferenceList index={index} onPreview={onPreview} onLocate={place => navigate({ kind: 'reference', place })} />
+          ) : mode === 'pages' ? (
+            <PdfThumbnailGrid {...{ currentPage, pageCount, pageThumbnails }} onFocusPage={onThumbnailFocus}
+              onJump={page => navigate({ kind: 'page', page })} />
+          ) : (
+            <PdfNavigationList key={mode} page={currentPage} annotations={notes}
+              {...{ mode, position, sections, inferred, loading, index, bookmarks, update }}
+              onChooseSections={onChooseSections && (ranges => {
+                if (!docked()) setCollapsed(true);
+                onChooseSections(ranges);
+              })}
+              onNavigate={navigate} onShowPages={() => onModeChange('pages')} onToggleBookmark={changeBookmark} />
+          )}
+          <div className="pq-navigation-resize"
+            title={l('拖动调整导航宽度，双击恢复默认', 'Drag to resize, double-click to reset')}
+            onPointerDown={event => {
+              if (event.button !== 0 || !panel.current) return;
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              drag.current = { left: event.clientX, width: panel.current.offsetWidth };
+            }}
+            onPointerMove={event => {
+              if (!drag.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+              setWidth(clampWidth(drag.current.width + event.clientX - drag.current.left));
+            }}
+            onLostPointerCapture={() => {
+              drag.current = undefined;
+              try { window.localStorage.setItem(WIDTH_KEY, String(width)); } catch { /* Session only. */ }
+            }}
+            onDoubleClick={() => {
+              setWidth(DEFAULT_WIDTH);
+              try { window.localStorage.removeItem(WIDTH_KEY); } catch { /* Session only. */ }
+            }} />
+        </aside>
+      )}
     </>
   );
-}));
+});

@@ -51,6 +51,7 @@ export function arePdfScrollPositionsEquivalent(
     Math.abs(existing.top - next.top) < 1 &&
     Math.abs(existing.left - next.left) < 1 &&
     existing.page === next.page &&
+    (existing.readingPage ?? existing.page) === (next.readingPage ?? next.page) &&
     Math.abs(existing.pageOffsetTop - next.pageOffsetTop) < 1 &&
     Math.abs((existing.pageOffsetRatio ?? -1) - (next.pageOffsetRatio ?? -1)) < 0.00001 &&
     Math.abs((existing.pageHeight ?? 0) - (next.pageHeight ?? 0)) < 1

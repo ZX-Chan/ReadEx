@@ -366,6 +366,10 @@ export async function buildMetadataCompletionPlan(
     const metadata = await lookupLiteratureMetadata({
       doi: paper.doi,
       title: paper.title,
+      publication: paper.publication,
+      year: paper.year,
+      authors: paper.authors.map((author) => author.name),
+      url: paper.url,
       path: paperPdfPath(paper),
     });
 

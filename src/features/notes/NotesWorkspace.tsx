@@ -582,14 +582,17 @@ function resolveNoteAnchorTargetPaperId(note: Note, anchor: NoteAnchor) {
 function NotesRightPanel({
   note,
   liveOutline,
+  onJumpToNoteAnchor,
   onOpenNote,
   onClose,
 }: {
   note: Note | null;
   liveOutline?: Array<{ id: string; level: number; text: string }> | null;
+  onJumpToNoteAnchor: (note: Note, anchor: NoteAnchor) => void;
   onOpenNote: (noteId: string) => void;
   onClose: () => void;
 }) {
+  const l = useLocaleText();
   const outline = useMemo(
     () => (liveOutline !== undefined && liveOutline !== null ? liveOutline : extractNoteOutline(note)),
     [liveOutline, note],
@@ -598,7 +601,7 @@ function NotesRightPanel({
   const jumpToHeading = (index: number, text: string) => {
     const headings = Array.from(
       document.querySelectorAll<HTMLElement>('.pq-tiptap-editor .ProseMirror h1, .pq-tiptap-editor .ProseMirror h2, .pq-tiptap-editor .ProseMirror h3, .pq-tiptap-editor .ProseMirror h4, .pq-tiptap-editor .ProseMirror h5, .pq-tiptap-editor .ProseMirror h6'),
-    );
+    ).filter(heading => heading.getClientRects().length > 0);
     const target =
       headings[index] ??
       headings.find((el) => (el.textContent ?? '').trim() === text.trim());
@@ -610,14 +613,14 @@ function NotesRightPanel({
       <section className="max-h-[58%] overflow-y-auto border-b border-[var(--pq-border)] p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="text-xs font-semibold text-[var(--pq-text-faint)]">
-            Outline
+            {l('大纲', 'Outline')}
           </div>
           <button
             type="button"
             onClick={onClose}
             className="pq-icon-button h-7 w-7"
-            title="Hide outline"
-            aria-label="Hide outline"
+            title={l('隐藏大纲', 'Hide outline')}
+            aria-label={l('隐藏大纲', 'Hide outline')}
           >
             <PanelRightClose className="h-4 w-4" strokeWidth={1.8} />
           </button>
@@ -636,15 +639,39 @@ function NotesRightPanel({
             </button>
           )) : (
             <div className="px-2 py-1 text-xs text-[var(--pq-text-faint)]">
-              No outline
+              {l('添加标题后会在这里显示', 'Add a heading to see it here')}
             </div>
           )}
         </div>
       </section>
 
       <section className="min-h-0 flex-1 overflow-y-auto p-4">
+        {note && note.anchors.length > 0 && (
+          <div className="mb-4 border-b border-[var(--pq-border)] pb-3">
+            <h3 className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--pq-text-faint)]">
+              {l('原文定位', 'PDF sources')} <span className="tabular-nums">{note.anchors.length}</span>
+            </h3>
+            {note.anchors.map(anchor => (
+              <button
+                key={anchor.id}
+                type="button"
+                data-note-source={anchor.id}
+                title={[anchor.sourceTitle, anchor.excerpt].filter(Boolean).join('\n')}
+                onClick={() => onJumpToNoteAnchor(note, anchor)}
+                className="group flex w-full flex-col items-start gap-1 rounded-[var(--pq-radius-sm)] px-2 py-2 text-left text-xs hover:bg-[var(--pq-hover)]"
+              >
+                <span className="max-w-full truncate font-medium text-[var(--pq-accent)]">
+                  {anchor.label || 'PDF'} <span aria-hidden>↗</span>
+                </span>
+                <span className="line-clamp-2 break-words leading-relaxed text-[var(--pq-text-muted)] group-hover:text-[var(--pq-text)]">
+                  {anchor.excerpt || anchor.sourceTitle}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="text-xs font-semibold text-[var(--pq-text-faint)]">
-          Backlinks
+          {l('反向链接', 'Backlinks')}
         </div>
         <div className="mt-3 space-y-2">
           {note?.backlinks?.length ? note.backlinks.map((backlink) => (
@@ -665,7 +692,7 @@ function NotesRightPanel({
             </button>
           )) : (
             <div className="px-2 py-1 text-xs text-[var(--pq-text-faint)]">
-              No backlinks
+              {l('暂无反向链接', 'No backlinks')}
             </div>
           )}
         </div>
@@ -1161,6 +1188,10 @@ export function NotesWorkspace() {
       anchorId: anchor.id,
       anchorPaperId: anchor.paperId,
       anchorLabel: anchor.label,
+      pageIndex: anchor.pageIndex ?? (anchor.pdfLocation?.pageNumber ? anchor.pdfLocation.pageNumber - 1 : null),
+      sourceType: anchor.source ?? null,
+      previewText: anchor.excerpt || null,
+      blockId: anchor.blockId ?? null,
       pdfLocation: anchor.pdfLocation ?? null,
     });
   }, []);
@@ -1658,6 +1689,7 @@ export function NotesWorkspace() {
         ) : null}
 
         <NoteEditor
+          key={activeNote?.id ?? 'empty'}
           note={activeNote}
           saving={saving}
           notes={notes}
@@ -1683,7 +1715,7 @@ export function NotesWorkspace() {
       </main>
 
       {isWideNotes && rightPanelOpen ? (
-        <NotesRightPanel note={activeNote} liveOutline={liveOutline} onOpenNote={openNote} onClose={() => setRightPanelOpen(false)} />
+        <NotesRightPanel note={activeNote} liveOutline={liveOutline} onJumpToNoteAnchor={handleJumpToNoteAnchor} onOpenNote={openNote} onClose={() => setRightPanelOpen(false)} />
       ) : null}
 
       {isCompactNotes && !isStandaloneNoteTab && leftDrawerOpen ? (
@@ -1712,6 +1744,10 @@ export function NotesWorkspace() {
             <NotesRightPanel
               note={activeNote}
               liveOutline={liveOutline}
+              onJumpToNoteAnchor={(note, anchor) => {
+                handleJumpToNoteAnchor(note, anchor);
+                setRightDrawerOpen(false);
+              }}
               onOpenNote={(noteId) => {
                 openNote(noteId);
                 setRightDrawerOpen(false);

@@ -1,10 +1,14 @@
 import type {
+  DocumentChatAttachment,
   DocumentChatCitation,
+  QaModelPreset,
   DocumentChatQaContext,
   DocumentChatQaContextOrigin,
   DocumentChatQaContextState,
   RagDocumentIndexStatus,
 } from '../../types/reader';
+import type { BuddyPlan } from './buddyContext';
+import { isSectionSelection } from './buddySections.ts';
 
 export interface QaRequestContextResolution {
   blocks: {
@@ -52,6 +56,39 @@ export type LocalRagResolution =
 export type QaContextBadgeTone = 'success' | 'warning' | 'neutral';
 
 type LocaleTextPicker = (zh: string, en: string) => string;
+
+/** Current local transports other than Codex accept text only. Check again
+ * when submitting so replay, detached windows and shortcuts share the guard. */
+export function cliImageIssue(
+  preset: QaModelPreset | null,
+  attachments: DocumentChatAttachment[] | undefined,
+  l: LocaleTextPicker,
+) {
+  if (preset?.apiMode !== 'local_cli' ||
+      !attachments?.some(a => a.kind === 'image' || a.kind === 'screenshot')) return '';
+  if (preset.cliKind === 'codex') {
+    return attachments.some(a => (a.kind === 'image' || a.kind === 'screenshot') && a.dataUrl &&
+      !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(a.dataUrl))
+      ? l('请使用 PNG、JPEG、WebP 或 GIF 图片。', 'Use a PNG, JPEG, WebP or GIF image.') : '';
+  }
+  const name = preset.cliKind || 'agy';
+  return l(
+    `当前 ${name} 接口只接收文字。可切换到 Codex 或支持图片的 API，也可以移除图片改引文字。`,
+    `The ${name} interface accepts text only. Switch to Codex or a vision API, or replace the image with a quote.`,
+  );
+}
+
+export function formatBuddyIssue(issue: NonNullable<BuddyPlan['issue']>, l: LocaleTextPicker) {
+  return {
+    'too-many-pages': l('智能模式一次最多指定 8 页。请分开问，或选择本轮全文。', 'Auto accepts up to 8 specific pages. Split the question or choose Full text for this turn.'),
+    'no-text': l('没有可读文本。可以框选页面，再用支持图片的模型提问。', 'No readable text. Select a PDF region and use a vision model.'),
+    'missing-page': l('指定页缺少可读文本。请核对页码或框选原文。', 'No text on a requested page. Check the page number or select a PDF region.'),
+    'missing-material': l('历史记录缺少附件原件。请重新添加后提问。', 'Original attachment unavailable. Add the material again to ask.'),
+    'no-attachments': l('请先添加引文、图片或文件。', 'Attach a quote, image or file first.'),
+    'unavailable-sections': l('所选章节已变化或没有可读正文，请从目录重新选择。', 'Selection changed or unavailable. Choose sections from the outline again.'),
+    'missing-section': l('未识别到章节，请切换到当前页或智能范围。', 'No section detected. Choose this page or Auto.'),
+  }[issue];
+}
 
 function toQaContextState(kind: LocalRagResolution['kind']): DocumentChatQaContextState {
   switch (kind) {
@@ -193,6 +230,23 @@ export function formatQaContextBadge(
     return null;
   }
 
+  const focus = context.reading;
+  if (focus) {
+    const name = {
+      auto: l('智能', 'Auto'), passage: l('当前段', 'Passage'), page: l('当前页', 'Page'), section: l('章节', 'Section'),
+      sections: focus.sections?.length === 2 ? l('对照', 'Compare') : l('选节', 'Selected'),
+      attachments: l('仅附件', 'Attachments'), full: l('全文', 'Full text'),
+    }[focus.scope];
+    if (focus.scope === 'attachments' || focus.scope === 'full') return name;
+    if (focus.scope === 'passage' && focus.passageNumber) {
+      return 'p.' + focus.page + ' · ' + l('第 ' + focus.passageNumber + ' 段', 'Passage ' + focus.passageNumber);
+    }
+    if (focus.scope === 'sections') return isSectionSelection(focus.sections)
+      ? name + ' · ' + [...new Set(focus.sections.map(item => 'p.' + item.startPage))].join(' / ') : name;
+    const tail = focus.truncated && focus.scope !== 'auto' ? l('节选', ' excerpt') : '';
+    return name + tail + ' · p.' + focus.page;
+  }
+
   if (isQaContextRagRetrieved(context)) {
     return hasRetrievedChunks(context)
       ? l(`本地 RAG · ${context.retrievedChunkCount} 组`, `Local RAG · ${context.retrievedChunkCount} groups`)
@@ -218,6 +272,16 @@ export function formatQaContextHint(
   }
 
   const originLabel = formatOriginLabel(context.origin, l);
+  const focus = context.reading;
+  if (focus) {
+    return [
+      focus.heading,
+      focus.pages.length && focus.scope !== 'full' ? l('参考页 ', 'Source pages ') + focus.pages.join(', ') : '',
+      context.usage?.cached != null ? l('缓存命中 ', 'Cached ') + context.usage.cached + ' tokens' : '',
+      context.usage ? l('用量由模型服务返回', 'Usage reported by provider') :
+        l('文本输入为本地估算，不含图片和输出。', 'Local text estimate excluding images and output.'),
+    ].filter(Boolean).join(' · ');
+  }
   const indexProgress = formatIndexedProgress(context, l);
 
   switch (context.retrievalState) {
@@ -282,6 +346,7 @@ export function formatQaContextStatus(
     return l('文档问答已完成', 'Document QA completed');
   }
 
+  if (context.reading) return l('已回答', 'Answered') + ' · ' + formatQaContextBadge(context, l);
   const originLabel = formatOriginLabel(context.origin, l);
 
   if (isQaContextRagRetrieved(context)) {

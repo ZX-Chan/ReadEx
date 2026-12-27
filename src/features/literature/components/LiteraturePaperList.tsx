@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { parseHeySearch } from '../heySearch';
 import {
   useEffect,
   useMemo,
@@ -54,7 +55,10 @@ import {
 import { paperAuthors } from '../literatureUi';
 import type { LibraryFilterSnapshot } from '../../../utils/savedViews';
 import { openExternalUrl } from '../../../services/desktop';
-import { ccfBadgeClassName, formatCcfTooltip, formatVenueShortName, lookupCcfRank } from '../../../utils/ccfRank';
+import { displayVenueName, lookupVenueRankings } from '../../../utils/venueRankings';
+import { lookupJournalRank } from '../../../utils/journalRank';
+import { useJournalRanks } from '../useJournalRanks';
+import { RankingFilter, VenueBadges } from './VenueBadges';
 import { buildTagHueMap, tagBadgeStyle } from '../../../utils/tagColors';
 import { FloatingMenuSurface } from '../../../components/FloatingMenuSurface';
 import { emitOpenNote } from '../../../app/appEvents';
@@ -86,9 +90,16 @@ export interface LiteraturePaperListStatus {
 
 export type LiteraturePaperListSortBy = NonNullable<ListPapersRequest['sortBy']>;
 export type LiteraturePaperListSortDirection = NonNullable<ListPapersRequest['sortDirection']>;
+import type { PaperResume } from '../readingResume';
+
 export type TitleDisplayMode = 'original' | 'bilingual';
 
 interface LiteraturePaperListProps {
+  reviewPaperIds?: ReadonlySet<string>;
+  onFilteredSelection?: (id: string | null) => void;
+  onReviewMetadata?: (paper: LiteraturePaper) => void;
+  collectionName?: string;
+  resumes?: Map<string, PaperResume>;
   loading: boolean;
   working: boolean;
   papers: LiteraturePaper[];
@@ -169,6 +180,11 @@ const SORT_OPTIONS: SortOption[] = [
 ];
 
 export default function LiteraturePaperList({
+  collectionName,
+  reviewPaperIds: remoteReviewIds,
+  onFilteredSelection,
+  onReviewMetadata,
+  resumes,
   loading,
   working,
   papers,
@@ -225,6 +241,13 @@ export default function LiteraturePaperList({
   onPaperContextMenu,
 }: LiteraturePaperListProps) {
   const l = useLocaleText();
+  const hey = parseHeySearch(searchQuery);
+  const canAsk = hey !== null && !!onHeySubmit;
+  const askBuddy = () => {
+    if (hey == null || !onHeySubmit) return;
+    onSearchQueryChange('');
+    onHeySubmit(hey);
+  };
   const locale = useAppLocale();
   const rootRef = useRef<HTMLElement | null>(null);
   const selectionAnchorIdRef = useRef<string | null>(null);
@@ -395,6 +418,7 @@ export default function LiteraturePaperList({
   );
   const showVenue = visibleColSet.has('venue');
   const showCcf = visibleColSet.has('ccf');
+  const journalIndex = useJournalRanks(showCcf && papers.length > 0);
   const showCitations = visibleColSet.has('citations');
   const showYear = visibleColSet.has('year');
   const showTags = visibleColSet.has('tags');
@@ -431,7 +455,10 @@ export default function LiteraturePaperList({
   };
   const [venueSortDirection, setVenueSortDirection] = useState<'asc' | 'desc' | null>(null);
   const [citationSortDirection, setCitationSortDirection] = useState<'asc' | 'desc' | null>(null);
-  const [ccfFilters, setCcfFilters] = useState<Set<'A' | 'B*' | 'B' | 'C' | 'none'>>(() => new Set());
+  const [ccfFilters, setCcfFilters] = useState<Set<string>>(() => new Set());
+  const [icoreFilters, setIcoreFilters] = useState<Set<string>>(() => new Set());
+  const [journalFilters, setJournalFilters] = useState<Set<string>>(() => new Set());
+  const [onlyReview, setOnlyReview] = useState(false);
   const [readFilters, setReadFilters] = useState<Set<'unread' | 'read'>>(() => new Set());
   const [onlyFavorite, setOnlyFavorite] = useState(false);
   const [onlyOverview, setOnlyOverview] = useState(false);
@@ -503,7 +530,10 @@ export default function LiteraturePaperList({
     }
     lastViewNonceRef.current = applyViewSignal.nonce;
     const f = applyViewSignal.filters;
-    setCcfFilters(new Set(f.ccfFilters as Array<'A' | 'B*' | 'B' | 'C' | 'none'>));
+    setCcfFilters(new Set(f.ccfFilters));
+    setIcoreFilters(new Set(f.icoreFilters || []));
+    setJournalFilters(new Set(f.journalFilters || []));
+    setOnlyReview(false);
     setVenueFilters(new Set(f.venueFilters));
     setYearFrom(f.yearFrom ?? '');
     setYearTo(f.yearTo ?? '');
@@ -864,7 +894,8 @@ export default function LiteraturePaperList({
   }, [papers, tags]);
 
   const activeFilterCount =
-    (showCcf ? ccfFilters.size : 0) +
+    (showCcf ? ccfFilters.size + icoreFilters.size + journalFilters.size : 0) +
+    (onlyReview ? 1 : 0) +
     (showReadStatus ? readFilters.size : 0) +
     (onlyFavorite ? 1 : 0) +
     (showOverview && onlyOverview ? 1 : 0) +
@@ -876,6 +907,9 @@ export default function LiteraturePaperList({
 
   const resetAllFilters = () => {
     setCcfFilters(new Set());
+    setIcoreFilters(new Set());
+    setJournalFilters(new Set());
+    setOnlyReview(false);
     setReadFilters(new Set());
     setOnlyFavorite(false);
     setOnlyOverview(false);
@@ -888,57 +922,52 @@ export default function LiteraturePaperList({
     onTagChange(null);
   };
 
+  // Sort, filter and render the same set of resolved venues. In particular
+  // a locally detectable conflict needs no refresh to enter the review list.
+  const venueRanks = useMemo(() => new Map(papers.map(paper =>
+    [paper.id, lookupVenueRankings(paper.publication, paper)] as const)), [papers]);
+  const reviewPaperIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, ranks] of venueRanks) {
+      if (remoteReviewIds?.has(id) || ranks.reason === 'conflict') ids.add(id);
+    }
+    return ids;
+  }, [remoteReviewIds, venueRanks]);
+
   const venueFilterOptions = useMemo(() => {
     if (!showVenue) return [];
     const counts = new Map<string, { count: number; tierOrder: number }>();
-    let otherCount = 0;
-    const rankOrder = (tier: 'A' | 'B' | 'C', isStar: boolean) =>
-      tier === 'A' ? 0 : tier === 'B' && isStar ? 1 : tier === 'B' ? 2 : 3;
-
     for (const paper of papers) {
-      const ccf = lookupCcfRank(paper.publication);
-      if (showCcf) {
-        if (!ccf) {
-          otherCount += 1;
-          continue;
-        }
-        const existing = counts.get(ccf.shortName);
-        counts.set(ccf.shortName, {
-          count: (existing?.count ?? 0) + 1,
-          tierOrder: rankOrder(ccf.tier, ccf.coreRank === 'A*'),
-        });
-      } else {
-        const label = formatVenueShortName(paper.publication, ccf);
-        if (!label) continue;
-        const existing = counts.get(label);
-        counts.set(label, { count: (existing?.count ?? 0) + 1, tierOrder: 0 });
-      }
+      const {shortName,ccf,icore} = venueRanks.get(paper.id)!;
+      if (!shortName) continue;
+      const existing = counts.get(shortName);
+      const tierOrder = !showCcf ? 0 : ccf ? ['A','B','C'].indexOf(ccf.tier)
+        : icore?.tier ? 3 + ['A*','A','B','C'].indexOf(icore.tier) : 7;
+      counts.set(shortName, { count: (existing?.count ?? 0) + 1, tierOrder });
     }
 
     const items = Array.from(counts.entries())
       .sort((a, b) => a[1].tierOrder - b[1].tierOrder || b[1].count - a[1].count || a[0].localeCompare(b[0]))
-      .slice(0, 24)
       .map(([name, info]) => ({ key: name, label: name, count: info.count }));
-
-    if (showCcf && otherCount > 0) {
-      items.push({ key: '__other__', label: l('其他', 'Other'), count: otherCount });
-    }
     return items;
-  }, [l, papers, showCcf, showVenue]);
+  }, [papers, showCcf, showVenue, venueRanks]);
 
   const visiblePapers = useMemo(() => {
     let list = papers;
-    if (showCcf && ccfFilters.size > 0) {
+    if (onlyReview) list = list.filter((paper) => reviewPaperIds?.has(paper.id));
+    if (showCcf && (ccfFilters.size || icoreFilters.size || journalFilters.size)) {
       list = list.filter((paper) => {
-        const ccf = lookupCcfRank(paper.publication);
-        if (!ccf) return ccfFilters.has('none');
-        if (ccf.tier === 'B' && ccf.coreRank === 'A*') return ccfFilters.has('B*') || ccfFilters.has('B');
-        return ccfFilters.has(ccf.tier);
+        const ranks = venueRanks.get(paper.id)!;
+        const {ccf, icore} = ranks;
+        const legacyStar = ccf?.tier === 'B' && icore?.tier === 'A*' && ccfFilters.has('B*');
+        if (ccfFilters.size && !legacyStar && !ccfFilters.has(ccf?.tier ?? 'none')) return false;
+        if (icoreFilters.size && !icoreFilters.has(icore?.tier ?? 'none')) return false;
+        return !journalFilters.size || journalFilters.has(lookupJournalRank(journalIndex, paper.publication, ranks)?.level ?? 'none');
       });
     }
     if (showReadStatus && readFilters.size > 0 && readFilters.size < 2) {
       list = list.filter((paper) => {
-        const isUnread = (heatmapsByPaperId[paper.id]?.totalMs ?? 0) <= 0 && !paper.lastReadAt;
+        const isUnread = (heatmapsByPaperId[paper.id]?.totalMs ?? 0) <= 0 && !paper.lastReadAt && !resumes?.has(paper.id);
         return readFilters.has('unread') ? isUnread : !isUnread;
       });
     }
@@ -956,11 +985,8 @@ export default function LiteraturePaperList({
     }
     if (showVenue && venueFilters.size > 0) {
       list = list.filter((paper) => {
-        const ccf = lookupCcfRank(paper.publication);
-        if (showCcf) {
-          return ccf ? venueFilters.has(ccf.shortName) : venueFilters.has('__other__');
-        }
-        return venueFilters.has(formatVenueShortName(paper.publication, ccf));
+        const {shortName, ccf} = venueRanks.get(paper.id)!;
+        return venueFilters.has(shortName) || (!ccf && venueFilters.has('__other__'));
       });
     }
     if (showTags && tagFilters.size > 0) {
@@ -1006,32 +1032,44 @@ export default function LiteraturePaperList({
       });
     }
     if (!showVenue || !venueSortDirection) return list;
-    const rankWeight = (tier?: 'A' | 'B' | 'C', isCoreStar?: boolean) => {
-      if (tier === 'A') return 0;
-      if (tier === 'B' && isCoreStar) return 1;
-      if (tier === 'B') return 2;
-      if (tier === 'C') return 3;
-      return 4;
-    };
     const dir = venueSortDirection === 'asc' ? 1 : -1;
+    const weight = (paper: LiteraturePaper) => {
+      const ranks = venueRanks.get(paper.id)!;
+      if (ranks.ccf) return ['A','B','C'].indexOf(ranks.ccf.tier);
+      if (ranks.icore?.tier) return 3 + ['A*','A','B','C'].indexOf(ranks.icore.tier);
+      const level = lookupJournalRank(journalIndex, paper.publication, ranks)?.level;
+      return level === '2' ? 7 : level === '1' ? 8 : 9;
+    };
     return list.slice().sort((left, right) => {
-      const leftCcf = lookupCcfRank(left.publication);
-      const rightCcf = lookupCcfRank(right.publication);
       if (showCcf) {
-        const tierDelta =
-          rankWeight(leftCcf?.tier, leftCcf?.coreRank === 'A*') -
-          rankWeight(rightCcf?.tier, rightCcf?.coreRank === 'A*');
+        const tierDelta = weight(left) - weight(right);
         if (tierDelta !== 0) return tierDelta * dir;
       }
-      const leftName = formatVenueShortName(left.publication, leftCcf);
-      const rightName = formatVenueShortName(right.publication, rightCcf);
+      const leftName = venueRanks.get(left.id)!.shortName;
+      const rightName = venueRanks.get(right.id)!.shortName;
       if (!leftName && !rightName) return 0;
       if (!leftName) return 1;
       if (!rightName) return -1;
       return leftName.localeCompare(rightName) * dir;
     });
-  }, [ccfFilters, citationSortDirection, citationsByPaperId, customFilters, customValuesMap, filterableCustomCols, heatmapsByPaperId, onlyFavorite, onlyMissingVenue, onlyOverview, paperStatuses, papers, readFilters, showCcf, showCitations, showOverview, showReadStatus, showTags, showVenue, showYear, tagFilters, venueFilters, venueSortDirection, yearFrom, yearTo]);
+  }, [ccfFilters, icoreFilters, journalFilters, journalIndex, onlyReview, reviewPaperIds, venueRanks, citationSortDirection, citationsByPaperId, customFilters, customValuesMap, filterableCustomCols, heatmapsByPaperId, onlyFavorite, onlyMissingVenue, onlyOverview, paperStatuses, papers, readFilters, resumes, showCcf, showCitations, showOverview, showReadStatus, showTags, showVenue, showYear, tagFilters, venueFilters, venueSortDirection, yearFrom, yearTo]);
 
+  useEffect(() => {
+    if (loading || !onFilteredSelection) return;
+    if (selectedPaper && visiblePapers.some((paper) => paper.id === selectedPaper.id)) return;
+    const nextId = visiblePapers[0]?.id ?? null;
+    if (nextId !== (selectedPaper?.id ?? null)) onFilteredSelection(nextId);
+  }, [visiblePapers, selectedPaper, loading, onFilteredSelection]);
+
+  useEffect(() => {
+    if (!reviewPaperIds?.size) setOnlyReview(false);
+  }, [reviewPaperIds]);
+
+  const unreadCount = useMemo(() => visiblePapers.filter(paper =>
+    !paper.lastReadAt && !resumes?.has(paper.id) && !heatmapsByPaperId[paper.id]?.totalMs).length,
+  [visiblePapers, resumes, heatmapsByPaperId]);
+
+  const unreadOnly = readFilters.size === 1 && readFilters.has('unread');
   const titleSegments: Array<{ id: TitleDisplayMode; label: string }> = [
     { id: 'original', label: l('原标题', 'Original') },
     { id: 'bilingual', label: l('双语', 'Bilingual') },
@@ -1053,7 +1091,7 @@ export default function LiteraturePaperList({
             <Search
               className={clsx(
                 'pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 transition-colors',
-                /^\/hey(?:\s|$)/i.test(searchQuery) ? 'text-[var(--pq-accent)]' : 'text-[var(--pq-text-faint)]',
+                canAsk ? 'text-[var(--pq-accent)]' : 'text-[var(--pq-text-faint)]',
               )}
               strokeWidth={1.9}
             />
@@ -1061,27 +1099,31 @@ export default function LiteraturePaperList({
               ref={searchInputRef}
               value={searchQuery}
               onChange={(event) => onSearchQueryChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && onHeySubmit) {
-                  const heyMatch = searchQuery.match(/^\/hey(?:\s+([\s\S]*))?$/i);
-                  if (heyMatch) {
-                    event.preventDefault();
-                    onSearchQueryChange('');
-                    onHeySubmit((heyMatch[1] ?? '').trim());
-                  }
+              aria-label={l('搜索文献', 'Search papers')}
+              aria-keyshortcuts="/"
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
+                if (event.key === 'Enter' && canAsk) {
+                  event.preventDefault();
+                  askBuddy();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  if (searchQuery) onSearchQueryChange('');
+                  else event.currentTarget.blur();
                 }
               }}
-              placeholder={l('搜索文献，或输入 /hey 回车问 Buddy…', 'Search papers, or /hey + Enter for Buddy…')}
+              placeholder={l('搜索文献，输入 hey 问 Buddy…', 'Search papers or type hey for Buddy…')}
               className={clsx(
                 'pq-input h-8 w-full rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] pl-9 text-pq-base text-[var(--pq-text)] placeholder:text-[var(--pq-text-faint)]',
-                /^\/hey(?:\s|$)/i.test(searchQuery) ? 'pr-32' : 'pr-9',
+                canAsk ? 'pr-32' : 'pr-9',
               )}
             />
-            {/^\/hey(?:\s|$)/i.test(searchQuery) && onHeySubmit ? (
-              <span className="pointer-events-none absolute right-8 top-1/2 -translate-y-1/2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-1.5 py-0.5 text-pq-xs font-medium text-[var(--pq-accent)]">
-                {l('Enter 问 Buddy', 'Enter → Buddy')}
-              </span>
-            ) : null}
+            {canAsk && (
+              <button type="button" data-hey-submit onClick={askBuddy}
+                className="absolute right-8 top-1/2 -translate-y-1/2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-bg)] px-1.5 py-0.5 text-pq-xs font-medium text-[var(--pq-accent)]">
+                {hey ? l('问 Buddy ↵', 'Ask Buddy ↵') : l('打开 Buddy ↵', 'Open Buddy ↵')}
+              </button>
+            )}
             {searchQuery ? (
               <button
                 type="button"
@@ -1139,7 +1181,7 @@ export default function LiteraturePaperList({
                 type="button"
                 onClick={(event) => {
                   const rect = event.currentTarget.getBoundingClientRect();
-                  setToolbarMenuAnchor({ x: Math.max(8, rect.right - 320), y: rect.bottom + 4 });
+                  setToolbarMenuAnchor({ x: Math.max(8, rect.right - 352), y: rect.bottom + 4 });
                   setTagMenuOpen((open) => !open);
                   setSortMenuOpen(false);
                   setImportMenuOpen(false);
@@ -1165,7 +1207,7 @@ export default function LiteraturePaperList({
                   y={toolbarMenuAnchor.y}
                   lockDirection
                   onClose={() => setTagMenuOpen(false)}
-                  className="pq-acrylic pq-model-menu w-80 space-y-3 p-3"
+                  className="pq-acrylic pq-model-menu w-[min(352px,calc(100vw-24px))] space-y-3 p-3"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-pq-sm font-semibold text-[var(--pq-text)]">
@@ -1193,47 +1235,27 @@ export default function LiteraturePaperList({
                     </div>
                   </div>
 
-                  {showCcf ? (
-                  <div>
-                    <div className="mb-1.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
-                      CCF
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {([
-                        { id: 'A' as const, label: 'A' },
-                        { id: 'B*' as const, label: 'B*' },
-                        { id: 'B' as const, label: 'B' },
-                        { id: 'C' as const, label: 'C' },
-                        { id: 'none' as const, label: l('未分级', 'Unranked') },
-                      ]).map((item) => {
-                        const active = ccfFilters.has(item.id);
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => toggleSetValue(setCcfFilters, item.id)}
-                            className={clsx(
-                              'rounded-[var(--pq-radius-sm)] border px-2.5 py-1 text-pq-sm font-medium transition-colors',
-                              active
-                                ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
-                                : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
-                            )}
-                          >
-                            {item.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  ) : null}
+                  {showCcf && (
+                    <section className="space-y-1.5">
+                      <div className="mb-2 flex items-center justify-between text-pq-xs text-[var(--pq-text-faint)]">
+                        <span>{l('会议与期刊分级 · 2026', 'Venue rankings · 2026')}</span>
+                        <span>{l('各行同时满足', 'Match all rows')}</span>
+                      </div>
+                      <RankingFilter label="CCF" options={ccfFilters.has('B*') ? ['A','B','C','B*'] : ['A','B','C']}
+                        active={ccfFilters} toggle={(id) => toggleSetValue(setCcfFilters,id)} />
+                      <RankingFilter label="ICORE" options={['A*','A','B','C']} active={icoreFilters}
+                        toggle={(id) => toggleSetValue(setIcoreFilters,id)} />
+                      <RankingFilter label={l('挪威期刊', 'Norway')} options={['2','1']} active={journalFilters}
+                        toggle={(id) => toggleSetValue(setJournalFilters,id)} />
+                    </section>
+                  )}
 
                   {showVenue && venueFilterOptions.length > 0 ? (
                     <div>
                       <div className="mb-1.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                         {l('会议 / 期刊', 'Venue')}
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto overscroll-contain">
                         {venueFilterOptions.map((item) => {
                           const active = venueFilters.has(item.key);
                           return (
@@ -1243,13 +1265,13 @@ export default function LiteraturePaperList({
                               aria-pressed={active}
                               onClick={() => toggleSetValue(setVenueFilters, item.key)}
                               className={clsx(
-                                'inline-flex items-center gap-1 rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm transition-colors',
+                                'inline-flex max-w-full items-center gap-1 rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm transition-colors',
                                 active
                                   ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] font-medium text-[var(--pq-accent)]'
                                   : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text-muted)] hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]',
                               )}
                             >
-                              <span>{item.label}</span>
+                              <span className="truncate">{displayVenueName(item.label, locale)}</span>
                               <span className="text-pq-xs tabular-nums opacity-65">{item.count}</span>
                             </button>
                           );
@@ -1384,6 +1406,14 @@ export default function LiteraturePaperList({
                           {l('缺收录', 'No Venue')}
                         </button>
                       ) : null}
+                      {(Boolean(reviewPaperIds?.size) || onlyReview) && (
+                        <button type="button" aria-pressed={onlyReview} onClick={() => setOnlyReview((value) => !value)}
+                          className={clsx('rounded-[var(--pq-radius-sm)] border px-2 py-1 text-pq-sm',
+                            onlyReview ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                              : 'border-[var(--pq-border)] text-[var(--pq-text-muted)]')}>
+                          {l('待核对', 'To review')} {reviewPaperIds?.size || 0}
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1479,7 +1509,7 @@ export default function LiteraturePaperList({
                     );
                   })}
 
-                  {onSaveView && activeFilterCount > 0 ? (
+                  {onSaveView && activeFilterCount > 0 && !onlyReview ? (
                     <div className="border-t border-[var(--pq-border-subtle)] pt-2.5">
                       {savingViewOpen ? (
                         <form
@@ -1493,6 +1523,8 @@ export default function LiteraturePaperList({
                             }
                             onSaveView(trimmed, {
                               ccfFilters: [...ccfFilters],
+                              icoreFilters: [...icoreFilters],
+                              journalFilters: [...journalFilters],
                               venueFilters: [...venueFilters],
                               yearFrom,
                               yearTo,
@@ -1692,7 +1724,7 @@ export default function LiteraturePaperList({
                         className="flex w-full items-center gap-2 rounded-[var(--pq-radius-sm)] px-2.5 py-1.5 text-left text-pq-sm text-[var(--pq-text)] transition-colors hover:bg-[var(--pq-hover)]"
                       >
                         <Link2 className="h-3.5 w-3.5 text-[var(--pq-text-muted)]" strokeWidth={1.8} />
-                        <span>{l('通过 arXiv / DOI 添加', 'Add by arXiv / DOI')}</span>
+                        <span>{l('通过 DOI 或论文链接添加', 'Add by DOI or paper link')}</span>
                       </button>
                     </>
                   ) : null}
@@ -1740,13 +1772,17 @@ export default function LiteraturePaperList({
         ) : null}
 
         {papers.length > 0 ? (
-          <div className="mt-1.5 flex items-center justify-between gap-2 text-pq-xs text-[var(--pq-text-faint)]">
-            <span className="tabular-nums">
-              {l(
-                `显示 ${visiblePapers.length} / ${papers.length} 篇`,
-                `Showing ${visiblePapers.length} / ${papers.length}`,
-              )}
-            </span>
+          <div className="pq-collection-stats">
+            <strong className="truncate">{collectionName || l('文献', 'Papers')}</strong>
+            <span>{visiblePapers.length === papers.length
+              ? l(papers.length + ' 篇', papers.length === 1 ? '1 paper' : papers.length + ' papers')
+              : l(visiblePapers.length + ' / ' + papers.length + ' 篇', visiblePapers.length + ' / ' + papers.length + ' papers')}</span>
+            {showReadStatus && (unreadCount > 0 || unreadOnly) ? (
+              <button type="button" aria-pressed={unreadOnly} onClick={() => setReadFilters(unreadOnly ? new Set() : new Set(['unread']))}
+                title={unreadOnly ? l('取消未读筛选', 'Clear unread filter') : l('只看未读', 'Show unread papers')}>
+                {l(unreadCount + ' 篇未读', unreadCount + ' unread')}{unreadOnly && <X size={12} />}
+              </button>
+            ) : null}
             {papers.length >= 500 ? (
               <span
                 className="text-[var(--pq-warning)]"
@@ -1893,7 +1929,7 @@ export default function LiteraturePaperList({
                       }}
                       className="flex w-full items-center gap-1 truncate text-left hover:text-[var(--pq-text)]"
                     >
-                      <span>{showCcf ? l('会议 / CCF', 'Venue / CCF') : l('会议 / 期刊', 'Venue')}</span>
+                      <span>{showCcf ? l('会议 / 期刊 · 分级', 'Venue · Rank') : l('会议 / 期刊', 'Venue')}</span>
                       {venueSortDirection ? <span>{venueSortDirection === 'asc' ? '↑' : '↓'}</span> : null}
                     </button>
                     {handleResize(96, 380)}
@@ -2034,10 +2070,11 @@ export default function LiteraturePaperList({
               const overviewGenerated =
                 paperStatuses[paper.id]?.overviewGenerated ?? Boolean(paper.aiSummary?.trim());
               const readingMs = heatmapsByPaperId[paper.id]?.totalMs ?? 0;
-              const isUnread = readingMs <= 0 && !paper.lastReadAt;
+              const isUnread = readingMs <= 0 && !paper.lastReadAt && !resumes?.has(paper.id);
               const authorLabel = paperAuthors(paper, locale);
               const venueLabel = paper.publication?.trim() || '';
-              const ccfMatch = lookupCcfRank(venueLabel);
+              const ranks = venueRanks.get(paper.id)!;
+              const journal = showCcf ? lookupJournalRank(journalIndex, venueLabel, ranks) : null;
 
               const primaryTitle = paper.title;
               const secondaryTitle =
@@ -2100,7 +2137,7 @@ export default function LiteraturePaperList({
                     onKeyDown={(event) => handleRowKeyDown(event, paper)}
                     style={wideGridStyle}
                     className={clsx(
-                      'group relative grid w-full items-start border-l-2 py-2.5 text-left transition-colors',
+                      'pq-reading-list-row group relative grid w-full items-start border-l-2 py-2.5 text-left transition-colors',
                       active
                         ? 'border-l-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
                         : checked
@@ -2108,7 +2145,7 @@ export default function LiteraturePaperList({
                           : dropIndicator?.paperId === paper.id
                             ? 'border-l-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
                             : rowIndex % 2 === 1
-                              ? 'border-l-transparent bg-[var(--pq-surface-2)] hover:bg-[var(--pq-hover)]'
+                              ? 'pq-paper-alternate border-l-transparent hover:bg-[var(--pq-hover)]'
                               : 'border-l-transparent bg-transparent hover:bg-[var(--pq-hover)]',
                       (sortDraggingPaperId === paper.id || categoryDraggingPaperId === paper.id) && 'opacity-55',
                     )}
@@ -2173,7 +2210,7 @@ export default function LiteraturePaperList({
                             className={clsx(
                               'min-w-0 flex-1 line-clamp-2 text-pq-base leading-[1.38] text-[var(--pq-text)]',
                               titleDisplayMode === 'bilingual' || (showReadStatus && isUnread)
-                                ? 'font-bold'
+                                ? 'font-semibold'
                                 : 'font-medium',
                             )}
                           >
@@ -2221,7 +2258,7 @@ export default function LiteraturePaperList({
                             {secondaryTitle}
                           </div>
                         ) : null}
-                        {searchQuery.trim().length >= 2 && fulltextSnippets[paper.id] ? (
+                        {!canAsk && searchQuery.trim().length >= 2 && fulltextSnippets[paper.id] ? (
                           <div
                             className="mt-1 line-clamp-1 text-pq-xs leading-[1.35] text-[var(--pq-text-faint)]"
                             title={fulltextSnippets[paper.id]}
@@ -2243,28 +2280,22 @@ export default function LiteraturePaperList({
                       }
                       if (colKey === 'venue') {
                         return (
-                          <div key={colKey} className="flex min-w-0 items-center justify-between gap-1 px-2.5 pt-[1px]">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              {showCcf && ccfMatch ? (
-                                <span
-                                  title={formatCcfTooltip(ccfMatch)}
-                                  className={clsx(
-                                    'inline-flex h-[22px] min-w-[28px] shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border px-1.5 text-pq-base font-bold tabular-nums leading-none',
-                                    ccfBadgeClassName(ccfMatch.tier),
-                                  )}
-                                >
-                                  <span>{ccfMatch.tier}</span>
-                                  {ccfMatch.coreRank ? (
-                                    <sup className="ml-[1px] text-pq-xs leading-none">*</sup>
-                                  ) : null}
-                                </span>
-                              ) : null}
-                              <span
-                                title={ccfMatch?.fullName || venueLabel || undefined}
-                                className="min-w-0 truncate text-pq-base font-medium text-[var(--pq-text)]"
-                              >
-                                {formatVenueShortName(venueLabel, ccfMatch) || '—'}
+                          <div key={colKey} className="flex min-w-0 items-start justify-between gap-1 px-2.5 pt-[1px]">
+                            <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+                              <span title={venueLabel || undefined}
+                                className="max-w-full truncate text-pq-sm font-medium text-[var(--pq-text)]">
+                                {displayVenueName(ranks.shortName, locale) || '—'}
                               </span>
+                              {reviewPaperIds.has(paper.id) && onReviewMetadata ? (
+                                <button type="button" className="text-pq-xs font-medium text-[var(--pq-accent)] hover:underline"
+                                  onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}
+                                  onDoubleClick={(event) => event.stopPropagation()}
+                                  onClick={(event) => {event.stopPropagation(); onReviewMetadata(paper);}}>
+                                  {l('待核对', 'Review')}
+                                </button>
+                              ) : showCcf ? (
+                                <VenueBadges ranks={ranks} journal={journal} compact />
+                              ) : null}
                             </div>
                             {resolvePaperExternalUrl(paper) ? (
                               <button

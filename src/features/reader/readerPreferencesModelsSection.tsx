@@ -100,7 +100,7 @@ function buildModelRoleBindings(l: ReaderPreferencesLocalizer): ModelRoleBinding
     { key: 'selection-translation', runtimeRole: 'selectionTranslation', settingKey: 'selectionTranslationModelPresetId', title: l('划词翻译', 'Selection Translation') },
     { key: 'summary', runtimeRole: 'summary', settingKey: 'summaryModelPresetId', title: l('论文概览', 'Overview') },
     { key: 'agent', runtimeRole: 'agent', settingKey: 'agentModelPresetId', title: 'Buddy' },
-    { key: 'hey', runtimeRole: 'agent', settingKey: 'heyModelPresetId', title: l('/hey 检索', '/hey Search') },
+    { key: 'hey', runtimeRole: 'agent', settingKey: 'heyModelPresetId', title: l('hey 检索', 'hey Search') },
     { key: 'qa', runtimeRole: 'qa', settingKey: 'qaActivePresetId', title: l('论文问答', 'QA') },
   ];
 }
@@ -564,8 +564,9 @@ export function ReaderPreferencesModelsSection({
                         )}
                       >
                         {testResult.ok ? l('连接正常', 'OK') : l('连接失败', 'Failed')}
-                        {testResult.latencyMs ? ` · ${testResult.latencyMs}ms` : ''}
-                        {testResult.message ? ` · ${testResult.message}` : ''}
+                        {testResult.firstTokenMs != null && ' · ' + l('首字 ', 'First text ') + (testResult.firstTokenMs / 1000).toFixed(2) + 's'}
+                        {testResult.latencyMs ? ' · ' + l('总耗时 ', 'Total ') + (testResult.latencyMs / 1000).toFixed(2) + 's' : ''}
+                        {testResult.message && (!testResult.ok || !/^OK[.!。]?$/i.test(testResult.message.trim())) ? ' · ' + testResult.message : ''}
                       </div>
                     ) : null}
 

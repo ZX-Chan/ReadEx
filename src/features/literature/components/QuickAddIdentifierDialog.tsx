@@ -76,7 +76,7 @@ export function QuickAddIdentifierDialog({
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-pq-base font-semibold text-[var(--pq-text)]">
-            {l('通过 arXiv / DOI 添加', 'Add by arXiv / DOI')}
+            {l('通过 DOI 或论文链接添加', 'Add by DOI or paper link')}
           </h2>
           <button
             type="button"
@@ -96,16 +96,15 @@ export function QuickAddIdentifierDialog({
               value={input}
               onChange={(event) => setInput(event.target.value)}
               disabled={busy}
-              placeholder="https://arxiv.org/abs/2501.12345  或  10.1145/..."
+              aria-label={l('论文标识符或链接', 'Paper identifier or link')}
+              placeholder={l('DOI、arXiv 编号或 ACL Anthology 链接', 'DOI, arXiv ID or ACL Anthology link')}
               className="pq-input h-8 w-full px-2.5 text-pq-base"
             />
             {input.trim() ? (
               <div className="mt-1 text-pq-xs text-[var(--pq-text-faint)]">
                 {parsed
-                  ? parsed.kind === 'arxiv'
-                    ? l(`识别为 arXiv: ${parsed.id}`, `Detected arXiv: ${parsed.id}`)
-                    : l(`识别为 DOI: ${parsed.id}`, `Detected DOI: ${parsed.id}`)
-                  : l('请输入有效的 arXiv 链接/编号 或 DOI', 'Enter a valid arXiv URL/ID or DOI')}
+                  ? (parsed.kind === 'arxiv' ? 'arXiv' : parsed.kind === 'anthology' ? 'ACL Anthology' : 'DOI') + ' · ' + parsed.id
+                  : l('请检查 DOI、arXiv 编号或 ACL Anthology 论文链接', 'Check the DOI, arXiv ID or ACL Anthology paper link')}
               </div>
             ) : null}
           </div>

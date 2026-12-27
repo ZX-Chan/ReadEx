@@ -158,6 +158,13 @@ function MarkdownFallback({
   );
 }
 
+// Keep words and decimal numbers intact. Only the table should scroll in a narrow sidebar.
+const MarkdownTable: NonNullable<Components['table']> = ({ node: _node, ...props }) => (
+  <div className="pq-markdown-table my-3 max-w-full overflow-x-auto rounded-[var(--pq-radius-md)]">
+    <table {...props} />
+  </div>
+);
+
 function MarkdownPreview({
   content,
   className,
@@ -204,13 +211,13 @@ function MarkdownPreview({
           '[&_code]:rounded [&_code]:bg-[var(--pq-surface-2)] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.88em] [&_code]:text-[var(--pq-accent)]',
           '[&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-[var(--pq-radius-md)] [&_pre]:border [&_pre]:border-[var(--pq-border)] [&_pre]:bg-[var(--pq-bg-secondary)] [&_pre]:p-3.5 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-[var(--pq-text)]',
           '[&_a]:font-medium [&_a]:text-[var(--pq-accent)] [&_a]:underline [&_a]:underline-offset-2',
-          '[&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-hidden [&_table]:rounded-[var(--pq-radius-md)] [&_th]:border [&_th]:border-[var(--pq-border)] [&_th]:bg-[var(--pq-surface-2)] [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold [&_th]:text-[var(--pq-text)] [&_td]:border [&_td]:border-[var(--pq-border)] [&_td]:px-3 [&_td]:py-2',
+          '[&_table]:break-normal [&_table]:tabular-nums [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-[var(--pq-border)] [&_th]:bg-[var(--pq-surface-2)] [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-semibold [&_th]:text-[var(--pq-text)] [&_td]:border [&_td]:border-[var(--pq-border)] [&_td]:px-2 [&_td]:py-1.5',
           '[&_hr]:my-4 [&_hr]:border-[var(--pq-border)] [&_.katex]:text-[var(--pq-text)] [&_.katex-display]:my-4 [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-2',
           className,
         )}
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[[rehypeKatex, { strict: 'ignore', throwOnError: false }]]}
-        components={components}
+        components={{ table: MarkdownTable, ...components }}
       >
         {normalized.content}
       </ReactMarkdown>

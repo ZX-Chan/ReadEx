@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { DatabaseSync, sqlStringLiteral, withTransaction } = require('./nodeSqlite.cjs');
+const { normalizeDoi } = require('./publicationIdentifiers.mjs');
 const { decryptSecret, encryptSecret } = require('./secretStorage.cjs');
 const { cleanString, readJson, writeJsonSync } = require('./utils.cjs');
 
@@ -690,9 +691,9 @@ function saveLibraryToDb(db, appPaths, normalizeLibrary, library) {
 
   withTransaction(db, () => {
     const referenceCache = loadReferenceRows(db);
-    const lastReadById = new Map(
-      db.prepare('SELECT id, last_read_at FROM papers WHERE last_read_at IS NOT NULL').all()
-        .map((row) => [row.id, row.last_read_at]),
+    const previousPapers = new Map(
+      db.prepare('SELECT id, doi, last_read_at FROM papers').all()
+        .map((row) => [row.id, row]),
     );
     clearData(db);
     const persistedSettings = {
@@ -817,7 +818,7 @@ function saveLibraryToDb(db, appPaths, normalizeLibrary, library) {
         paper.abstractText ?? null,
         Number(paper.importedAt) || 0,
         Number(paper.updatedAt) || 0,
-        Math.max(paper.lastReadAt ?? 0, lastReadById.get(paper.id) ?? 0) || null,
+        Math.max(paper.lastReadAt ?? 0, previousPapers.get(paper.id)?.last_read_at ?? 0) || null,
         Number(paper.readingProgress) || 0,
         boolToInteger(paper.isFavorite),
         paper.userNote ?? null,
@@ -865,7 +866,11 @@ function saveLibraryToDb(db, appPaths, normalizeLibrary, library) {
     }
 
     const survivingPaperIds = new Set(normalized.papers.map((paper) => paper.id));
-    restoreReferenceRows(db, referenceCache, survivingPaperIds);
+    // A bibliography belongs to its DOI. Preserve it on unrelated field edits.
+    const unchanged = new Set(normalized.papers.filter(paper =>
+      normalizeDoi(previousPapers.get(paper.id)?.doi) === normalizeDoi(paper.doi),
+    ).map(paper => paper.id));
+    restoreReferenceRows(db, referenceCache, unchanged);
     pruneFulltextRows(db, survivingPaperIds);
   });
 
@@ -916,8 +921,14 @@ function createLibraryDatabaseStore(appPaths, helpers) {
         .run(timestamp, paperId);
     },
 
-    saveReferences(paperId, refs) {
-      return withTransaction(db, () => saveReferenceRows(db, paperId, refs));
+    saveReferences(paperId, refs, expectedDoi) {
+      return withTransaction(db, () => {
+        if (expectedDoi !== undefined) {
+          const current = db.prepare('SELECT doi FROM papers WHERE id = ?').get(paperId);
+          if (!current || normalizeDoi(current.doi) !== normalizeDoi(expectedDoi)) throw new Error('METADATA_CHANGED');
+        }
+        return saveReferenceRows(db, paperId, refs);
+      });
     },
 
     loadReferences(paperId) {

@@ -121,6 +121,8 @@ export interface CreateNoteRequest {
 }
 
 export type UpdateNoteRequest = Partial<Omit<CreateNoteRequest, 'paperId'>> & {
+  /** Reject a stale editor write instead of overwriting a more recent revision. */
+  expectedUpdatedAt?: number;
   paperId?: string;
   deletedAt?: number | null;
 };

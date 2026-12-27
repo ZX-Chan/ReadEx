@@ -9,6 +9,7 @@ import {
   extractTextFromMineruBlock,
 } from './mineru';
 import { buildPdfJsDataDocumentInit } from '../utils/pdfJsCompatibility';
+import { pdfTextWithLayout } from '../utils/pdfTextLayout';
 export { resolveSummaryOutputLanguage } from './summaryLanguage';
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -47,6 +48,7 @@ export function buildMineruMarkdownDocument(
 
 export async function extractPdfTextByPdfJs(
   pdfData: Uint8Array,
+  options: { preserveLines?: boolean } = {},
 ): Promise<string> {
   // pdf.js 可能会转移传入的 ArrayBuffer，这里始终复制一份，避免后续再次问答或摘要时原始数据被 detached。
   const safePdfData = new Uint8Array(pdfData);
@@ -58,11 +60,9 @@ export async function extractPdfTextByPdfJs(
     for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber += 1) {
       const page = await pdfDocument.getPage(pageNumber);
       const textContent = await page.getTextContent();
-      const pageText = normalizePdfPageText(
-        textContent.items
-          .map((item) => ('str' in item ? item.str : ''))
-          .join(' '),
-      );
+      const pageText = options.preserveLines
+        ? pdfTextWithLayout(textContent.items)
+        : normalizePdfPageText(textContent.items.map(item => 'str' in item ? item.str : '').join(' '));
 
       if (pageText) {
         pages.push(`# Page ${pageNumber}\n${pageText}`);

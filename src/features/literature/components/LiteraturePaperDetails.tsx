@@ -1,11 +1,13 @@
 import clsx from 'clsx';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   AlertCircle,
-  ArrowRight,
+  MessageSquareText,
   BookOpenText,
   Check,
+  FileSearch,
   CheckCircle2,
+  ChevronDown,
   Copy,
   ExternalLink,
   FileText,
@@ -39,13 +41,24 @@ import {
   paperPdfPath,
 } from '../literatureUi';
 import { openExternalUrl } from '../../../services/desktop';
-import { ccfBadgeClassName, formatCcfTooltip, formatVenueShortName, lookupCcfRank } from '../../../utils/ccfRank';
+import { displayVenueName, lookupVenueRankings } from '../../../utils/venueRankings';
+import { lookupJournalRank } from '../../../utils/journalRank';
+import { useJournalRanks } from '../useJournalRanks';
+import { VenueBadges } from './VenueBadges';
+import { metadataSourceName, preprintDoi } from '../metadataReview';
+import { verifiedVenues } from '../../../utils/venueVerification';
 import { buildTagHueMap, tagBadgeStyle } from '../../../utils/tagColors';
+import type { QuickNotes } from '../quickNotes';
+import type { DiscussionLink, PaperResume } from '../readingResume';
 import { CustomFieldsSection } from './CustomFieldsSection';
 import type { CustomLibraryColumn } from '../../../types/reader';
 import type { LiteraturePaperListStatus, TitleDisplayMode } from './LiteraturePaperList';
 
 interface LiteraturePaperDetailsProps {
+  quickNotes: QuickNotes | null;
+  resume?: PaperResume;
+  hasLocalPdf?: boolean;
+  onOpenDiscussion?: (paper: LiteraturePaper, link: DiscussionLink) => void;
   selectedPaper: LiteraturePaper | null;
   allTags?: LiteratureTag[];
   categories?: LiteratureCategory[];
@@ -57,6 +70,8 @@ interface LiteraturePaperDetailsProps {
   onTranslateTitle?: (title: string) => Promise<string>;
   onOpenPaper: (paper: LiteraturePaper) => void;
   onSavePaper: (request: UpdatePaperRequest) => void;
+  onReviewMetadata?: (paper: LiteraturePaper) => void;
+  needsMetadataReview?: boolean;
   actionState?: LiteraturePaperTaskState | null;
   onRunMineruParse?: (paper: LiteraturePaper) => void;
   onTranslatePaper?: (paper: LiteraturePaper) => void;
@@ -75,7 +90,6 @@ interface PaperEditDraft {
   abstractText: string;
   keywords: string;
   tags: string;
-  userNote: string;
   citation: string;
 }
 
@@ -229,7 +243,6 @@ function draftFromPaper(paper: LiteraturePaper | null): PaperEditDraft {
     abstractText: paper?.abstractText ?? '',
     keywords: paper?.keywords.join(', ') ?? '',
     tags: paper?.tags.map((tag) => tag.name).join(', ') ?? '',
-    userNote: paper?.userNote ?? '',
     citation: paper?.citation ?? '',
   };
 }
@@ -295,7 +308,50 @@ function TextArea({
   );
 }
 
+function QuickNoteField({ paper, notes }: { paper: LiteraturePaper; notes: QuickNotes }) {
+  const l = useLocaleText();
+  const id = paper.id;
+  const draft = useSyncExternalStore(notes.subscribe, () => notes.get(id));
+  const [editingText, setEditingText] = useState<string | null>(null);
+  useEffect(() => () => notes.flush(id), [notes, id]);
+  const label = l('随手笔记', 'Quick Note');
+  return (
+    <section>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-pq-sm font-medium text-[var(--pq-text-muted)]">{label}</span>
+        <span role="status" className="text-pq-xs text-[var(--pq-text-muted)]">
+          {draft?.failed ? (
+            <button type="button" className="text-[var(--pq-danger)] underline underline-offset-2"
+              onClick={() => notes.retry(id)}>
+              {l('未保存，点击重试', 'Save failed. Retry')}
+            </button>
+          ) : draft ? l('保存中…', 'Saving…') : paper.userNote ? l('已自动保存', 'Auto-saved') : null}
+        </span>
+      </div>
+      <textarea
+        aria-label={label}
+        value={editingText ?? draft?.value ?? paper.userNote ?? ''}
+        onChange={event => {
+          setEditingText(event.target.value);
+          notes.edit(id, event.target.value);
+        }}
+        onBlur={() => {
+          setEditingText(null);
+          notes.flush(id);
+        }}
+        rows={3}
+        placeholder={l('记下阅读重点、公式推导或对比基线…', 'Jot down reading highlights or takeaways…')}
+        className="pq-soft-block w-full resize-y px-3.5 py-2.5 text-pq-base leading-[1.6] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)] focus:bg-[var(--pq-surface-1)] focus:shadow-[0_0_0_3px_var(--pq-focus-ring)]"
+      />
+    </section>
+  );
+}
+
 export default function LiteraturePaperDetails({
+  quickNotes,
+  resume,
+  hasLocalPdf,
+  onOpenDiscussion,
   selectedPaper,
   allTags = [],
   categories = [],
@@ -307,6 +363,8 @@ export default function LiteraturePaperDetails({
   onTranslateTitle,
   onOpenPaper,
   onSavePaper,
+  onReviewMetadata,
+  needsMetadataReview = false,
   actionState,
   onRunMineruParse,
   onTranslatePaper,
@@ -367,10 +425,7 @@ export default function LiteraturePaperDetails({
   };
   const [titleError, setTitleError] = useState('');
   const [copiedCitation, setCopiedCitation] = useState(false);
-  const [quickNote, setQuickNote] = useState(selectedPaper?.userNote ?? '');
-  const [noteSaveState, setNoteSaveState] = useState<'idle' | 'saving' | 'saved'>('saved');
   const titleRequest = useRef(0);
-  const quickNoteTimerRef = useRef<number | null>(null);
   const [draft, setDraft] = useState<PaperEditDraft>(() => draftFromPaper(selectedPaper));
   const [activeOverviewKey, setActiveOverviewKey] = useState<OverviewSectionKey>('overview');
 
@@ -381,56 +436,11 @@ export default function LiteraturePaperDetails({
     setEditing(false);
     setCopiedCitation(false);
     setDraft(draftFromPaper(selectedPaper));
-    setQuickNote(selectedPaper?.userNote ?? '');
-    setNoteSaveState('saved');
-    if (quickNoteTimerRef.current !== null) {
-      window.clearTimeout(quickNoteTimerRef.current);
-      quickNoteTimerRef.current = null;
-    }
   }, [selectedPaper?.id]);
 
-  useEffect(() => {
-    return () => {
-      if (quickNoteTimerRef.current !== null) {
-        window.clearTimeout(quickNoteTimerRef.current);
-      }
-    };
-  }, []);
 
   const patchDraft = (patch: Partial<PaperEditDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
-  };
-
-  const persistQuickNote = (paperId: string, value: string) => {
-    setNoteSaveState('saving');
-    onSavePaper({
-      paperId,
-      userNote: inputValue(value),
-    });
-    window.setTimeout(() => setNoteSaveState('saved'), 280);
-  };
-
-  const handleQuickNoteChange = (nextValue: string) => {
-    setQuickNote(nextValue);
-    if (!selectedPaper) return;
-    setNoteSaveState('saving');
-    if (quickNoteTimerRef.current !== null) {
-      window.clearTimeout(quickNoteTimerRef.current);
-    }
-    const targetPaperId = selectedPaper.id;
-    quickNoteTimerRef.current = window.setTimeout(() => {
-      quickNoteTimerRef.current = null;
-      persistQuickNote(targetPaperId, nextValue);
-    }, 650);
-  };
-
-  const handleQuickNoteBlur = () => {
-    if (!selectedPaper) return;
-    if (quickNoteTimerRef.current !== null) {
-      window.clearTimeout(quickNoteTimerRef.current);
-      quickNoteTimerRef.current = null;
-      persistQuickNote(selectedPaper.id, quickNote);
-    }
   };
 
   const handleSave = () => {
@@ -450,10 +460,8 @@ export default function LiteraturePaperDetails({
       abstractText: inputValue(draft.abstractText),
       keywords: splitList(draft.keywords),
       tags: splitList(draft.tags),
-      userNote: inputValue(draft.userNote),
       citation: inputValue(draft.citation),
     });
-    setQuickNote(draft.userNote);
     setEditing(false);
   };
 
@@ -510,7 +518,8 @@ export default function LiteraturePaperDetails({
     }
   };
 
-  const hasPdf = selectedPaper ? Boolean(paperPdfPath(selectedPaper)) : false;
+  const hasPdf = hasLocalPdf ?? (selectedPaper ? Boolean(paperPdfPath(selectedPaper)) : false);
+  const discussion = resume?.discussion;
   const activeTaskKind: LiteraturePaperTaskKind | null =
     actionState?.status === 'running' ? actionState.kind : null;
   const pipelineBusy = isPaperPipelineBusy(actionState);
@@ -552,12 +561,15 @@ export default function LiteraturePaperDetails({
     return url;
   }, [selectedPaper?.doi, selectedPaper?.url]);
 
-  const ccfMatch = useMemo(
-    () => lookupCcfRank(selectedPaper?.publication),
-    [selectedPaper?.publication],
-  );
+  const ranks = lookupVenueRankings(selectedPaper?.publication, selectedPaper ?? undefined);
+  const checkVenue = needsMetadataReview || ranks.reason === 'conflict';
+  const volume = ranks.proceedings;
+  const confirmation = ranks.basis === 'doi' && selectedPaper?.publication
+    ? verifiedVenues.read(selectedPaper.publication.trim(), selectedPaper) : null;
+  const journalIndex = useJournalRanks(Boolean(selectedPaper));
+  const journal = lookupJournalRank(journalIndex, selectedPaper?.publication, ranks);
   const venueParts = [
-    selectedPaper?.publication?.trim() || null,
+    ranks.shortName || selectedPaper?.publication?.trim() || null,
     selectedPaper?.year?.trim() || null,
   ].filter(Boolean);
 
@@ -567,35 +579,25 @@ export default function LiteraturePaperDetails({
     <aside
       ref={rootRef}
       onWheelCapture={handleWheelCapture}
-      className="pq-floating-canvas flex h-full min-h-0 flex-col overflow-hidden"
+      className="pq-paper-inspector pq-floating-canvas flex h-full min-h-0 flex-col overflow-hidden"
     >
       <div
         data-wheel-scroll-target
         className="h-0 min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-4 [scrollbar-gutter:stable]"
       >
         {selectedPaper ? (
-          <div className="space-y-5">
+          <div className="space-y-4">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  {ccfMatch ? (
-                    <span
-                      title={formatCcfTooltip(ccfMatch)}
-                      className={clsx(
-                        'inline-flex h-[22px] shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border px-2 text-pq-base font-bold tabular-nums leading-none',
-                        ccfBadgeClassName(ccfMatch.tier),
-                      )}
-                    >
-                      CCF {ccfMatch.tier}{ccfMatch.coreRank ? <sup className="ml-[1px] text-pq-xs">*</sup> : null}
-                    </span>
-                  ) : null}
+                  <VenueBadges ranks={ranks} journal={journal} />
                   {venueParts.length > 0 ? (
                     <span
-                      title={ccfMatch?.fullName || selectedPaper.publication || undefined}
+                      title={ranks.ccf?.fullName || ranks.icore?.fullName || selectedPaper.publication || undefined}
                       className="inline-flex max-w-full items-center truncate rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 py-[2px] text-pq-sm font-medium text-[var(--pq-text)]"
                     >
                       <span className="truncate">
-                        {[formatVenueShortName(selectedPaper.publication, ccfMatch), selectedPaper.year?.trim() || null].filter(Boolean).join(' · ')}
+                        {[displayVenueName(ranks.shortName, locale), selectedPaper.year?.trim()].filter(Boolean).join(' · ')}
                       </span>
                     </span>
                   ) : (
@@ -633,6 +635,61 @@ export default function LiteraturePaperDetails({
               >
                 {paperAuthors(selectedPaper, locale)}
               </p>
+
+              {onReviewMetadata && !editing && (
+                <button type="button" data-review-metadata disabled={saving} className={clsx(
+                  'mt-2 inline-flex max-w-full items-center gap-1.5 rounded px-1.5 py-1 text-pq-xs font-medium hover:bg-[var(--pq-hover)]',
+                  checkVenue ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]' : 'text-[var(--pq-text-muted)] hover:text-[var(--pq-accent)]',
+                )} onClick={() => onReviewMetadata(selectedPaper)}
+                  title={l('查询公开目录，比较 DOI、期刊、会议与作者', 'Compare the DOI, venue and authors with public catalogs')}>
+                  <FileSearch size={14} />
+                  {checkVenue ? l('有冲突，核对元数据', 'Review conflicting metadata') : l('核对元数据', 'Review metadata')}
+                </button>
+              )}
+
+              {volume?.anthologyId && !editing && (
+                <details key={volume.anthologyId} data-venue-proof className="group/venue mt-1 text-pq-xs">
+                  <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded px-1.5 py-1 text-[var(--pq-accent)] hover:bg-[var(--pq-accent-soft)]">
+                    <FileSearch size={14} />
+                    {l('收录依据', 'Venue evidence')} · ACL Anthology
+                    <ChevronDown size={13} className="group-open/venue:rotate-180" />
+                  </summary>
+                  <div className="ml-2 mt-1 space-y-1 border-l-2 border-[var(--pq-accent-border)] py-1 pl-3 leading-relaxed text-[var(--pq-text-muted)] [overflow-wrap:anywhere]">
+                    <div className="font-medium text-[var(--pq-text)]">
+                      {volume.code} {volume.year} · {volume.track === 'long' ? l('长文', 'Long papers')
+                        : volume.track === 'main' ? l('主会论文集', 'Main proceedings')
+                        : ranks.reason === 'conflict' ? l('标识符与收录信息不一致', 'Conflicting publication details')
+                        : l('此分轨不沿用主会等级', 'Separate track without the main conference grade')}
+                    </div>
+                    <div>{l('按 ACL Anthology 标识符中的卷名识别。', 'Identified from the volume in the ACL Anthology ID.')}</div>
+                    <button type="button" className="inline-flex items-center gap-1 text-[var(--pq-accent)] hover:underline"
+                      onClick={() => void openExternalUrl(`https://aclanthology.org/${volume.anthologyId}/`)}>
+                      {volume.anthologyId} <ExternalLink size={12} />
+                    </button>
+                  </div>
+                </details>
+              )}
+
+              {confirmation && !editing && (
+                <details key={selectedPaper.id} data-venue-proof className="group/venue mt-1 text-pq-xs">
+                  <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded px-1.5 py-1 text-[var(--pq-accent)] hover:bg-[var(--pq-accent-soft)]">
+                    <CheckCircle2 size={14} />
+                    {l('收录依据', 'Venue evidence')} · {metadataSourceName(confirmation.source)}
+                    <ChevronDown size={13} className="group-open/venue:rotate-180" />
+                  </summary>
+                  <div className="ml-2 mt-1 space-y-1 border-l-2 border-[var(--pq-accent-border)] py-1 pl-3 leading-relaxed text-[var(--pq-text-muted)] [overflow-wrap:anywhere]">
+                    <div className="font-medium text-[var(--pq-text)]">{confirmation.name}</div>
+                    {confirmation.registeredVenue && confirmation.registeredVenue.container !== confirmation.name && (
+                      <div>{confirmation.registeredVenue.container}</div>
+                    )}
+                    {confirmation.registeredVenue?.issue && (
+                      <div>{l('期号', 'Issue')} <strong className="text-[var(--pq-text)]">{confirmation.registeredVenue.issue}</strong></div>
+                    )}
+                    <div>{confirmation.authorMatched ? l('DOI、标题和作者匹配', 'DOI, title and authors matched')
+                      : l('DOI 和标题匹配', 'DOI and title matched')}</div>
+                  </div>
+                </details>
+              )}
 
               <div ref={tagPopoverRef} className="relative mt-2.5 flex flex-wrap items-center gap-1.5">
                 {(selectedPaper.tags ?? []).map((tag) => (
@@ -749,22 +806,22 @@ export default function LiteraturePaperDetails({
 
               <CustomFieldsSection paperId={selectedPaper.id} customColumns={customColumns} />
 
-              <div className="mt-4 space-y-2">
+              <div className="pq-inspector-actions">
                 <button
                   type="button"
                   disabled={!hasPdf}
                   onClick={() => onOpenPaper(selectedPaper)}
-                  className="pq-hero-cta group w-full whitespace-nowrap px-4 text-pq-base"
+                  className="pq-hero-cta min-w-0 flex-1 whitespace-nowrap px-2 text-pq-base"
+                  title={resume?.page ? l('上次读到第 ' + resume.page + ' 页', 'Last read on page ' + resume.page) :
+                    hasPdf ? l('打开阅读', 'Open Reader') : l('未关联 PDF', 'No PDF attached')}
                 >
                   <BookOpenText className="h-4 w-4 shrink-0" strokeWidth={2} />
-                  <span className="whitespace-nowrap">{l('打开阅读', 'Open Reader')}</span>
-                  <ArrowRight
-                    className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
-                    strokeWidth={2.2}
-                  />
+                  <span>{!hasPdf ? l('无 PDF', 'No PDF') : resume || selectedPaper.lastReadAt
+                    ? l('继续阅读', 'Resume') : l('打开阅读', 'Open Reader')}</span>
+                  {hasPdf && resume?.page ? <small>p.{resume.page}</small> : null}
                 </button>
 
-                <div className="flex items-center gap-1.5">
+                <div className="pq-inspector-tools">
                   <button
                     type="button"
                     onClick={handleToggleFavorite}
@@ -833,6 +890,15 @@ export default function LiteraturePaperDetails({
                   </button>
                 </div>
               </div>
+              {discussion && onOpenDiscussion && hasPdf && (
+                <button type="button" className="pq-resume-chat" onClick={() => onOpenDiscussion(selectedPaper, discussion)}
+                  title={l('返回上次讨论', 'Resume discussion') + ' · ' + discussion.question}>
+                  <span><MessageSquareText size={13} />{l('上次讨论', 'Last discussion')}
+                    {discussion.page ? <small>p.{discussion.page}</small> : null}
+                  </span>
+                  <span>{discussion.question}</span>
+                </button>
+              )}
             </div>
 
             {editing ? (
@@ -949,7 +1015,9 @@ export default function LiteraturePaperDetails({
                     ) : null}
                     {selectedPaper.doi?.trim() ? (
                       <div className="flex items-center gap-1.5 text-[var(--pq-text-muted)]">
-                        <span className="shrink-0 text-[var(--pq-text-faint)]">DOI:</span>
+                        <span className="shrink-0 text-[var(--pq-text-faint)]">
+                          {preprintDoi(selectedPaper.doi) ? l('预印本 DOI', 'Preprint DOI') : 'DOI'}
+                        </span>
                         <span className="min-w-0 truncate font-mono text-[var(--pq-text)]" title={selectedPaper.doi.trim()}>
                           {selectedPaper.doi.trim()}
                         </span>
@@ -994,7 +1062,7 @@ export default function LiteraturePaperDetails({
                     </div>
                     <p
                       className={clsx(
-                        'whitespace-pre-wrap break-words text-pq-sm leading-[1.6] text-[var(--pq-text-muted)]',
+                        'whitespace-pre-wrap break-words text-pq-base leading-[1.65] text-[var(--pq-text-muted)]',
                         !abstractExpanded && 'line-clamp-4',
                       )}
                     >
@@ -1121,35 +1189,10 @@ export default function LiteraturePaperDetails({
                         )}
                       </div>
                     </div>
-                  ) : (
-                    <div className="pq-soft-block flex items-center justify-center px-4 py-6 text-center">
-                      <span className="text-pq-sm text-[var(--pq-text-faint)]">
-                        {l('暂无概览', 'No overview')}
-                      </span>
-                    </div>
-                  )}
+                  ) : null}
                 </section>
 
-                <section>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-pq-sm font-medium text-[var(--pq-text-muted)]">
-                      {l('随手笔记', 'Quick Note')}
-                    </span>
-                    <span className="text-pq-xs text-[var(--pq-text-faint)]">
-                      {noteSaveState === 'saving'
-                        ? l('保存中...', 'Saving...')
-                        : l('已自动保存', 'Auto-saved')}
-                    </span>
-                  </div>
-                  <textarea
-                    value={quickNote}
-                    onChange={(event) => handleQuickNoteChange(event.target.value)}
-                    onBlur={handleQuickNoteBlur}
-                    rows={3}
-                    placeholder={l('记下阅读重点、公式推导或对比基线...', 'Jot down reading highlights or takeaways...')}
-                    className="pq-soft-block w-full resize-none px-3.5 py-2.5 text-pq-base leading-[1.6] text-[var(--pq-text)] outline-none transition-colors duration-[180ms] placeholder:text-[var(--pq-text-faint)] focus:bg-[var(--pq-surface-1)] focus:shadow-[0_0_0_3px_var(--pq-focus-ring)]"
-                  />
-                </section>
+                {quickNotes && <QuickNoteField key={selectedPaper.id} paper={selectedPaper} notes={quickNotes} />}
               </>
             )}
           </div>

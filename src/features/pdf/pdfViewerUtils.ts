@@ -90,7 +90,7 @@ export function loadStoredBoolean(key: string, fallback = false): boolean {
   }
 }
 
-export function buildThumbnailPageIndexes(pageCount: number, currentPage: number): number[] {
+export function buildThumbnailPageIndexes(pageCount: number, currentPage: number, radius = THUMBNAIL_NEIGHBOR_RADIUS): number[] {
   const indexes = new Set<number>();
   const leadingCount = Math.min(pageCount, 12);
 
@@ -99,8 +99,8 @@ export function buildThumbnailPageIndexes(pageCount: number, currentPage: number
   }
 
   const currentPageIndex = Math.max(0, currentPage - 1);
-  const start = Math.max(0, currentPageIndex - THUMBNAIL_NEIGHBOR_RADIUS);
-  const end = Math.min(pageCount - 1, currentPageIndex + THUMBNAIL_NEIGHBOR_RADIUS);
+  const start = Math.max(0, currentPageIndex - radius);
+  const end = Math.min(pageCount - 1, currentPageIndex + radius);
 
   for (let pageIndex = start; pageIndex <= end; pageIndex += 1) {
     indexes.add(pageIndex);
