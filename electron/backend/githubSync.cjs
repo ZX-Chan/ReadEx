@@ -11,6 +11,7 @@ const {
 } = require('./syncTombstones.cjs');
 const {
   cleanString,
+  hashBytes,
   hashFile,
   pathExists,
   readJson,
@@ -644,11 +645,16 @@ async function collectLocalDerivedJsonFiles(storageDir) {
 function buildSyncedPdfTargetPath(storageDir, paper, attachment) {
   const syncedRoot = path.join(storageDir, 'synced-pdfs');
   const rawName = safeFileName(attachment.fileName || `${paper.title || paper.id}.pdf`, 'document.pdf');
-  const hashSuffix = cleanString(attachment.contentHash).slice(0, 8);
+  const hashSuffix = cleanString(attachment.contentHash).slice(0, 8).replace(/[^a-f0-9]/gi, '');
   const ext = path.extname(rawName) || '.pdf';
   const base = rawName.slice(0, rawName.length - ext.length) || 'document';
   const finalName = hashSuffix ? `${base}_${hashSuffix}${ext}` : rawName;
-  return path.join(syncedRoot, finalName);
+  const targetPath = path.join(syncedRoot, finalName);
+  // Leave room for the temporary file. Keep the full title in the library.
+  if (Buffer.byteLength(finalName) > 240 || (process.platform === 'win32' && targetPath.length > 245)) {
+    return path.join(syncedRoot, 'pdf-' + hashBytes(Buffer.from(finalName)).slice(0, 24) + '.pdf');
+  }
+  return targetPath;
 }
 
 // Hash scans and PDF transfers can take minutes. Patch only the attachment
@@ -1091,17 +1097,27 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
           const remoteAsset = assets.get(assetName);
           const primary = items[0];
           try {
-            const bytes = await client.downloadReleaseAsset(remoteAsset.id, remoteAsset.browserDownloadUrl);
+            const bytes = await client.downloadReleaseAsset(remoteAsset.id);
             if (!bytes || bytes.length === 0) {
               throw new Error('下载结果为空文件');
+            }
+            if (remoteAsset.size > 0 && bytes.length !== remoteAsset.size) {
+              throw new Error('PDF 下载不完整');
+            }
+            const expected = cleanString(primary.att.contentHash).toLowerCase();
+            if (/^[a-f0-9]{64}$/.test(expected) && hashBytes(bytes) !== expected) {
+              throw new Error('PDF 校验失败');
             }
             for (const { paper, att } of items) {
               const targetPath = buildSyncedPdfTargetPath(storageDir, paper, att);
               const tmpPath = `${targetPath}.part`;
               await fsp.mkdir(path.dirname(targetPath), { recursive: true });
-              await fsp.writeFile(tmpPath, bytes);
-              await fsp.rm(targetPath, { force: true }).catch(() => {});
-              await fsp.rename(tmpPath, targetPath);
+              try {
+                await fsp.writeFile(tmpPath, bytes);
+                await fsp.rename(tmpPath, targetPath);
+              } finally {
+                await fsp.rm(tmpPath, { force: true }).catch(() => {});
+              }
               att.storedPath = targetPath;
               att.relativePath = path.relative(storageDir, targetPath).replace(/\\/g, '/');
               att.fileSize = bytes.length;
@@ -1248,13 +1264,12 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
   const conflictCount = remarks.acknowledge(freshLibrary.papers);
   if (conflictCount) warnings.push(`${conflictCount} 篇论文的备注有不同版本。两份已保留，请在同步设置中对照。`);
   const finishedAtMs = Date.now();
-  const warningSuffix = warnings.length > 0 ? `（另有 ${warnings.length} 项未完成，请展开查看并重试）` : '';
-  const summaryMessage =
-    mode === 'pull'
-      ? `拉取完成：新增 ${paperMerge.pulledCount} 篇文献、更新 ${paperMerge.updatedLocalCount} 篇，笔记新增/更新 ${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条，下载 ${pdfDownloaded} 份 PDF。${warningSuffix}`
-      : mode === 'push'
-        ? `推送完成：提交 ${pushedFilesCount} 个变更文件，上传 ${pdfUploaded} 份新 PDF（跳过 ${pdfSkipped} 份已存在）。${warningSuffix}`
-        : `双向同步完成：拉取 ${paperMerge.pulledCount + paperMerge.updatedLocalCount} 篇文献、${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条笔记，提交 ${pushedFilesCount} 个文件，PDF 上传 ${pdfUploaded} / 下载 ${pdfDownloaded}。${warningSuffix}`;
+  const summary = mode === 'pull'
+    ? `新增文献 ${paperMerge.pulledCount} 篇 · 更新 ${paperMerge.updatedLocalCount} 篇 · 笔记 ${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条 · 下载 PDF ${pdfDownloaded} 份`
+    : mode === 'push'
+      ? `提交 ${pushedFilesCount} 个文件 · 上传 PDF ${pdfUploaded} 份 · 跳过 ${pdfSkipped} 份`
+      : `拉取文献 ${paperMerge.pulledCount + paperMerge.updatedLocalCount} 篇、笔记 ${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条 · 提交 ${pushedFilesCount} 个文件 · PDF 上传 ${pdfUploaded} / 下载 ${pdfDownloaded}`;
+  const summaryMessage = warnings.length ? `${summary} · ${warnings.length} 项未完成` : summary;
 
   // Persist sync status metadata locally
   freshLibrary.githubSync = {

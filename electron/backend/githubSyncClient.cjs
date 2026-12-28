@@ -1,5 +1,6 @@
 const { cleanString, parseRetryAfterMs } = require('./utils.cjs');
 const { resolveAppFetch } = require('./networkFetch.cjs');
+const { requestAssetHop, resolveAssetRedirect } = require('./githubReleaseTransport.cjs');
 
 const GITHUB_API_HOST = 'api.github.com';
 const API_VERSION = '2022-11-28';
@@ -143,6 +144,7 @@ class GithubSyncClient {
     this.releaseTag = normalizeReleaseTag(config.releaseTag);
     this.apiBase = cleanString(config.apiBase) || defaultApiBase();
     this.fetchImpl = config.fetchImpl || resolveDefaultFetch();
+    this.fetchAsset = process.versions.electron && !config.fetchImpl ? requestAssetHop : this.fetchImpl;
 
     if (!this.owner || !this.repo) {
       throw new Error('GitHub 仓库 owner 和 repo 不能为空。');
@@ -471,7 +473,6 @@ class GithubSyncClient {
             name: asset.name,
             size: Number(asset.size) || 0,
             url: asset.url,
-            browserDownloadUrl: cleanString(asset.browser_download_url),
           });
         }
       }
@@ -518,84 +519,41 @@ class GithubSyncClient {
     return response.json();
   }
 
-  async downloadReleaseAsset(assetId, fallbackDownloadUrl = '') {
+  async downloadReleaseAsset(assetId) {
     const url = `${this.apiBase}/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}/releases/assets/${assetId}`;
-    let response = await fetchWithRetry(
-      this.fetchImpl,
-      url,
-      {
-        method: 'GET',
-        headers: this.buildHeaders({
-          Accept: 'application/octet-stream',
-        }),
-        redirect: 'manual',
-      },
-      { timeoutMs: 30000, maxAttempts: 3 },
-    );
-
-    const isRedirectStatus = response.status >= 300 && response.status < 400;
-    const isOpaqueRedirect = response.status === 0 || response.type === 'opaqueredirect';
-    const rawLocation = isRedirectStatus ? response.headers?.get?.('location') : '';
-
-    if (isRedirectStatus && rawLocation) {
-      let redirectUrl = rawLocation;
-      try {
-        redirectUrl = new URL(rawLocation, url).toString();
-      } catch {
-        // Keep raw location if URL construction fails
-      }
+    const accept = { Accept: 'application/octet-stream' };
+    let current = url;
+    let response;
+    for (let hop = 0; hop <= 4; hop++) {
       response = await fetchWithRetry(
-        this.fetchImpl,
-        redirectUrl,
+        this.fetchAsset,
+        current,
         {
           method: 'GET',
-          redirect: 'follow',
+          headers: hop === 0 ? this.buildHeaders(accept) : accept,
+          redirect: 'manual',
+          credentials: 'omit',
+          cache: 'no-store',
         },
         { timeoutMs: 90000, maxAttempts: 3 },
       );
-    } else if (isOpaqueRedirect || (isRedirectStatus && !rawLocation)) {
-      // Chromium / electron.net.fetch returns opaqueredirect (status 0) for redirect: 'manual'
-      // and automatically strips Authorization on cross-origin redirects when redirect: 'follow'.
-      response = await fetchWithRetry(
-        this.fetchImpl,
-        url,
-        {
-          method: 'GET',
-          headers: this.buildHeaders({
-            Accept: 'application/octet-stream',
-          }),
-          redirect: 'follow',
-        },
-        { timeoutMs: 90000, maxAttempts: 3 },
-      );
+      if (![301, 302, 303, 307, 308].includes(response.status)) break;
+      await response.body?.cancel?.().catch(() => {});
+      if (hop === 4) throw new Error('PDF 下载跳转次数过多');
+      current = resolveAssetRedirect(response.headers?.get('location'), current, this.apiBase);
     }
 
-    if (!response.ok && cleanString(fallbackDownloadUrl)) {
-      response = await fetchWithRetry(
-        this.fetchImpl,
-        cleanString(fallbackDownloadUrl),
-        {
-          method: 'GET',
-          headers: this.buildHeaders({
-            Accept: 'application/octet-stream',
-          }),
-          redirect: 'follow',
-        },
-        { timeoutMs: 90000, maxAttempts: 2 },
-      );
-    }
-
-    if (!response.ok) {
+    if (!response.ok || response.status !== 200) {
       throw new Error(`下载 PDF 资源 #${assetId} 失败 (${response.status})`);
     }
     const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
     const arrayBuffer = await response.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
+    const buffer = Buffer.isBuffer(arrayBuffer) ? arrayBuffer : Buffer.from(arrayBuffer);
     if (buffer.length === 0) {
       throw new Error(`下载 PDF 资源 #${assetId} 失败：返回内容为空`);
     }
-    if ((contentType.includes('text/html') || contentType.includes('application/json')) && buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
-      throw new Error(`下载 PDF 资源 #${assetId} 返回了非 PDF 内容 (${contentType})`);
+    if (!buffer.subarray(0, 1024).includes('%PDF-')) {
+      throw new Error(`下载 PDF 资源 #${assetId} 返回了非 PDF 内容${contentType ? ` (${contentType})` : ''}`);
     }
     return buffer;
   }

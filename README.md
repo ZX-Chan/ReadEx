@@ -115,6 +115,7 @@ Edit prompts in **Settings → Buddy & overviews**. Find local chat warm-up unde
 - Search Settings for “custom columns”, “Codex”, “prompts” or “backup”. Use the arrow keys to choose a result and Enter to focus the control. Esc clears the search, then closes Settings.
 - In the library, open **Batch tools** and choose the selected papers, filtered results or entire library. Check the model, skipped items and estimated usage before generating missing overviews. Enable automatic overviews and title translation separately on each device. Reader tabs share one queue. Turning off automatic overviews stops unsent requests.
 - Open **Sync & backup** to pause automatic sync or compare conflicting paper remarks. Merge drafts stay on this device. Standalone rich-text notes use the latest edit time, so sync both ways before editing on a different device.
+- If papers appear on a second device without their PDFs, open **Sync & backup** there and choose **Retry sync**. ReadEx skips files already on that device. Expand a shared download error to see the affected files.
 - The Windows app checks for updates at launch. Download in the background, cancel or install later. Manage reminders in **Network & updates**. ReadEx clears its installer cache after a successful upgrade.
 
 ## Install or build

@@ -36,6 +36,15 @@ interface ReaderPreferencesSyncSectionProps {
   editor: ReturnType<typeof useSyncEditor>;
 }
 
+// Read older saved failures as well as the current run. Never hide a different error.
+function commonDownloadFailure(warnings: string[]) {
+  if (warnings.length < 2) return null;
+  const entries = warnings.map(warning => /^下载 PDF 失败 \((.+)\): (.+)$/.exec(warning));
+  const reason = entries[0]?.[2];
+  if (!reason || entries.some(entry => entry?.[2] !== reason)) return null;
+  return { reason, names: entries.map(entry => entry![1]) };
+}
+
 function SyncSwitch({
   id,
   checked,
@@ -246,6 +255,8 @@ export function ReaderPreferencesSyncSection({ l, editor }: ReaderPreferencesSyn
   const publicConfirmation = pendingConfirm === 'public-sync' || pendingConfirm === 'public-push';
   const target = config ? config.owner + '/' + config.repo : '';
   const warnings = runResult?.warnings || config?.lastSyncWarnings || [];
+  const downloadFailure = commonDownloadFailure(warnings);
+  const summary = runResult?.message || config?.lastSyncMessage || '';
   const issue = live.issue;
   const error = errorMessage || (!syncingMode && live.lastError) ||
     (!syncingMode && config?.lastSyncStatus === 'error' && config.lastSyncMessage);
@@ -432,11 +443,22 @@ export function ReaderPreferencesSyncSection({ l, editor }: ReaderPreferencesSyn
             </span>
           </div>
           <p className="mt-1 text-[var(--pq-text-muted)]">
-            {runResult?.message || config?.lastSyncMessage}
+            {warnings.length ? summary.replace(/^(双向同步|拉取|推送)完成：/, '')
+              .replace(/。（另有 (\d+) 项未完成，请展开查看并重试）$/, ' · $1 项未完成') : summary}
           </p>
-          {warnings.length > 0 ? (
+          {downloadFailure ? (
+            <details data-sync-download-failures className="mt-2 break-words text-pq-sm text-[var(--pq-warning)]">
+              <summary className="cursor-pointer">
+                {l(`${warnings.length} 份 PDF 下载失败`, `${warnings.length} PDF downloads failed`)} · {downloadFailure.reason === 'Redirect was cancelled'
+                  ? l('下载跳转被取消', 'Redirect cancelled') : downloadFailure.reason}
+              </summary>
+              <ul className="mt-1 max-h-40 list-disc space-y-0.5 overflow-auto pl-4 text-[var(--pq-text-muted)]">
+                {downloadFailure.names.map((name, idx) => <li key={idx}>{name}</li>)}
+              </ul>
+            </details>
+          ) : warnings.length > 0 ? (
             <div className="mt-2 space-y-1">
-              <ul className="list-disc space-y-0.5 pl-4 text-pq-sm text-[var(--pq-warning)]">
+              <ul className="max-h-48 list-disc space-y-0.5 overflow-auto break-words pl-4 text-pq-sm text-[var(--pq-warning)]">
                 {(warningsExpanded ? warnings : warnings.slice(0, 10)).map((warning, idx) => (
                   <li key={idx}>{warning}</li>
                 ))}

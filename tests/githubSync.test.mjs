@@ -435,40 +435,60 @@ test('end-to-end two-device sync with mocked GitHub Git Data & Release Assets AP
   await fs.rm(tmpRoot, { recursive: true, force: true });
 });
 
-test('downloadReleaseAsset falls back to redirect:follow on Electron opaqueredirect', async () => {
-  const pdfBytes = Buffer.from('%PDF-1.7 opaque redirect fallback content');
+test('release downloads use the signed URL without a credential or a second API lookup', async () => {
+  const bytes = Buffer.from('%PDF-1.7 offline test');
+  const signed = 'https://release-assets.githubusercontent.com/fixture/paper?signature=local';
   const calls = [];
-  const mockFetch = async (url, init = {}) => {
-    calls.push({ url, redirect: init.redirect });
-    if (init.redirect === 'manual') {
-      return {
-        ok: false,
-        status: 0,
-        type: 'opaqueredirect',
-        headers: new Headers(),
-      };
-    }
-    return {
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/pdf' }),
-      arrayBuffer: async () => pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength),
-    };
-  };
-
   const client = new GithubSyncClient({
-    owner: 'alice',
-    repo: 'readex-sync',
-    token: 'ghp_test',
-    apiBase: 'http://mock.local',
-    fetchImpl: mockFetch,
+    owner: 'fixture', repo: 'private', token: 'local-test',
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      if (calls.length === 1) return new Response(null, { status: 302, headers: { location: signed } });
+      return new Response(bytes, { headers: { 'content-type': 'application/pdf' } });
+    },
   });
-
-  const downloaded = await client.downloadReleaseAsset(999, 'http://mock.local/releases/download/readex-blobs/pdf-test.pdf');
-  assert.deepEqual(downloaded, pdfBytes);
+  assert.deepEqual(await client.downloadReleaseAsset(999), bytes);
   assert.equal(calls.length, 2);
-  assert.equal(calls[0].redirect, 'manual');
-  assert.equal(calls[1].redirect, 'follow');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer local-test');
+  assert.equal(calls[0].init.redirect, 'manual');
+  assert.equal(calls[1].url, signed);
+  assert.equal(calls[1].init.headers.Authorization, undefined);
+  assert.equal(calls[1].init.credentials, 'omit');
+});
+
+test('release downloads reject missing, unexpected or looping redirects, never falling back with a token', async () => {
+  for (const location of ['', 'https://example.org/paper', 'http://github.com/release',
+    'https://user@github.com/release', 'https://release-assets.githubusercontent.com/loop']) {
+    let calls = 0;
+    const client = new GithubSyncClient({ owner: 'fixture', repo: 'private', token: 'local-test',
+      fetchImpl: async () => {
+        calls++;
+        return new Response(null, { status: 302, headers: { location } });
+      },
+    });
+    await assert.rejects(() => client.downloadReleaseAsset(5), /下载地址|次数过多/);
+    assert.equal(calls, location.endsWith('/loop') ? 5 : 1);
+  }
+});
+
+test('a PDF download never accepts a login page, a truncated range or a binary error page', async () => {
+  for (const [status, content] of [[200, '<html>Sign in</html>'], [206, '%PDF-1.7 truncated'], [200, 'proxy error']]) {
+    const client = new GithubSyncClient({ owner: 'fixture', repo: 'private', token: 'local-test',
+      fetchImpl: async () => new Response(content, { status, headers: { 'content-type': 'application/octet-stream' } }),
+    });
+    await assert.rejects(() => client.downloadReleaseAsset(5));
+  }
+});
+
+test('an incomplete asset response cannot trigger a browser download of a private file', async () => {
+  for (const status of [0, 403, 404]) {
+    let calls = 0;
+    const client = new GithubSyncClient({ owner: 'fixture', repo: 'private', token: 'local-test',
+      fetchImpl: async () => { calls++; return { ok: false, status }; },
+    });
+    await assert.rejects(() => client.downloadReleaseAsset(5, 'https://github.com/fixture/private/releases/download/paper'));
+    assert.equal(calls, 1);
+  }
 });
 
 test('uploadReleaseAsset omits forbidden Content-Length header for Electron net.fetch compatibility', async () => {

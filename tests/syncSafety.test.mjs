@@ -8,6 +8,7 @@ import { createGithubSyncCommands } from '../electron/backend/githubSyncCommands
 import { createNoteStore } from '../electron/backend/noteStore.cjs';
 import { createLibraryCommands } from '../electron/backend/libraryCommands.cjs';
 import { gitBlobSha, runGithubSync, toPortablePaper } from '../electron/backend/githubSync.cjs';
+import { hashBytes } from '../electron/backend/utils.cjs';
 import { GithubSyncClient } from '../electron/backend/githubSyncClient.cjs';
 
 const paper = (userNote, updatedAt = 1000) => ({
@@ -79,6 +80,71 @@ for (const mode of ['sync', 'pull']) {
     if (mode === 'sync') assert.equal(JSON.parse(client.files.get(paperPath)).userNote, 'during');
   });
 }
+
+test('forty missing PDFs recover incrementally, preserving existing remarks and successful downloads', async t => {
+  const a = await device(t);
+  const library = a.store.load();
+  library.githubSync.includePdfs = true;
+  await a.store.save(library);
+  const client = remote();
+  const assets = new Map();
+  const pending = new Map();
+  for (let i = 1; i <= 40; i++) {
+    const id = 'paper-' + i;
+    const bytes = Buffer.from('%PDF-1.7\nfixture ' + i + '\n%%EOF');
+    const contentHash = hashBytes(bytes);
+    const fileName = i === 1 ? '[Venue] ' + 'A long name '.repeat(24) + 'study.pdf' : 'Test ' + i + '.pdf';
+    const att = { id: 'att-' + i, kind: 'pdf', paperId: id, fileName, contentHash };
+    client.files.set('readex-sync/papers/' + id + '.json', JSON.stringify(toPortablePaper({
+      ...paper('reading ' + i), id, title: 'Test ' + i, attachments: [att],
+    })));
+    assets.set('pdf-' + contentHash + '.pdf', { id: i, size: bytes.length });
+    pending.set(i, bytes);
+  }
+  client.ensureBlobRelease = async () => ({ id: 55 });
+  client.listReleaseAssets = async () => assets;
+  let batch = 0;
+  const requests = [];
+  client.downloadReleaseAsset = async id => {
+    requests.push(id);
+    if (batch === 0) throw new Error('Redirect was cancelled');
+    if (batch === 1 && id === 22) return Buffer.from('%PDF-1.7\nfixture 99\n%%EOF');
+    if (batch === 1 && id === 33) return pending.get(id).subarray(0, 10);
+    return pending.get(id);
+  };
+  const failed = await runGithubSync(a, client, { mode: 'sync' });
+  assert.equal(failed.pdfDownloaded, 0);
+  assert.equal(failed.warnings.length, 40);
+  assert.equal(a.store.load().papers.length, 40);
+  assert.doesNotMatch(failed.message, /同步完成/);
+  await a.commands.library_update_paper({ request: { paperId: 'paper-22', userNote: 'keep this note' } });
+  batch++;
+  requests.length = 0;
+  const partial = await runGithubSync(a, client, { mode: 'sync' });
+  assert.equal(requests.length, 40);
+  assert.equal(partial.pdfDownloaded, 38, partial.warnings.join('\n'));
+  assert.equal(partial.warnings.length, 2);
+  assert.equal(a.store.load().papers.filter(row => row.attachments[0].missing).length, 2);
+  batch++;
+  requests.length = 0;
+  const done = await runGithubSync(a, client, { mode: 'sync' });
+  assert.deepEqual(requests.sort(), [22, 33]);
+  assert.equal(done.pdfDownloaded, 2);
+  assert.equal(done.pdfUploaded, 0);
+  assert.deepEqual(done.warnings, []);
+  const saved = a.store.load();
+  assert.equal(saved.githubSync.lastSyncStatus, 'success');
+  assert.deepEqual(saved.githubSync.lastSyncWarnings, []);
+  assert.equal(saved.papers.find(row => row.id === 'paper-22').userNote, 'keep this note');
+  for (const row of saved.papers) {
+    const att = row.attachments[0];
+    assert.equal(att.missing, false);
+    assert.deepEqual(await fs.readFile(att.storedPath), pending.get(Number(row.id.slice(6))));
+  }
+  requests.length = 0;
+  await runGithubSync(a, client, { mode: 'sync' });
+  assert.deepEqual(requests, []);
+});
 
 test('a PDF finishing its download only updates its own attachment', async t => {
   const a = await device(t);

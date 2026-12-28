@@ -7,23 +7,8 @@ const path = require('node:path');
 const { readRelease, releaseCooldown, RELEASES } = require('./updateRelease.cjs');
 const { cleanUpdateCache } = require('./updateCache.cjs');
 const GITHUB_WEB_HOST = 'github.com';
-const TRUSTED_RELEASE_DOWNLOAD_HOSTS = new Set([
-  'github.com',
-  'api.github.com',
-  'objects.githubusercontent.com',
-  'release-assets.githubusercontent.com',
-  'github-releases.githubusercontent.com',
-]);
+const { TRUSTED_RELEASE_DOWNLOAD_HOSTS, isTrustedReleaseDownloadUrl } = require('./githubReleaseTransport.cjs');
 const UPDATE_PROGRESS_EVENT = 'paperquay://app-update-progress';
-
-function isTrustedReleaseDownloadUrl(rawUrl) {
-  try {
-    const parsed = new URL(String(rawUrl || '').trim());
-    return parsed.protocol === 'https:' && TRUSTED_RELEASE_DOWNLOAD_HOSTS.has(parsed.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
 
 function isTrustedReleasePageUrl(rawUrl) {
   try {

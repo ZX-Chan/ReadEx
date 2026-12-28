@@ -46,6 +46,7 @@ if (!process.versions.electron) {
   let backend;
   let window;
   app.whenReady().then(async () => {
+    await require('./githubSyncRedirect.smoke.cjs')();
     session.defaultSession.webRequest.onBeforeRequest(
       { urls: ['http://*/*', 'https://*/*'] }, (_details, done) => done({ cancel: true }),
     );

@@ -6,7 +6,9 @@ module.exports = function offlineSettings() {
   const cfg = {
     enabled: true, owner: 'sample', repo: 'library', branch: 'main', releaseTag: 'readex-blobs',
     tokenConfigured: true, includePdfs: true, includeSettings: false, includeDerived: false,
-    autoSyncOnStartup: false, autoSyncIntervalMinutes: 0, lastSyncedAtMs: 0, lastSyncStatus: '',
+    autoSyncOnStartup: false, autoSyncIntervalMinutes: 0, lastSyncedAtMs: Date.now(), lastSyncStatus: 'warning',
+    lastSyncMessage: '双向同步完成：PDF 上传 0 / 下载 0。（另有 40 项未完成，请展开查看并重试）',
+    lastSyncWarnings: Array.from({ length: 40 }, (_, i) => '下载 PDF 失败 (Paper (' + (i + 1) + ').pdf): Redirect was cancelled'),
   };
   const status = { currentVersion: '1.4.0', checkStatus: 'idle', checkedAtMs: 0 };
   let statusReads = 0;
@@ -28,6 +30,8 @@ module.exports = function offlineSettings() {
         await wait(100);
         cfg.lastSyncedAtMs = Date.now();
         cfg.lastSyncStatus = 'success';
+        cfg.lastSyncWarnings = [];
+        cfg.lastSyncMessage = 'Offline success';
         return { ok: true, mode: args.mode, syncedAtMs: cfg.lastSyncedAtMs, warnings: [], message: 'Offline success' };
       case 'app_update_get_status':
         statusReads++;
@@ -119,6 +123,15 @@ module.exports = function offlineSettings() {
     await click('[data-tour="settings"]');
     await tab('同步与备份');
     await until(async () => await repo() === 'sample/library', 'saved address');
+    await until(() => run(() => !!document.querySelector('[data-sync-download-failures]')), 'PDF failure summary');
+    assert.deepEqual(await run(() => {
+      const panel = document.querySelector('[data-sync-panel]');
+      const list = panel.querySelector('[data-sync-download-failures]');
+      return [list.open, list.querySelector('summary').innerText, panel.innerText.includes('同步完成'),
+        panel.innerText.includes('重试双向同步')];
+    }), [false, '40 份 PDF 下载失败 · 下载跳转被取消', false, true]);
+    await click('[data-sync-download-failures] summary');
+    assert.equal(await run(() => document.querySelector('[data-sync-download-failures] li:last-child').innerText), 'Paper (40).pdf');
     // Model a renderer that is observing a sync started in another window.
     const broadcast = (phase, message) => contents.send('paperquay:event', 'paperquay://github-sync-progress',
       { phase, message, timestamp: Date.now(), mode: 'sync', completed: 0, total: 0 });
@@ -133,6 +146,8 @@ module.exports = function offlineSettings() {
     await wait(520);
     assert.equal(calls.reads, start + 1, 'one read after completion, no replay loop');
     assert.equal(calls.runs, 1);
+    assert.equal(await run(() => !!document.querySelector('[data-sync-download-failures]')), false);
+    console.log('PASS: 40 saved PDF failures share one expandable reason and disappear after retry.');
     cfg.conflicts = [{ paperId: 'p1', title: 'Test', revision: 'first', previous: [], local: 'One', remote: 'Two' }];
     await tab('网络与更新');
     await tab('同步与备份');

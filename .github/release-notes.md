@@ -2,20 +2,16 @@
 
 ## 本次更新
 
-- **更新提醒**　启动时检查，可关闭弹窗或后台下载。
-- 升级成功后自动清理旧安装包。
-- **高亮对读**　从两篇论文各选一段问 Buddy。
-- 在历史记录里搜索草稿，发送失败也能找回。
-- 精简搜索和设置，修复侧栏拖动偏移。
+- **跨设备同步**　修复题录已同步、PDF 却因下载跳转被取消而全部失败的问题。
+- 在缺文件的电脑上点「重试双向同步」，已有 PDF 会跳过。相同错误可展开查看文件名。
+- 下载后校验文件，兼容更长的论文文件名。
 
 **Windows x64** 安装包提供 `.exe` 和 `.msi`，校验值见 `SHA256SUMS.txt`。
 
 ## What’s new
 
-- **Updates** now check at launch. Mute reminders or download in the background.
-- ReadEx clears old installers after upgrading.
-- **Compare highlights** from two papers in Buddy.
-- Search drafts and recover failed questions.
-- Shorter labels and more precise pane resizing.
+- **Cross-device sync** fixes a redirect error that could leave papers without PDFs.
+- Choose **Retry sync** on the affected device. ReadEx skips existing PDFs and groups identical errors into an expandable list.
+- ReadEx checks downloaded PDFs and handles long filenames.
 
 **Windows x64** · Download the `.exe` or `.msi` installer. Checksums are in `SHA256SUMS.txt`.
