@@ -6,7 +6,7 @@ import { lookupLiteratureMetadata } from '../../../services/metadata';
 import type { LiteraturePaper, UpdatePaperRequest } from '../../../types/library';
 import type { MetadataLookupResult } from '../../../types/metadata';
 import { lookupVenueRankings } from '../../../utils/venueRankings';
-import { lookupJournalRank } from '../../../utils/journalRank';
+import { canHaveJournalRank, lookupJournalRank } from '../../../utils/journalRank';
 import { metadataRows, metadataSourceName, reviewPatch, type MetadataKey } from '../metadataReview';
 import { useJournalRanks } from '../useJournalRanks';
 import { VenueBadges } from './VenueBadges';
@@ -37,10 +37,10 @@ export function MetadataReviewDialog({paper, onClose, onSave}: Props) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
-  const journalIndex = useJournalRanks();
   const hit = results[index];
   const rows = hit ? metadataRows(paper, hit) : [];
   const ranks = lookupVenueRankings(hit?.publication, hit);
+  const journalIndex = useJournalRanks(canHaveJournalRank(hit?.publication, ranks));
   const journal = lookupJournalRank(journalIndex, hit?.publication, ranks);
   const field: Record<MetadataKey,string> = {
     publication: l('期刊 / 会议', 'Venue'), doi: hit?.kind === 'preprint' ? l('预印本 DOI','Preprint DOI') : 'DOI',

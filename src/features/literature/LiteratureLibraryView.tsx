@@ -8,8 +8,12 @@ import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { LocalDialog } from '../../components/LocalDialog';
+import { publicationSearch } from '../../../electron/backend/publicationSearch.mjs';
 import { citationIdentity } from '../../../electron/backend/publicationIdentifiers.mjs';
 import { useVenueVerification } from './useVenueVerification';
+import { AttachPdfDialog } from './components/AttachPdfDialog';
+import { selectLocalPdfSource } from '../../services/desktop';
 import { MetadataReviewDialog } from './components/MetadataReviewDialog';
 import { Bot, Copy, FileDown, FileText, FolderMinus, FolderTree, GitCompare, RotateCcw, Sparkles, Star, Tag, Trash2, X } from 'lucide-react';
 import { CITATIONS_CACHE_UPDATED_EVENT } from '../../utils/sqliteUiMetaSync';
@@ -35,6 +39,13 @@ import { useAppLocale, useLocaleText } from '../../i18n/uiLanguage';
 import { loadPaperHistoryMap } from '../../utils/paperHistory';
 import { createQuickNotes } from './quickNotes';
 import { collectPaperResumes, type DiscussionLink, type PaperResume } from './readingResume';
+import { EnqueueSelection } from '../desk/ReadingDeskPanel';
+import { useRecall } from '../desk/useRecall';
+import { paperStep } from './paperShelf';
+import { useTabsStore } from '../../stores/useTabsStore';
+import { LIBRARY_PREFIX } from '../desk/readingDesk';
+import { useReadingDesk } from '../desk/useReadingDesk';
+import { forgetJackets } from './useBookJacket';
 import './libraryReading.css';
 import { lookupLiteratureMetadata } from '../../services/metadata';
 import { groupDuplicatePapers } from '../../utils/paperDuplicates';
@@ -92,6 +103,7 @@ import { getFileNameFromPath } from '../../utils/text';
 import ImportConfirmationDialog from './components/ImportConfirmationDialog';
 import LibraryConfirmDialog from './components/LibraryConfirmDialog';
 import { HeyBuddyModal } from './components/HeyBuddyModal';
+import { parseQuickAddIdentifier } from '../../utils/quickAddIdentifier';
 import { parseHeySearch } from './heySearch';
 import LibraryTextInputDialog from './components/LibraryTextInputDialog';
 import {
@@ -144,8 +156,10 @@ import {
 } from './literatureLibraryUtils';
 
 interface LiteratureLibraryViewProps {
+  revealPaper?: LiteraturePaper | null;
+  onRevealHandled?: () => void;
   active?: boolean;
-  onOpenPaper: (paper: LiteraturePaper) => void;
+  onOpenPaper: (paper: LiteraturePaper, page?: number) => void;
   onOpenDiscussion?: (paper: LiteraturePaper, link: DiscussionLink) => void;
   mineruCacheDir?: string;
   autoLoadSiblingJson?: boolean;
@@ -240,7 +254,18 @@ function loadPaperSortState(): {
   }
 }
 
+function forgetRemovedRecords(ids: string[]) {
+  if (!ids.length) return;
+  const documents = ids.map(id => LIBRARY_PREFIX + id);
+  useReadingDesk.getState().save({ kind: 'forget', ids });
+  useRecall.getState().forget(documents);
+  forgetJackets(ids);
+  useTabsStore.getState().forgetPapers(documents);
+}
+
 export default function LiteratureLibraryView({
+  revealPaper,
+  onRevealHandled,
   active = true,
   onOpenPaper,
   onOpenDiscussion,
@@ -266,7 +291,11 @@ export default function LiteratureLibraryView({
   const [categories, setCategories] = useState<LiteratureCategory[]>([]);
   const [tags, setTags] = useState<LiteratureTag[]>([]);
   const [paperRecords, setPapers] = useState<LiteraturePaper[]>([]);
-  const papers = useVenueVerification(paperRecords, demoMode);
+  const [pageIds, setPageIds] = useState<string[]>([]);
+  const reportPage = useCallback((ids: string[]) => {
+    setPageIds(previous => previous.length === ids.length && previous.every((id, i) => id === ids[i]) ? previous : ids);
+  }, []);
+  const papers = useVenueVerification(paperRecords, demoMode || !active, pageIds);
   const quickNotes = useMemo(() => demoMode ? null : createQuickNotes(async (paperId, value) => {
     const saved = await updateLibraryPaper({ paperId, userNote: value.trim() || null });
     setPapers(current => current.map(paper =>
@@ -276,8 +305,27 @@ export default function LiteratureLibraryView({
   const [paperStatuses, setPaperStatuses] = useState<Record<string, LiteraturePaperListStatus>>({});
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
+  const [locate, setLocate] = useState<LiteraturePaper | null>(null);
+  const [peek, setPeek] = useState<LiteraturePaper | null>(null);
+  useEffect(() => {
+    if (!active || !revealPaper) return;
+    setLocate(revealPaper);
+    onRevealHandled?.();
+  }, [active, revealPaper, onRevealHandled]);
   const [searchInput, setSearchQuery] = useState('');
   const searchQuery = parseHeySearch(searchInput) === null ? searchInput : '';
+  const lookup = useMemo(() => demoLibrary ? null : publicationSearch(searchQuery), [searchQuery, demoLibrary]);
+  const [mentionQuery, setMentionQuery] = useState('');
+  const identifierMode = lookup ? mentionQuery === searchQuery ? 'body' : 'record' : undefined;
+  const searchKey = lookup ? JSON.stringify([identifierMode, searchQuery]) : searchQuery;
+  const latestQuery = useRef(searchKey);
+  latestQuery.current = searchKey;
+  // Keep keyboard jumps in the search field until the displayed results
+  // belong to the new query, including during the debounce interval.
+  const [resultsQuery, setResultsQuery] = useState('');
+  const [searchFailure, setSearchFailure] = useState('');
+  const [searchRetry, setSearchRetry] = useState(0);
+  const keyboardRange = useRef<{ anchor: string; base: string[]; ids: string[]; end: string }>();
   const [heyModalState, setHeyModalState] = useState<{ open: boolean; query: string }>({
     open: false,
     query: '',
@@ -372,34 +420,29 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
   }, []);
 
   useEffect(() => {
-    if (demoLibrary || searchQuery.trim().length < 2) {
-      setFulltextSnippets({});
-      return undefined;
-    }
+    setFulltextSnippets({});
+    if (demoLibrary || searchKey !== resultsQuery || identifierMode === 'record' ||
+        searchQuery.trim().length < 2 || !pageIds.length) return;
     let cancelled = false;
+    // The backend has already found matching IDs. Resolve snippets in
+    // visible order after the list, filters and page have settled.
     const timer = window.setTimeout(() => {
-      void searchLibraryFulltext(searchQuery.trim(), 80).then((hits) => {
+      void searchLibraryFulltext(lookup?.needle ?? searchQuery.trim(), 80, pageIds).then(hits => {
         if (cancelled) return;
-        const map: Record<string, string> = {};
-        for (const hit of hits) {
-          if (hit.paperId && hit.snippet) {
-            map[hit.paperId] = hit.snippet;
-          }
-        }
-        setFulltextSnippets(map);
+        setFulltextSnippets(Object.fromEntries(hits.map(hit => [hit.paperId, hit.snippet])));
       });
-    }, 220);
+    }, 45);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [demoLibrary, searchQuery]);
+  }, [demoLibrary, searchQuery, resultsQuery, pageIds, searchKey, identifierMode, lookup]);
 
   const [resolvingVenues, setResolvingVenues] = useState(false);
   const [savedViews, setSavedViews] = useState<SavedLibraryView[]>(() => loadSavedLibraryViews());
   const [applyViewSignal, setApplyViewSignal] = useState<{ nonce: number; filters: LibraryFilterSnapshot } | null>(null);
   const [dedupConfirmOpen, setDedupConfirmOpen] = useState(false);
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddSeed, setQuickAddSeed] = useState<string | null>(null);
   const [quickAddBusy, setQuickAddBusy] = useState(false);
   const [quickAddError, setQuickAddError] = useState('');
 
@@ -480,6 +523,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
   }, []);
   const [paperContextMenu, setPaperContextMenu] =
     useState<PaperContextMenuState | null>(null);
+  const [attachment, setAttachment] = useState<{ paper: LiteraturePaper; path: string } | null>(null);
   const [metadataDialog, setMetadataDialog] = useState<LiteraturePaper | null>(null);
   const [reviewPaperIds, setReviewPaperIds] = useState<Set<string>>(() => new Set());
   const [paperDragOverCategoryId, setPaperDragOverCategoryId] = useState<string | null>(null);
@@ -568,7 +612,6 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     .sort((a, b) => Math.max(b.paper.lastReadAt ?? 0, b.resume?.openedAt ?? 0) -
       Math.max(a.paper.lastReadAt ?? 0, a.resume?.openedAt ?? 0))
     .slice(0, 3), [papers, resumes, libraryStorageDir]);
-  const selectedResume = selectedPaper ? resumes.get(selectedPaper.id) : undefined;
   const openRecent = (paper: LiteraturePaper) => {
     setCategoryDrawerOpen(false);
     setSelectedPaperId(paper.id);
@@ -628,29 +671,39 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     [demoLibrary],
   );
 
+  const refreshGeneration = useRef(0);
   const refreshPapers = useCallback(
     async (nextCategoryId = selectedCategoryId, nextTagId = selectedTagId) => {
+      const generation = ++refreshGeneration.current;
       if (demoLibrary) {
         const nextPapers = resolveDemoPapers(nextCategoryId, nextTagId);
+        setResultsQuery(searchKey);
 
         setPapers(nextPapers);
         setSelectedPaperId((current) => resolveSelectedPaperId(current, nextPapers));
         return;
       }
 
+      const isCurrent = () => generation === refreshGeneration.current && latestQuery.current === searchKey;
       const nextPapers = await listLibraryPapers({
         categoryId: nextCategoryId,
         tagId: nextTagId,
-        search: searchQuery,
+        search: searchQuery, identifierMode,
         sortBy: paperSort.sortBy,
         sortDirection: paperSort.sortDirection,
-        limit: 500,
+        allMatches: true,
+      }).catch(error => {
+        if (isCurrent()) throw error;
+        return null;
       });
 
+      if (!nextPapers || !isCurrent()) return;
+      setSearchFailure('');
+      setResultsQuery(searchKey);
       setPapers(nextPapers);
       setSelectedPaperId((current) => resolveSelectedPaperId(current, nextPapers));
     },
-    [demoLibrary, paperSort.sortBy, paperSort.sortDirection, resolveDemoPapers, searchQuery, selectedCategoryId, selectedTagId],
+    [demoLibrary, paperSort.sortBy, paperSort.sortDirection, resolveDemoPapers, searchQuery, searchKey, identifierMode, selectedCategoryId, selectedTagId],
   );
 
   const refreshAll = useCallback(async () => {
@@ -673,7 +726,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       listLibraryPapers({
         sortBy: 'manual',
         sortDirection: 'asc',
-        limit: 5000,
+        allMatches: true,
       }),
     ]);
 
@@ -837,9 +890,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) {
-        return;
-      }
+      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
       const target = event.target as HTMLElement | null;
       const isEditingText = Boolean(
         target &&
@@ -848,7 +899,9 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
           target.tagName === 'SELECT' ||
           target.isContentEditable),
       );
-      if (isEditingText || event.ctrlKey || event.metaKey || event.altKey) {
+      if (isEditingText || target?.closest('dialog, [role="dialog"]') ||
+        (event.key === 'Enter' && target?.closest('button, a, [role="button"]')) ||
+        event.ctrlKey || event.metaKey || event.altKey) {
         return;
       }
 
@@ -871,35 +924,60 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
         return;
       }
 
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        const renderedIds = Array.from(
-          libraryRootRef.current?.querySelectorAll<HTMLElement>('[data-paper-row-id]') ?? [],
-        )
-          .map((element) => element.dataset.paperRowId ?? '')
-          .filter(Boolean);
-        const navIds = renderedIds;
-        if (navIds.length === 0) return;
+      const vertical = event.key === 'ArrowDown' || event.key === 'ArrowUp';
+      const horizontal = event.key === 'ArrowRight' || event.key === 'ArrowLeft';
+      const jump = ['Home', 'End', 'PageUp', 'PageDown'].includes(event.key);
+      const focusedRow = target?.matches('[data-paper-row-id]') ? target : null;
+      if (vertical || horizontal || (jump && focusedRow)) {
+        const root = libraryRootRef.current;
+        if (!root || (target?.closest('button, a, [role="menu"], [role="tree"]') && !target.closest('[data-library-layout]'))) return;
+        const shelf = root.querySelector<HTMLElement>('[data-paper-shelf]');
+        if (horizontal && !shelf) return;
+        const rows = Array.from(root.querySelectorAll<HTMLElement>('[data-paper-row-id]'));
+        const columns = shelf ? getComputedStyle(shelf).gridTemplateColumns.split(' ').length : 1;
+        const current = focusedRow ? rows.indexOf(focusedRow) : rows.findIndex(row => row.dataset.paperRowId === selectedPaper?.id);
+        let pageRows = 1;
+        if (event.key.startsWith('Page') && focusedRow) {
+          const scroller = focusedRow.closest<HTMLElement>('[data-wheel-scroll-target]');
+          const heading = scroller?.querySelector<HTMLElement>('[data-col-header-row]');
+          const available = (scroller?.clientHeight ?? 0) - (heading?.offsetHeight ?? 0);
+          const step = focusedRow.offsetHeight + (shelf ? parseFloat(getComputedStyle(shelf).rowGap) || 0 : 1);
+          pageRows = Math.max(1, Math.floor(available / Math.max(1, step)));
+        }
+        const index = paperStep(event.key, current, rows.length, columns, pageRows);
+        const next = rows[index];
+        if (!next?.dataset.paperRowId) return;
         event.preventDefault();
-        const currentIndex = selectedPaper ? navIds.indexOf(selectedPaper.id) : -1;
-        const delta = event.key === 'ArrowDown' ? 1 : -1;
-        const nextIndex = currentIndex < 0
-          ? 0
-          : Math.max(0, Math.min(navIds.length - 1, currentIndex + delta));
-        setSelectedPaperId(navIds[nextIndex]);
+        if (event.shiftKey && current >= 0) {
+          // Shrinking a range preserves earlier independent Ctrl-clicks.
+          const prior = keyboardRange.current;
+          const continuing = prior && prior.ids === selectedPaperIds && prior.end === rows[current].dataset.paperRowId;
+          const from = continuing ? rows.findIndex(row => row.dataset.paperRowId === prior.anchor) : -1;
+          const anchor = from >= 0 ? from : current;
+          const base = prior && from >= 0 ? prior.base : selectedPaperIds;
+          const range = rows.slice(Math.min(anchor, index), Math.max(anchor, index) + 1);
+          const ids = [...new Set([...base, ...range.map(row => row.dataset.paperRowId!)])];
+          keyboardRange.current = { base, anchor: rows[anchor].dataset.paperRowId!, ids, end: next.dataset.paperRowId };
+          setSelectedPaperIds(ids);
+        } else {
+          keyboardRange.current = undefined;
+        }
+        setSelectedPaperId(next.dataset.paperRowId);
+        next.focus({ preventScroll: true });
+        next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         return;
       }
 
       if (event.key === 'Enter' && selectedPaper) {
-        if (paperPdfPath(selectedPaper, libraryStorageDir)) {
-          event.preventDefault();
-          onOpenPaper(selectedPaper);
-        }
+        event.preventDefault();
+        if (paperPdfPath(selectedPaper, libraryStorageDir)) onOpenPaper(selectedPaper);
+        else setLocate(selectedPaper);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [active, libraryStorageDir, onOpenPaper, papers, selectedPaper, toggleInspectorVisibility, toggleSidebarVisibility]);
+  }, [active, libraryStorageDir, onOpenPaper, selectedPaper, selectedPaperIds, toggleInspectorVisibility, toggleSidebarVisibility]);
 
   useEffect(() => {
     try {
@@ -1139,7 +1217,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       const allPapers = await listLibraryPapers({
         sortBy: 'manual',
         sortDirection: 'asc',
-        limit: 5000,
+        allMatches: true,
       });
       await refreshMineruStatusesForPapers(allPapers, () => cancelled);
     })();
@@ -1159,16 +1237,24 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       return;
     }
 
+    setSearchFailure('');
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       void refreshPapers().catch((nextError) => {
-        const message =
-          nextError instanceof Error ? nextError.message : l('搜索文献失败', 'Failed to search papers');
-        setError(message);
+        if (cancelled) return;
+        // Empty results can offer to import an identifier. A failed read
+        // has not established that the paper is missing.
+        setPapers([]);
+        setSearchFailure(nextError instanceof Error && nextError.message
+          ? nextError.message : l('搜索文献失败', 'Failed to search papers'));
       });
     }, 180);
 
-    return () => window.clearTimeout(timer);
-  }, [active, loading, l, refreshPapers]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [active, loading, l, refreshPapers, searchRetry]);
 
   const handleSelectCategory = (categoryId: string) => {
     setSelectedCategoryId(categoryId);
@@ -2202,15 +2288,23 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
     setTags(nextTags);
     const nextTagId = nextTags.some((tag) => tag.id === selectedTagId) ? selectedTagId : null;
     setSelectedTagId(nextTagId);
+    const generation = ++refreshGeneration.current;
     const nextPapers = await listLibraryPapers({
       categoryId: selectedCategoryId,
       tagId: nextTagId,
-      search: searchQuery,
+      search: searchQuery, identifierMode,
       sortBy: paperSort.sortBy,
       sortDirection: paperSort.sortDirection,
-      limit: 500,
+      allMatches: true,
     });
+    if (generation !== refreshGeneration.current || latestQuery.current !== searchKey) return;
+    setResultsQuery(searchKey);
     setPapers(nextPapers);
+    if (peek?.id === updatedPaper.id) {
+      setPeek(current => current?.id === updatedPaper.id ? updatedPaper : current);
+      setSelectedPaperId(current => resolveSelectedPaperId(current, nextPapers));
+      return;
+    }
     setSelectedPaperId(
       nextPapers.some((paper) => paper.id === updatedPaper.id)
         ? updatedPaper.id
@@ -2302,6 +2396,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
 
     try {
       await deleteLibraryPaper({ paperId: paper.id, deleteFiles });
+      forgetRemovedRecords([paper.id]);
       await refreshAll();
       setStatusMessage(
         deleteFiles
@@ -2663,7 +2758,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               categoryId: category.id,
               sortBy: paperSort.sortBy,
               sortDirection: paperSort.sortDirection,
-              limit: 5000,
+              allMatches: true,
             });
         if (categoryPapers.length === 0) {
           setStatusMessage(l('该分类暂无文献', 'No papers in this category'));
@@ -2696,8 +2791,9 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
       setQuickAddError('');
       try {
         const res = await quickAddLibraryIdentifier({ input, categoryId });
-        setQuickAddOpen(false);
+        setQuickAddSeed(null);
         await refreshAll();
+        if (quickAddSeed) setSearchQuery(current => current.trim() === quickAddSeed ? '' : current);
         if (res.paper?.id) {
           setSelectedPaperId(res.paper.id);
         }
@@ -2716,7 +2812,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         setQuickAddBusy(false);
       }
     },
-    [demoMode, l, refreshAll, showDemoLockedMessage],
+    [demoMode, l, quickAddSeed, refreshAll, showDemoLockedMessage],
   );
 
   const handleBatchFavorite = async (paperIds: string[]) => {
@@ -2797,11 +2893,23 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
     setDialogBusy(true);
     setError('');
     try {
-      await Promise.all(paperIds.map((paperId) => deleteLibraryPaper({ paperId, deleteFiles: false })));
-      await refreshAll();
-      setSelectedPaperIds([]);
-      setStatusMessage(l(`已移除 ${paperIds.length} 篇文献记录`, `Removed ${paperIds.length} paper records`));
+      const outcomes = await Promise.allSettled(paperIds.map(paperId => deleteLibraryPaper({ paperId, deleteFiles: false })));
+      const removed = paperIds.filter((_, index) => outcomes[index].status === 'fulfilled');
+      const failed = paperIds.filter((_, index) => outcomes[index].status === 'rejected');
+      forgetRemovedRecords(removed);
+      setSelectedPaperIds(failed);
       setConfirmDialog(null);
+      await refreshAll();
+      if (failed.length) {
+        const error = outcomes.find(outcome => outcome.status === 'rejected');
+        const reason = error?.status === 'rejected' && error.reason instanceof Error ? ' · ' + error.reason.message : '';
+        const message = l('已移除 ' + removed.length + ' 篇，' + failed.length + ' 篇未移除',
+          removed.length + ' removed, ' + failed.length + ' failed') + reason;
+        setError(message);
+        setStatusMessage(message);
+      } else {
+        setStatusMessage(l(`已移除 ${paperIds.length} 篇文献记录`, `Removed ${paperIds.length} paper records`));
+      }
     } catch (nextError) {
       const message = nextError instanceof Error ? nextError.message : l('批量删除失败', 'Batch delete failed');
       setError(message);
@@ -2813,13 +2921,13 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
   };
 
   const handleResolveVenues = async () => {
-    if (demoMode || resolvingVenues || bulkMetadataWorking) {
+    if (demoMode || resolvingVenues || bulkMetadataWorking || !pageIds.length) {
       return;
     }
     setResolvingVenues(true);
     setError('');
     try {
-      const targetIds = papers.map((paper) => paper.id);
+      const targetIds = pageIds;
       const result = await resolveLibraryVenues({ paperIds: targetIds });
       setReviewPaperIds((prev) => updateReviewQueue(prev, result));
       const latest = result.updated ? await refreshAll() : papers;
@@ -2908,6 +3016,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
     try {
       for (const extra of duplicateExtraPapers) {
         await deleteLibraryPaper({ paperId: extra.id, deleteFiles: false });
+        forgetRemovedRecords([extra.id]);
       }
       await refreshAll();
       setSelectedPaperIds([]);
@@ -2925,7 +3034,45 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
       setPaperSaving(false);
     }
   }, [demoMode, duplicateExtraPapers, l, refreshAll, showDemoLockedMessage]);
-  const selectedPaperPath = selectedPaper ? paperPdfPath(selectedPaper, libraryStorageDir) : null;
+  const chooseAttachment = async (paper: LiteraturePaper) => {
+    try {
+      const file = await selectLocalPdfSource();
+      if (file?.kind === 'local-path') {
+        setError('');
+        setAttachment({ paper, path: file.path });
+      }
+    } catch {
+      setError(l('无法选择 PDF，请重试。', 'Could not select a PDF. Please try again.'));
+    }
+  };
+
+  const closePeek = () => setPeek(null);
+  const renderDetails = (target: LiteraturePaper | null, onClose?: () => void) => (
+    <LiteraturePaperDetails
+      onReviewMetadata={demoMode ? undefined : setMetadataDialog}
+      needsMetadataReview={Boolean(target && reviewPaperIds.has(target.id))}
+      quickNotes={quickNotes}
+      resume={target ? resumes.get(target.id) : undefined}
+      hasLocalPdf={Boolean(target && paperPdfPath(target, libraryStorageDir))}
+      onAttachPdf={demoMode ? undefined : chooseAttachment}
+      onOpenDiscussion={onOpenDiscussion && ((paper, link) => { closePeek(); onOpenDiscussion(paper, link); })}
+      selectedPaper={target}
+      allTags={tags}
+      categories={categories}
+      customColumns={customColumns}
+      paperStatus={target ? paperStatuses[target.id] ?? null : null}
+      titleDisplayMode={titleDisplayMode}
+      onTranslateTitle={demoMode ? undefined : onTranslateTitle}
+      saving={paperSaving}
+      onOpenPaper={(paper, page) => { closePeek(); onOpenPaper(paper, page); }}
+      onClose={onClose}
+      onSavePaper={(request) => void handleSavePaper(request)}
+      actionState={target ? paperActionStates[target.id] ?? null : null}
+      onRunMineruParse={onRunMineruParse}
+      onTranslatePaper={onTranslatePaper}
+      onGenerateSummary={onGenerateSummary}
+    />
+  );
 
   return (
     <div
@@ -2986,9 +3133,24 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
 
         <div data-tour="paper-list" className="h-full min-h-0 min-w-0 flex-1 overflow-hidden">
           <LiteraturePaperList
+            libraryStorageDir={libraryStorageDir}
             reviewPaperIds={reviewPaperIds}
             onFilteredSelection={setSelectedPaperId}
+            locate={locate}
+            onLocated={found => {
+              if (!found) setPeek(locate);
+              else if (isWideLayout) setDetailsPanelOpen(true);
+              else setDetailsDrawerOpen(true);
+              setLocate(null);
+            }}
+            onPageIds={reportPage}
             onReviewMetadata={demoMode ? undefined : setMetadataDialog}
+            scope={selectedCategory?.systemKey ?? (selectedCategory ? 'folder' : 'all')}
+            onShowLibrary={() => {
+              setSelectedCategoryId(categories.find(category => category.systemKey === 'all')?.id ?? null);
+              setSelectedTagId(null);
+              setError('');
+            }}
             collectionName={selectedTagId ? tags.find(tag => tag.id === selectedTagId)?.name :
               selectedCategory ? categoryDisplayName(selectedCategory, locale) : undefined}
             resumes={resumes}
@@ -3008,13 +3170,21 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             selectedPaper={selectedPaper}
             selectedPaperIds={selectedPaperIds}
             searchQuery={searchInput}
+            searchPending={!searchFailure && searchKey !== resultsQuery}
+            searchFailure={searchFailure || undefined}
+            onRetrySearch={() => setSearchRetry(value => value + 1)}
+            identifier={lookup ? {
+              kind: lookup.kind,
+              body: identifierMode === 'body',
+              onChange: body => setMentionQuery(body ? searchQuery : ''),
+            } : undefined}
             fulltextSnippets={fulltextSnippets}
             searchInputRef={searchInputRef}
             titleDisplayMode={titleDisplayMode}
             sortBy={paperSort.sortBy}
             sortDirection={paperSort.sortDirection}
             error={error}
-            onSearchQueryChange={setSearchQuery}
+            onSearchQueryChange={value => { setMentionQuery(''); setSearchQuery(value); }}
             onHeySubmit={(query) => {
               setHeyModalState({ open: true, query });
             }}
@@ -3039,7 +3209,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
                 ? undefined
                 : () => {
                     setQuickAddError('');
-                    setQuickAddOpen(true);
+                    setQuickAddSeed(parseQuickAddIdentifier(searchQuery) ? searchQuery.trim() : '');
                   }
             }
             onRefresh={() => {
@@ -3063,7 +3233,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             onBatchExportBibtex={(ids) => handleExportBibtex(ids)}
             onBatchTranslate={onTranslatePaper ? handleBatchTranslate : undefined}
             onBatchDelete={(ids) => void handleBatchDelete(ids)}
-            onOpenPaper={onOpenPaper}
+            onOpenPaper={(paper, page) => paperPdfPath(paper, libraryStorageDir) ? onOpenPaper(paper, page) : setLocate(paper)}
             onPaperDragStart={handlePaperDragStart}
             onPaperReorder={(draggedPaperId, targetPaperId, placement) =>
               void handlePaperReorder(draggedPaperId, targetPaperId, placement)
@@ -3116,28 +3286,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             }}
           >
             <div className="h-full min-h-0" style={{ width: effectiveDetailsWidth }}>
-              <LiteraturePaperDetails
-                onReviewMetadata={demoMode ? undefined : setMetadataDialog}
-                needsMetadataReview={Boolean(selectedPaper && reviewPaperIds.has(selectedPaper.id))}
-                quickNotes={quickNotes}
-                resume={selectedResume}
-                hasLocalPdf={Boolean(selectedPaperPath)}
-                onOpenDiscussion={onOpenDiscussion}
-                selectedPaper={selectedPaper}
-                allTags={tags}
-                categories={categories}
-                customColumns={customColumns}
-                paperStatus={selectedPaper ? paperStatuses[selectedPaper.id] ?? null : null}
-                titleDisplayMode={titleDisplayMode}
-                onTranslateTitle={demoMode ? undefined : onTranslateTitle}
-                saving={paperSaving}
-                onOpenPaper={onOpenPaper}
-                onSavePaper={(request) => void handleSavePaper(request)}
-                actionState={selectedPaper ? paperActionStates[selectedPaper.id] ?? null : null}
-                onRunMineruParse={onRunMineruParse}
-                onTranslatePaper={onTranslatePaper}
-                onGenerateSummary={onGenerateSummary}
-              />
+              {renderDetails(selectedPaper)}
             </div>
           </div>
         ) : null}
@@ -3267,29 +3416,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             className="h-full w-[min(360px,92%)] overflow-hidden rounded-[var(--pq-radius-lg)] shadow-[var(--pq-shadow-dialog)]"
             onClick={(event) => event.stopPropagation()}
           >
-            <LiteraturePaperDetails
-              onReviewMetadata={demoMode ? undefined : setMetadataDialog}
-              needsMetadataReview={Boolean(selectedPaper && reviewPaperIds.has(selectedPaper.id))}
-              quickNotes={quickNotes}
-              resume={selectedResume}
-              hasLocalPdf={Boolean(selectedPaperPath)}
-              onOpenDiscussion={onOpenDiscussion}
-              selectedPaper={selectedPaper}
-              allTags={tags}
-              categories={categories}
-              customColumns={customColumns}
-              paperStatus={selectedPaper ? paperStatuses[selectedPaper.id] ?? null : null}
-              titleDisplayMode={titleDisplayMode}
-              onTranslateTitle={demoMode ? undefined : onTranslateTitle}
-              saving={paperSaving}
-              onOpenPaper={onOpenPaper}
-              onSavePaper={(request) => void handleSavePaper(request)}
-              actionState={selectedPaper ? paperActionStates[selectedPaper.id] ?? null : null}
-              onRunMineruParse={onRunMineruParse}
-              onTranslatePaper={onTranslatePaper}
-              onGenerateSummary={onGenerateSummary}
-              onClose={() => setDetailsDrawerOpen(false)}
-            />
+            {renderDetails(selectedPaper, () => setDetailsDrawerOpen(false))}
           </div>
         </div>
       ) : null}
@@ -3334,6 +3461,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               };
               return (
                 <>
+                  {!demoMode && <EnqueueSelection ids={targetIds} onDone={() => setPaperContextMenu(null)} />}
                   <div className="px-2 pt-1.5 pb-0.5 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                     Buddy
                   </div>
@@ -3508,25 +3636,44 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         </FloatingMenuSurface>
       ) : null}
 
+      {attachment && (
+        <AttachPdfDialog paper={attachment.paper} initialPath={attachment.path}
+          onClose={() => setAttachment(null)}
+          onLocate={existing => {
+            setAttachment(null);
+            closePeek();
+            setLocate(existing);
+          }}
+          onSaved={updated => {
+            setAttachment(null);
+            setPapers(current => current.map(paper => paper.id === updated.id ? updated : paper));
+            setPeek(current => current?.id === updated.id ? updated : current);
+            setStatusMessage(l('PDF 已关联，可以打开阅读了。', 'PDF attached. You can open it now.'));
+          }}
+        />
+      )}
+
       {metadataDialog && (
         <MetadataReviewDialog key={metadataDialog.id} paper={metadataDialog}
           onClose={() => setMetadataDialog(null)} onSave={saveReviewedMetadata} />
       )}
 
-      <QuickAddIdentifierDialog
-        open={quickAddOpen}
-        categories={categories}
-        defaultCategoryId={selectedCategoryId}
-        busy={quickAddBusy}
-        error={quickAddError}
-        onSubmit={(payload) => void handleQuickAddSubmit(payload)}
-        onClose={() => {
-          if (!quickAddBusy) {
-            setQuickAddOpen(false);
-            setQuickAddError('');
-          }
-        }}
-      />
+      {quickAddSeed !== null && (
+        <QuickAddIdentifierDialog
+          initialInput={quickAddSeed}
+          categories={categories}
+          defaultCategoryId={selectedCategoryId}
+          busy={quickAddBusy}
+          error={quickAddError}
+          onSubmit={payload => void handleQuickAddSubmit(payload)}
+          onClose={() => {
+            if (!quickAddBusy) {
+              setQuickAddSeed(null);
+              setQuickAddError('');
+            }
+          }}
+        />
+      )}
 
       <ImportConfirmationDialog
         open={importDialogOpen}
@@ -3607,24 +3754,22 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         initialQuery={heyModalState.query}
         libraryStorageDir={libraryStorageDir}
         onClose={() => setHeyModalState((current) => ({ ...current, open: false }))}
-        onLocatePaper={(paper) => {
-          if (!papers.some((p) => p.id === paper.id)) {
-            setSelectedCategoryId(null);
-            setSelectedTagId(null);
-          }
-          setSelectedPaperId(paper.id);
-          if (isWideLayout) {
-            setDetailsPanelOpen(true);
-          } else {
-            setDetailsDrawerOpen(true);
-          }
-          window.setTimeout(() => {
-            const row = document.querySelector<HTMLElement>(`[data-paper-row-id="${paper.id}"]`);
-            row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          }, 180);
-        }}
+        onLocatePaper={setLocate}
         onOpenPaper={onOpenPaper}
       />
+
+      {peek && (
+        <LocalDialog className="rx-paper-peek" label={l('查看筛选外的文献', 'Paper outside this view')} onDismiss={closePeek}>
+          <header>
+            <span>{l('这篇不在当前列表中', 'Outside this view')}</span>
+            <button type="button" data-dialog-focus onClick={closePeek}>
+              {l('返回原列表', 'Back to list')}<X size={15} />
+            </button>
+          </header>
+          <div className="min-h-0 flex-1">{renderDetails(peek)}</div>
+          {error && <p role="alert" className="px-3 py-2 text-pq-sm text-[var(--pq-error)]">{error}</p>}
+        </LocalDialog>
+      )}
 
       <LibraryConfirmDialog
         open={dedupConfirmOpen}

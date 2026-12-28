@@ -709,10 +709,24 @@ select.pq-input {
 }
 
 .pq-reader-assistant .pq-chat-workspace p,
-.pq-reader-assistant .pq-chat-workspace li,
-.pq-reader-assistant .pq-chat-workspace td,
-.pq-reader-assistant .pq-chat-workspace th {
+.pq-reader-assistant .pq-chat-workspace li {
   overflow-wrap: anywhere;
+}
+
+.pq-markdown-table :is(td, th),
+.pq-markdown-table :is(td, th) p {
+  word-break: normal;
+  overflow-wrap: normal;
+  hyphens: none;
+}
+
+.pq-markdown-table table {
+  min-width: min-content;
+  font-variant-numeric: tabular-nums;
+}
+
+.pq-reader-assistant .pq-markdown-table :is(td, th) {
+  padding-inline: .45rem;
 }
 
 .pq-paper-list-container {
@@ -2434,4 +2448,39 @@ html[data-ui-style='forest'] .pq-titlebar,
 html[data-ui-style='nord'] .pq-titlebar,
 html[data-ui-style='plum'] .pq-titlebar {
   background: var(--pq-sidebar);
+}
+
+/* The frameless title bar is 40 physical CSS pixels even when document
+   typography is enlarged. Reserve room for native window controls and tabs. */
+.pq-titlebar { padding-inline-end: 0; }
+.pq-titlebar .pq-app-topnav-item { gap: 6px; padding-inline: 10px; }
+.pq-titlebar-actions { gap: 4px; }
+.pq-titlebar-actions > .pq-icon-button { width: 28px; height: 28px; }
+.pq-titlebar-actions > .rx-appearance-button { width: 34px; }
+.pq-titlebar .pq-titlebar-actions > .rx-clock-button { width: auto; font-size: clamp(12px, .77rem, 14px); }
+.pq-titlebar-actions .pq-window-actions { margin-left: 4px; }
+.pq-window-actions button { width: 36px; }
+.pq-window-actions svg { width: 15px; height: 15px; }
+.pq-titlebar .pq-background-status { padding-inline: 7px; font-size: 12px; max-height: 28px; }
+@media (max-width: 1070px) {
+  .pq-titlebar .pq-background-status { display: none; }
+}
+@media (max-width: 840px) {
+  .pq-titlebar .pq-app-topnav-item > span { display: none; }
+  .pq-titlebar .pq-app-topnav-item > svg { width: 16px; height: 16px; }
+  .pq-titlebar .pq-top-workspaces { gap: 1px; }
+  .pq-titlebar .pq-app-topnav-item { padding-inline: 8px; }
+  .pq-titlebar-actions { gap: 2px; }
+  .pq-titlebar-actions [data-tour="open-pdf"] { display: none; }
+  .pq-titlebar .rx-clock-button[data-status="done"] { max-width: 100px; }
+  .pq-titlebar .rx-clock-button[data-status="done"] span { overflow: hidden; text-overflow: ellipsis; }
+}
+
+[data-tab-track] [data-active-tab] { font-size: clamp(12px, .8125rem, 15px); }
+@media (max-width: 940px) {
+  [data-tab-track] [data-active-tab] { max-width: 158px; gap: 5px; padding: 0 6px; }
+}
+@media (max-width: 710px) {
+  [data-tab-track] [data-active-tab] { max-width: 104px; }
+  [data-tab-track] [data-active-tab] > span:has(svg) { display: none; }
 }

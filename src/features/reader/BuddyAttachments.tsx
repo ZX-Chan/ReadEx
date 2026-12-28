@@ -36,7 +36,7 @@ export function BuddyAttachments({ items, onRemove }: {
                       <ZoomIn size={14} />
                     </span>
                   : <Icon size={13} className="shrink-0 text-[var(--pq-accent)]" />}
-                <span className="max-w-[65%] truncate font-medium">{item.name}</span>
+                <span className="max-w-[65%] shrink-0 truncate font-medium">{item.name}</span>
                 <small className="min-w-0 truncate text-pq-xs text-[var(--pq-text-muted)]">{caption}</small>
               </button>
               <button type="button" className="pq-attachment-remove" onClick={() => onRemove(item.id)}

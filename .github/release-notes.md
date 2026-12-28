@@ -1,25 +1,19 @@
 # ReadEx v{{VERSION}}
 
-## 会议分级与元数据
+## 本次更新
 
-- 按 CCF 第七版正式目录复核 677 个会议和期刊条目。修复 ACL 长文、带卷号的 NeurIPS 漏标，区分 Findings、短文及其他分轨。两个 FSE 按完整会名或登记期号分别显示。
-- 会议可同时查看 CCF 和 ICORE 等级，期刊可查看挪威科研出版渠道等级。支持按等级筛选，在论文详情查看收录依据。
-- 支持粘贴 ACL Anthology 论文链接。查询时核对 DOI、标题、作者、年份和卷期。多个来源有分歧时可逐项比较，冲突字段不会自动写入。
-
-## 阅读与 Buddy
-
-- 提问前可以预览将发送的内容，固定当前段落、选择章节或比较两处原文。滚动阅读和预览上下文不调用模型。
-- 从回答跳到引文，查看原文后再返回。PDF 支持预览图表、参考文献和局部截图提问，笔记可保留原文位置。
-- 文库按一次 `/`，输入 `hey` 后回车即可搜索。优化本地 Codex 与 agy 的启动及流式响应。更新中英文使用说明。
+- **书架与阅读清单**。在列表和书架之间切换，用风景或论文图表做书衣，点页码回原图。用「稍后读」、带页码的便签和回想卡接续阅读，还能在卡册中搜索和编辑摘录明信片。
+- **主题与专注**。八幅昼夜风景支持自选每日轮换，也可从纯色恢复原有搭配。四位陪读伙伴可自定义昵称，专注钟可配合本机合成的环境声使用。
+- **PDF 精读与批注**。沉浸阅读、阅读尺、可固定的图表对照窗和「本文缩写」帮助定位原文。高亮笔可命名、按色筛选，批注可换色、写短注和撤销删除。高亮和下划线可写进另存的 PDF 副本。
+- **文库与启动**。可为已有题录关联 PDF，按 DOI、arXiv 或 ACL Anthology 编号区分题录匹配和正文提及。文库按需加载 PDF 阅读器和笔记编辑器，阅读器与本地索引可复用已经打开的 PDF。
 
 **Windows x64** 用户在 Assets 下载 `.exe` 或 `.msi` 安装包，任选一种即可。文件校验值见 `SHA256SUMS.txt`。
 
 ## What’s new
 
-- Checked 677 venues against the official seventh CCF directory. Fixed missing grades for ACL long papers and numbered NeurIPS proceedings. Separate tracks and the two FSE conferences retain distinct identities.
-- Filter by CCF, ICORE or Norwegian Register level. Add papers using ACL Anthology links. Inspect venue evidence and compare conflicting metadata before saving individual fields.
-- Preview the context Buddy will receive, pin a passage, select sections or compare two excerpts. Reading and previewing context use no model calls.
-- Follow citations back to the PDF and return to the answer. Preview figures and references, ask about a cropped region and keep source locations in notes.
-- Press `/` once, type `hey` and press Enter to search the library. This version also improves local Codex and agy responses and updates both reading guides.
+- **Shelf and reading list.** Switch between list and shelf views, use a scene or a paper figure as a cover, and jump directly to the figure's page. Pick up where you left off with Read Later, page-linked notes, recall cards, and a searchable album for excerpt postcards.
+- **Themes and focus.** Rotate through a selection of eight scenes, pair day and night scenes, or restore your setup after switching to solid colors. Name one of four reading companions and start a focus timer with optional locally generated ambience.
+- **Close reading and annotations.** Use immersive mode, a reading guide, pinned figures, and a paper's abbreviation index. Name and filter highlights by color, edit annotations, undo deletions, and save highlights and underlines into a separate PDF copy.
+- **Library and startup.** Attach a PDF to an existing record, and use DOI, arXiv, or ACL Anthology identifiers to distinguish record matches from mentions in indexed PDFs. The app loads the reader and note editor on demand and can reuse the open PDF for local indexing.
 
 **Windows x64** · Choose either the `.exe` or `.msi` installer in Assets. Verify your download against `SHA256SUMS.txt`.

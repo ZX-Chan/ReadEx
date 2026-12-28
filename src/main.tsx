@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './app/App';
 import './app/index.css';
+import './features/appearance/sceneThemes.css';
 
 // Initialize theme and appearance before first paint to prevent flash
 import { useThemeStore } from './stores/useThemeStore';

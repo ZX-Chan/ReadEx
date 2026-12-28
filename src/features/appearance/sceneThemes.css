@@ -1,0 +1,124 @@
+/* The original six plain palettes remain intact, including the user's last
+   selection. Scene tokens only take precedence while a panorama is active. */
+/* Keep this in CSS so Vite can apply the same color-scheme transform
+   to light-dark() values and independently lit previews. */
+[data-landscape-mode="light"] { color-scheme: light; }
+[data-landscape-mode="dark"] { color-scheme: dark; }
+html[data-scene="pine"], :is(.rx-window-sheet, .rx-card-ink, .rx-album-grid article)[data-window-scene="pine"] {
+  --rx-scene-tint: #edf5e5;
+  --rx-paper: light-dark(#fffef9, #142422);
+  --rx-sidebar: light-dark(#eff3eb, #10201e);
+  --rx-banner: light-dark(#e8f0df, #142e34);
+  --rx-ink: light-dark(#1b302b, #e3eee5);
+  --rx-accent: light-dark(#146356, #81d2b6);
+  --rx-detail: light-dark(#a74e25, #f4ae77);
+}
+html[data-scene="coast"], :is(.rx-window-sheet, .rx-card-ink, .rx-album-grid article)[data-window-scene="coast"] {
+  --rx-scene-tint: #e1f4fa;
+  --rx-paper: light-dark(#fffefa, #112335);
+  --rx-sidebar: light-dark(#eaf3f5, #0b1c2c);
+  --rx-banner: light-dark(#e0f2f5, #172d48);
+  --rx-ink: light-dark(#192f43, #e3f3f6);
+  --rx-accent: light-dark(#086583, #73cae4);
+  --rx-detail: light-dark(#ae4332, #ff987e);
+}
+html[data-scene="sakura"], :is(.rx-window-sheet, .rx-card-ink, .rx-album-grid article)[data-window-scene="sakura"] {
+  --rx-scene-tint: #fff0ef;
+  --rx-paper: light-dark(#fffcfa, #281e2b);
+  --rx-sidebar: light-dark(#fbefee, #201926);
+  --rx-banner: light-dark(#fce4e3, #39253b);
+  --rx-ink: light-dark(#3e2430, #f8e9ef);
+  --rx-accent: light-dark(#9f3753, #f5a7be);
+  --rx-detail: light-dark(#166866, #83d5ce);
+}
+html[data-scene="orbit"], :is(.rx-window-sheet, .rx-card-ink, .rx-album-grid article)[data-window-scene="orbit"] {
+  --rx-scene-tint: #f1eefc;
+  --rx-paper: light-dark(#fdfcff, #1c1b32);
+  --rx-sidebar: light-dark(#f0eef9, #141429);
+  --rx-banner: light-dark(#ede8fd, #262043);
+  --rx-ink: light-dark(#282348, #efebff);
+  --rx-accent: light-dark(#5d44a9, #bdabff);
+  --rx-detail: light-dark(#a0492a, #ffc175);
+}
+html[data-scene="rain"], :is(.rx-window-sheet, .rx-card-ink, .rx-album-grid article)[data-window-scene="rain"] {
+  --rx-scene-tint: #fff2d9;
+  --rx-paper: light-dark(#fffcf3, #28201e);
+  --rx-sidebar: light-dark(#f6ecdc, #211a19);
+  --rx-banner: light-dark(#f7e5c8, #362728);
+  --rx-ink: light-dark(#392a22, #f8ecda);
+  --rx-accent: light-dark(#923d22, #f0ad78);
+  --rx-detail: light-dark(#276259, #81ccc2);
+}
+html[data-scene="snow"], :is(.rx-window-sheet, .rx-card-ink, .rx-album-grid article)[data-window-scene="snow"] {
+  --rx-scene-tint: #edf3fd;
+  --rx-paper: light-dark(#fcfdff, #172337);
+  --rx-sidebar: light-dark(#ebf0f8, #111c30);
+  --rx-banner: light-dark(#e4efff, #182e4d);
+  --rx-ink: light-dark(#212f47, #e7efff);
+  --rx-accent: light-dark(#365796, #9cc7fa);
+  --rx-detail: light-dark(#ae373b, #ff9794);
+}
+html[data-scene="whale"], :is(.rx-window-sheet, .rx-card-ink, .rx-album-grid article)[data-window-scene="whale"] {
+  --rx-scene-tint: #dff6f1;
+  --rx-paper: light-dark(#fbfffc, #0f2633);
+  --rx-sidebar: light-dark(#e1f3f1, #0c1e2c);
+  --rx-banner: light-dark(#d1f1ec, #10354b);
+  --rx-ink: light-dark(#143344, #dcf6f7);
+  --rx-accent: light-dark(#00626a, #65e6d4);
+  --rx-detail: light-dark(#a33927, #ffc072);
+}
+html[data-scene="cloud"], :is(.rx-window-sheet, .rx-card-ink, .rx-album-grid article)[data-window-scene="cloud"] {
+  --rx-scene-tint: #fff1df;
+  --rx-paper: light-dark(#fffbf5, #23233b);
+  --rx-sidebar: light-dark(#fcf0e3, #1b1d35);
+  --rx-banner: light-dark(#ffe7c7, #373057);
+  --rx-ink: light-dark(#432531, #fff1e1);
+  --rx-accent: light-dark(#a52f22, #ffae84);
+  --rx-detail: light-dark(#51558f, #bbcbff);
+}
+:root[data-scene]:not([data-scene="classic"]) {
+  --pq-bg-primary: var(--rx-sidebar);
+  --pq-bg-secondary: color-mix(in srgb, var(--rx-paper) 40%, var(--rx-sidebar));
+  --pq-bg-tertiary: color-mix(in srgb, var(--rx-ink) 5%, var(--rx-sidebar));
+  --pq-sidebar: var(--rx-sidebar);
+  --pq-surface-1: var(--rx-paper);
+  --pq-surface-2: color-mix(in srgb, var(--rx-ink) 3%, var(--rx-paper));
+  --pq-surface-3: color-mix(in srgb, var(--rx-ink) 8%, var(--rx-paper));
+  --pq-surface-elevated: color-mix(in srgb, white 4%, var(--rx-paper));
+  --pq-hover: color-mix(in srgb, var(--rx-accent) 7%, transparent);
+  --pq-active: color-mix(in srgb, var(--rx-accent) 12%, transparent);
+  --pq-border: color-mix(in srgb, var(--rx-ink) 14%, transparent);
+  --pq-border-soft: color-mix(in srgb, var(--rx-ink) 6%, transparent);
+  --pq-border-subtle: color-mix(in srgb, var(--rx-ink) 9%, transparent);
+  --pq-border-strong: color-mix(in srgb, var(--rx-ink) 23%, transparent);
+  --pq-text: var(--rx-ink);
+  --pq-text-muted: color-mix(in srgb, var(--rx-ink) 80%, var(--rx-paper));
+  --pq-text-faint: color-mix(in srgb, var(--rx-ink) 72%, var(--rx-paper));
+  --pq-text-quaternary: color-mix(in srgb, var(--rx-ink) 26%, var(--rx-paper));
+  --pq-accent: var(--rx-accent);
+  --pq-accent-hover: color-mix(in srgb, var(--rx-accent) 82%, var(--rx-ink));
+  --pq-accent-strong: color-mix(in srgb, var(--rx-accent) 63%, var(--rx-ink));
+  --pq-accent-light: color-mix(in srgb, var(--rx-accent) 72%, white);
+  --pq-accent-soft: color-mix(in srgb, var(--rx-accent) 10%, transparent);
+  --pq-accent-bg: var(--pq-accent-soft);
+  --pq-accent-bg-hover: color-mix(in srgb, var(--rx-accent) 16%, transparent);
+  --pq-accent-border: color-mix(in srgb, var(--rx-accent) 30%, transparent);
+  --pq-accent-border-strong: color-mix(in srgb, var(--rx-accent) 72%, transparent);
+  --pq-accent-ring: color-mix(in srgb, var(--rx-accent) 20%, transparent);
+  --pq-accent-text: light-dark(#fff, #101826);
+  --pq-accent-button-bg: var(--rx-accent);
+  --pq-accent-button-bg-hover: var(--pq-accent-hover);
+  --pq-accent-button-text: var(--pq-accent-text);
+  --pq-focus-ring: var(--pq-accent-ring);
+  --pq-radius-sm: 6px;
+  --pq-radius-md: 9px;
+  --pq-radius-lg: 12px;
+}
+:root.dark[data-scene]:not([data-scene="classic"]) {
+  --pq-text-muted: color-mix(in srgb, var(--rx-ink) 76%, var(--rx-paper));
+  --pq-text-faint: color-mix(in srgb, var(--rx-ink) 63%, var(--rx-paper));
+  --pq-accent-border-strong: color-mix(in srgb, var(--rx-accent) 60%, transparent);
+}
+:root[data-scene]:not([data-scene="classic"]) .pq-titlebar {
+  background: color-mix(in srgb, var(--rx-paper) 40%, var(--rx-sidebar));
+}

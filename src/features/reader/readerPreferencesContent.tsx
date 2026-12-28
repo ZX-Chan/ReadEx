@@ -19,6 +19,7 @@ import {
 import clsx from 'clsx';
 
 import { useThemeStore } from '../../stores/useThemeStore';
+import { AppearancePanel } from '../appearance/AppearancePanel';
 import { Segmented, Switch } from '../../components/ui';
 import { loadPdfBinary, listSystemFonts } from '../../services/desktop';
 import {
@@ -366,7 +367,7 @@ function FulltextIndexPrefsGroup({ l }: { l: (zh: string, en: string) => string 
 
   const refreshCounts = async () => {
     const [papers, ids] = await Promise.all([
-      listLibraryPapers({ sortBy: 'manual', sortDirection: 'asc', limit: 5000 }),
+      listLibraryPapers({ sortBy: 'manual', sortDirection: 'asc', allMatches: true }),
       getIndexedLibraryPaperIds(),
     ]);
     const pdfPapers = papers.filter((paper) =>
@@ -1068,9 +1069,9 @@ export function ReaderPreferencesContent({
     onNativeLibrarySettingsChange({ [key]: value } as Partial<LibrarySettings>);
   };
 
-  const themeMode = useThemeStore((state) => state.mode);
-  const resolved = useThemeStore((state) => state.resolved);
-  const setThemeMode = useThemeStore((state) => state.setMode);
+  const resolved = useThemeStore(state => state.resolved);
+  const classic = useThemeStore(state => state.appearance.scene === 'classic');
+  const setAppearance = useThemeStore(state => state.setAppearance);
   const [confirmResetPromptOpen, setConfirmResetPromptOpen] = useState(false);
   const [fontSizeDraft, setFontSizeDraft] = useState(String(settings.uiFontSize));
   const [customOverviewLangOpen, setCustomOverviewLangOpen] = useState(false);
@@ -1132,11 +1133,12 @@ export function ReaderPreferencesContent({
     <div className="mx-auto max-w-3xl space-y-5">
       {activeSection === 'general' ? (
         <div className="space-y-5">
+          <AppearancePanel />
           <div>
             <div className="mb-2 text-pq-sm font-medium text-[var(--pq-text-muted)]">
-              {l('界面风格预设', 'Interface Preset')}
+              {l('纯色外观', 'Classic palettes')}
             </div>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="rx-plain-palettes">
               {([
                 {
                   id: 'current' as const,
@@ -1187,45 +1189,25 @@ export function ReaderPreferencesContent({
                   accent: resolved === 'dark' ? '#d4a054' : '#9c651c',
                 },
               ]).map((styleOpt) => {
-                const active = settings.uiStyle === styleOpt.id;
-                const lineTone = resolved === 'dark' ? 'bg-white/20' : 'bg-black/15';
-                const headingTone = resolved === 'dark' ? 'bg-white/25' : 'bg-black/20';
-                const faintTone = resolved === 'dark' ? 'bg-white/10' : 'bg-black/10';
+                const active = classic && settings.uiStyle === styleOpt.id;
                 return (
                   <button
                     key={styleOpt.id}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => onSettingChange('uiStyle', styleOpt.id)}
-                    className={clsx(
-                      'group flex flex-col overflow-hidden rounded-[var(--pq-radius-md)] border text-left transition-colors',
-                      active
-                        ? 'border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
-                        : 'border-[var(--pq-border)] bg-[var(--pq-surface-1)] hover:border-[var(--pq-border-strong)]',
-                    )}
+                    data-palette={styleOpt.id}
+                    title={styleOpt.desc}
+                    onClick={() => {
+                      setAppearance({ scene: 'classic', daily: false });
+                      onSettingChange('uiStyle', styleOpt.id);
+                    }}
                   >
-                    <div
-                      className="flex h-12 w-full border-b border-[var(--pq-border-subtle)] p-1.5"
-                      style={{ backgroundColor: styleOpt.shell }}
-                    >
-                      <div className="flex w-5 flex-col gap-1 pr-1">
-                        <span className="h-1.5 w-full rounded-[var(--pq-radius-sm)]" style={{ backgroundColor: styleOpt.accent }} />
-                        <span className={clsx('h-1 w-3 rounded-[var(--pq-radius-sm)]', lineTone)} />
-                        <span className={clsx('h-1 w-4 rounded-[var(--pq-radius-sm)]', lineTone)} />
-                      </div>
-                      <div
-                        className="flex-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] p-1"
-                        style={{ backgroundColor: styleOpt.canvas }}
-                      >
-                        <div className={clsx('h-1.5 w-8 rounded-[var(--pq-radius-sm)]', headingTone)} />
-                        <div className={clsx('mt-1 h-1 w-12 rounded-[var(--pq-radius-sm)]', faintTone)} />
-                        <div className="mt-1.5 h-2 w-6 rounded-[var(--pq-radius-sm)]" style={{ backgroundColor: styleOpt.accent }} />
-                      </div>
-                    </div>
-                    <div className="px-2.5 py-2">
-                      <div className="text-pq-sm font-medium text-[var(--pq-text)]">{styleOpt.title}</div>
-                      <div className="mt-0.5 text-pq-xs text-[var(--pq-text-faint)]">{styleOpt.desc}</div>
-                    </div>
+                    <i aria-hidden="true">
+                      <span style={{ backgroundColor: styleOpt.shell }} />
+                      <span style={{ backgroundColor: styleOpt.canvas }} />
+                      <span style={{ backgroundColor: styleOpt.accent }} />
+                    </i>
+                    {styleOpt.title}
                   </button>
                 );
               })}
@@ -1247,23 +1229,6 @@ export function ReaderPreferencesContent({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-theme-mode" className="text-pq-base font-medium text-[var(--pq-text)]">
-                {l('明暗模式', 'Theme')}
-              </label>
-              <select
-                id="pref-theme-mode"
-                value={themeMode}
-                onChange={(event) =>
-                  setThemeMode(event.target.value as 'light' | 'dark' | 'system')
-                }
-                className="pq-input h-8 w-44 px-2.5 text-pq-base"
-              >
-                <option value="system">{l('跟随系统', 'System')}</option>
-                <option value="light">{l('浅色', 'Light')}</option>
-                <option value="dark">{l('深色', 'Dark')}</option>
-              </select>
-            </div>
 
             <div className="flex items-center justify-between gap-6 py-3">
               <label htmlFor="pref-font-family" className="text-pq-base font-medium text-[var(--pq-text)]">

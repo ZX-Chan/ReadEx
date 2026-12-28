@@ -151,12 +151,13 @@ export function emitOpenStandalonePdf() {
 export interface OpenLibraryPaperEventDetail {
   paperId: string;
   splitMode?: boolean;
+  locate?: boolean;
 }
 
-export function emitOpenLibraryPaper(paperId: string, options?: { splitMode?: boolean }) {
+export function emitOpenLibraryPaper(paperId: string, options?: Omit<OpenLibraryPaperEventDetail, 'paperId'>) {
   window.dispatchEvent(
     new CustomEvent<OpenLibraryPaperEventDetail>(OPEN_LIBRARY_PAPER_EVENT, {
-      detail: { paperId, splitMode: options?.splitMode },
+      detail: { ...options, paperId },
     }),
   );
 }

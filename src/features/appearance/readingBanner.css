@@ -1,0 +1,139 @@
+.rx-library-scene {
+  height: clamp(120px, 15cqw, 170px);
+  flex-shrink: 0;
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  background: var(--rx-banner);
+  border-bottom: 1px solid var(--pq-border-soft);
+}
+.rx-library-art {
+  position: absolute;
+  cursor: zoom-in;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  aspect-ratio: 3;
+  max-width: 64%;
+  mask-image: linear-gradient(to right, transparent, #000 36%);
+  z-index: -1;
+}
+.rx-library-art:focus-visible { outline-offset: -4px; }
+.rx-banner-copy {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 5px;
+  padding-left: clamp(15px, 3cqw, 36px);
+  max-width: min(52%, calc(100% - 1.9 * clamp(120px, 15cqw, 170px)));
+}
+.rx-banner-date, .rx-pick, .rx-open-pick, .rx-open-pick > span,
+.rx-another, .rx-banner-size { display: flex; align-items: center; }
+.rx-banner-date {
+  gap: 7px;
+  color: var(--pq-text-muted);
+  font-size: .77rem;
+  letter-spacing: .04em;
+  line-height: 1.4;
+}
+.rx-banner-date svg { color: var(--rx-detail); }
+.rx-greeting {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+  font-family: Georgia, 'Source Han Serif SC', 'Noto Serif CJK SC', 'Songti SC', 'SimSun', serif;
+  font-size: clamp(23px, 3.2cqw, 32px);
+  font-weight: 650;
+  color: var(--pq-text);
+  line-height: 1.24;
+  letter-spacing: .035em;
+}
+.rx-pick {
+  width: 100%;
+  margin-top: 2px;
+  gap: 6px;
+  font-size: .81rem;
+}
+.rx-open-pick {
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 0;
+  color: var(--pq-accent);
+  border-radius: 4px;
+}
+.rx-open-pick > span {
+  gap: 5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.rx-open-pick > strong {
+  font-weight: 500;
+  color: var(--pq-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rx-open-pick:hover > strong { text-decoration: underline; text-underline-offset: 3px; }
+.rx-open-pick:hover, .rx-open-pick:hover > strong { color: var(--pq-accent-strong); }
+.rx-open-pick > svg { flex-shrink: 0; }
+.rx-another {
+  border-radius: 6px;
+  height: 26px;
+  width: 26px;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--pq-text-muted);
+}
+.rx-another:hover { background: var(--pq-active); color: var(--pq-accent); }
+.rx-banner-quiet { font-size: .81rem; color: var(--pq-text-muted); padding-top: 4px; }
+.rx-banner-size {
+  position: absolute;
+  right: 9px;
+  top: 9px;
+  justify-content: center;
+  height: 24px;
+  width: 24px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--rx-paper) 78%, transparent);
+  color: var(--pq-text);
+  opacity: .72;
+}
+.rx-library-scene:hover .rx-banner-size, .rx-banner-size:focus-visible { opacity: 1; }
+.rx-banner-size:hover { background: var(--pq-surface-1); }
+.rx-library-scene[data-compact="true"] { height: 43px; }
+.rx-library-scene[data-compact="true"] .rx-banner-copy { flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; max-width: calc(100% - 124px); }
+.rx-library-scene[data-compact="true"] .rx-pick { margin: 0; min-width: 0; }
+.rx-library-scene[data-compact="true"] .rx-greeting,
+.rx-library-scene[data-compact="true"] .rx-banner-quiet { display: none; }
+.rx-library-scene[data-compact="true"] .rx-banner-date { white-space: nowrap; }
+@media (max-height: 760px) {
+  .rx-library-scene { height: 105px; }
+  .rx-greeting { font-size: 23px; }
+  .rx-banner-copy { gap: 2px; }
+}
+@container pq-paper-list (max-width: 680px) {
+  .rx-library-scene { height: 113px; }
+  .rx-banner-copy { max-width: 52%; }
+  .rx-banner-date { letter-spacing: 0; }
+  .rx-greeting { font-size: 22px; }
+  .rx-pick, .rx-open-pick { gap: 5px; }
+  .rx-open-pick > svg { display: none; }
+  .rx-library-scene[data-compact="true"] .rx-banner-date { display: none; }
+}
+@container pq-paper-list (max-width: 480px) {
+  .rx-library-scene { height: 94px; }
+  .rx-library-art { max-width: 56%; }
+  .rx-banner-copy { padding-left: 12px; gap: 2px; }
+  .rx-banner-date, .rx-library-scene[data-compact="false"] .rx-open-pick strong { display: none; }
+  .rx-greeting { font-size: 19px; }
+}
+@media (max-height: 590px) {
+  .rx-library-scene { height: 68px; }
+  .rx-banner-date { display: none; }
+  .rx-greeting { font-size: 18px; }
+}

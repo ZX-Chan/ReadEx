@@ -1,7 +1,15 @@
 import clsx from 'clsx';
+import { usePageCommands } from '../../../components/pageCommands';
+import { ReadingBanner } from '../../appearance/ReadingBanner';
+import { EnqueueSelection } from '../../desk/ReadingDeskPanel';
+import { LibraryEmpty } from './LibraryEmpty';
+import { PaperCover, PaperLayout, PaperPager } from './PaperCover';
+import { PAGE_SIZE, paperPage, selectPaperPage } from '../paperShelf';
+import { usePaperWindow } from '../usePaperWindow';
 import { parseHeySearch } from '../heySearch';
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,11 +22,14 @@ import {
 import { createPortal } from 'react-dom';
 import {
   ArrowUpDown,
+  CornerDownLeft,
   BookmarkPlus,
   Check,
   ChevronDown,
   ExternalLink,
   FileDown,
+  LayoutGrid,
+  List,
   FilePlus2,
   FileText,
   Filter,
@@ -56,7 +67,7 @@ import { paperAuthors } from '../literatureUi';
 import type { LibraryFilterSnapshot } from '../../../utils/savedViews';
 import { openExternalUrl } from '../../../services/desktop';
 import { displayVenueName, lookupVenueRankings } from '../../../utils/venueRankings';
-import { lookupJournalRank } from '../../../utils/journalRank';
+import { canHaveJournalRank, lookupJournalRank } from '../../../utils/journalRank';
 import { useJournalRanks } from '../useJournalRanks';
 import { RankingFilter, VenueBadges } from './VenueBadges';
 import { buildTagHueMap, tagBadgeStyle } from '../../../utils/tagColors';
@@ -95,10 +106,16 @@ import type { PaperResume } from '../readingResume';
 export type TitleDisplayMode = 'original' | 'bilingual';
 
 interface LiteraturePaperListProps {
+  libraryStorageDir?: string;
   reviewPaperIds?: ReadonlySet<string>;
-  onFilteredSelection?: (id: string | null) => void;
+  onFilteredSelection: (id: string | null) => void;
+  locate: LiteraturePaper | null;
+  onLocated: (visible: boolean) => void;
+  onPageIds: (ids: string[]) => void;
   onReviewMetadata?: (paper: LiteraturePaper) => void;
   collectionName?: string;
+  scope: string;
+  onShowLibrary: () => void;
   resumes?: Map<string, PaperResume>;
   loading: boolean;
   working: boolean;
@@ -116,6 +133,10 @@ interface LiteraturePaperListProps {
   selectedPaper: LiteraturePaper | null;
   selectedPaperIds?: string[];
   searchQuery: string;
+  searchPending: boolean;
+  searchFailure?: string;
+  onRetrySearch: () => void;
+  identifier?: { kind: string; body: boolean; onChange: (body: boolean) => void };
   fulltextSnippets?: Record<string, string>;
   searchInputRef?: RefObject<HTMLInputElement>;
   sortBy: LiteraturePaperListSortBy;
@@ -148,7 +169,7 @@ interface LiteraturePaperListProps {
   onBatchExportBibtex?: (paperIds: string[]) => void;
   onBatchTranslate?: (paperIds: string[]) => void;
   onBatchDelete?: (paperIds: string[]) => void;
-  onOpenPaper: (paper: LiteraturePaper) => void;
+  onOpenPaper: (paper: LiteraturePaper, page?: number) => void;
   onPaperDragStart: (
     event: DragEvent<HTMLDivElement>,
     paper: LiteraturePaper,
@@ -172,6 +193,8 @@ interface SortOption {
   labelEn: string;
 }
 
+const LAYOUT_KEY = 'readex-library-layout-v1';
+
 const SORT_OPTIONS: SortOption[] = [
   { value: 'manual:asc', labelZh: '手动排序', labelEn: 'Manual Order' },
   { value: 'importedAt:desc', labelZh: '最近添加', labelEn: 'Recently Added' },
@@ -180,9 +203,15 @@ const SORT_OPTIONS: SortOption[] = [
 ];
 
 export default function LiteraturePaperList({
+  libraryStorageDir,
   collectionName,
+  scope,
+  onShowLibrary,
   reviewPaperIds: remoteReviewIds,
   onFilteredSelection,
+  locate,
+  onLocated,
+  onPageIds,
   onReviewMetadata,
   resumes,
   loading,
@@ -201,6 +230,10 @@ export default function LiteraturePaperList({
   selectedPaper,
   selectedPaperIds = [],
   searchQuery,
+  searchPending,
+  searchFailure,
+  onRetrySearch,
+  identifier,
   fulltextSnippets = {},
   searchInputRef,
   sortBy,
@@ -250,7 +283,36 @@ export default function LiteraturePaperList({
   };
   const locale = useAppLocale();
   const rootRef = useRef<HTMLElement | null>(null);
+  const [shelf, setShelf] = useState(() => {
+    try { return localStorage.getItem(LAYOUT_KEY) === 'shelf'; } catch { return false; }
+  });
+  const chooseLayout = (next: boolean) => {
+    if (next === shelf) return;
+    setShelf(next);
+    try { localStorage.setItem(LAYOUT_KEY, next ? 'shelf' : 'list'); } catch { /* Session only. */ }
+  };
+  usePageCommands(true, () => !rootRef.current?.getClientRects().length ? [] : [
+    { id: 'layout', title: shelf ? l('切换到列表', 'Show list') : l('切换到书架', 'Show shelf'),
+      subtitle: l('保留选中论文', 'Keep selection'), Icon: shelf ? List : LayoutGrid,
+      keywords: '书架 列表 封面 shelf covers layout list', run: () => chooseLayout(!shelf) },
+    { id: 'search', title: l('搜索文库', 'Search the library'), subtitle: '/',
+      keywords: '文库 查找 hey buddy 搜索 论文 元数据 DOI library search', Icon: Search,
+      run: () => requestAnimationFrame(() => {
+        searchInputRef?.current?.focus();
+        searchInputRef?.current?.select();
+      }) },
+  ]);
+  const lastLayout = useRef(shelf);
+  useLayoutEffect(() => {
+    if (lastLayout.current === shelf) return;
+    lastLayout.current = shelf;
+    // Align in the layout commit. A later animation frame can override
+    // a scrollbar jump the user has already made on the new shelf.
+    rootRef.current?.querySelector<HTMLElement>('[data-paper-row-id][aria-current=true]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [shelf]);
   const selectionAnchorIdRef = useRef<string | null>(null);
+  const [searchJump, setSearchJump] = useState<'first' | 'last' | null>(null);
   const [notePicker, setNotePicker] = useState<{ notes: Note[]; x: number; y: number } | null>(null);
   const tagMenuRef = useRef<HTMLDivElement | null>(null);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
@@ -416,9 +478,11 @@ export default function LiteraturePaperList({
       ),
     [INLINE_ONLY_COLS, customColumnByKey, orderedVisibleColumns],
   );
+  const reflowRows = !allowHorizontalScroll && orderedTableColumns.every(key =>
+    ['authors', 'venue', 'citations', 'year', 'tags'].includes(key),
+  );
   const showVenue = visibleColSet.has('venue');
   const showCcf = visibleColSet.has('ccf');
-  const journalIndex = useJournalRanks(showCcf && papers.length > 0);
   const showCitations = visibleColSet.has('citations');
   const showYear = visibleColSet.has('year');
   const showTags = visibleColSet.has('tags');
@@ -443,7 +507,7 @@ export default function LiteraturePaperList({
             : [
                 `minmax(0, ${Math.max(80, colWidths.title ?? 360)}fr)`,
                 ...orderedTableColumns.map(
-                  (col) => `minmax(0, ${Math.max(36, colWidths[col] ?? DEFAULT_COL_WIDTHS[col] ?? 120)}fr)`,
+                  (col) => `minmax(${col === 'year' || col === 'citations' ? '3.3rem' : '0'}, ${Math.max(36, colWidths[col] ?? DEFAULT_COL_WIDTHS[col] ?? 120)}fr)`,
                 ),
               ].join(' '),
         width: '100%',
@@ -516,7 +580,7 @@ export default function LiteraturePaperList({
     };
   }, [dragGhost]);
 
-  const manualSortingEnabled = sortBy === 'manual' && !selectedTagId;
+  const manualSortingEnabled = sortBy === 'manual' && !selectedTagId && !venueSortDirection && !citationSortDirection;
   const sortValue = `${sortBy}:${sortDirection}`;
   const selectedIdSet = useMemo(() => new Set(selectedPaperIds), [selectedPaperIds]);
   const multiSelectActive = selectedPaperIds.length > 0;
@@ -630,7 +694,7 @@ export default function LiteraturePaperList({
 
     const rect = row.getBoundingClientRect();
     const placement: 'before' | 'after' =
-      clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      (shelf ? clientX < rect.left + rect.width / 2 : clientY < rect.top + rect.height / 2) ? 'before' : 'after';
 
     return { paperId, placement };
   };
@@ -709,7 +773,7 @@ export default function LiteraturePaperList({
       return;
     }
 
-    event.preventDefault();
+    if (!shelf) event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     sortDragRef.current = {
@@ -770,6 +834,10 @@ export default function LiteraturePaperList({
     const categoryTarget = findCategoryDropTarget(event.clientX, event.clientY);
     const target = categoryTarget ? null : findPointerDropTarget(event.clientX, event.clientY);
 
+    if (dragState.active && shelf) {
+      setSuppressClickPaperId(dragState.paperId);
+      window.setTimeout(() => setSuppressClickPaperId(null), 0);
+    }
     if (dragState.active && categoryTarget) {
       onPaperDropOnCategory(dragState.paperId, categoryTarget.id);
     } else if (dragState.active && target && target.paperId !== dragState.paperId) {
@@ -860,6 +928,22 @@ export default function LiteraturePaperList({
     event: KeyboardEvent<HTMLDivElement>,
     paper: LiteraturePaper,
   ) => {
+    if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+    if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      const forward = event.key === 'PageDown' && paper.id === pageIds[pageIds.length - 1] && page.end < visiblePapers.length;
+      const back = event.key === 'PageUp' && paper.id === pageIds[0] && page.start > 0;
+      if (forward || back) {
+        event.preventDefault();
+        jumpToPaper(forward ? page.end : page.start - 1);
+        return;
+      }
+    }
+    if (event.key === 'Escape' && !multiSelectActive && searchQuery && searchInputRef?.current) {
+      event.preventDefault();
+      searchInputRef.current.focus();
+      searchInputRef.current.select();
+      return;
+    }
     if (event.key === 'Enter') {
       event.preventDefault();
       onOpenPaper(paper);
@@ -926,6 +1010,9 @@ export default function LiteraturePaperList({
   // a locally detectable conflict needs no refresh to enter the review list.
   const venueRanks = useMemo(() => new Map(papers.map(paper =>
     [paper.id, lookupVenueRankings(paper.publication, paper)] as const)), [papers]);
+  const needsJournals = useMemo(() => showCcf && papers.some(paper =>
+    canHaveJournalRank(paper.publication, venueRanks.get(paper.id)!)), [papers, showCcf, venueRanks]);
+  const journalIndex = useJournalRanks(needsJournals);
   const reviewPaperIds = useMemo(() => {
     const ids = new Set<string>();
     for (const [id, ranks] of venueRanks) {
@@ -1055,11 +1142,11 @@ export default function LiteraturePaperList({
   }, [ccfFilters, icoreFilters, journalFilters, journalIndex, onlyReview, reviewPaperIds, venueRanks, citationSortDirection, citationsByPaperId, customFilters, customValuesMap, filterableCustomCols, heatmapsByPaperId, onlyFavorite, onlyMissingVenue, onlyOverview, paperStatuses, papers, readFilters, resumes, showCcf, showCitations, showOverview, showReadStatus, showTags, showVenue, showYear, tagFilters, venueFilters, venueSortDirection, yearFrom, yearTo]);
 
   useEffect(() => {
-    if (loading || !onFilteredSelection) return;
+    if (loading || locate) return;
     if (selectedPaper && visiblePapers.some((paper) => paper.id === selectedPaper.id)) return;
     const nextId = visiblePapers[0]?.id ?? null;
     if (nextId !== (selectedPaper?.id ?? null)) onFilteredSelection(nextId);
-  }, [visiblePapers, selectedPaper, loading, onFilteredSelection]);
+  }, [visiblePapers, selectedPaper, loading, locate, onFilteredSelection]);
 
   useEffect(() => {
     if (!reviewPaperIds?.size) setOnlyReview(false);
@@ -1068,6 +1155,75 @@ export default function LiteraturePaperList({
   const unreadCount = useMemo(() => visiblePapers.filter(paper =>
     !paper.lastReadAt && !resumes?.has(paper.id) && !heatmapsByPaperId[paper.id]?.totalMs).length,
   [visiblePapers, resumes, heatmapsByPaperId]);
+
+  const page = paperPage(visiblePapers.length, visiblePapers.findIndex(p => p.id === selectedPaper?.id));
+  const pagePapers = useMemo(() => visiblePapers.slice(page.start, page.end),
+    [visiblePapers, page.start, page.end]);
+  const pageIds = useMemo(() => pagePapers.map(p => p.id), [pagePapers]);
+  const pageSelected = pageIds.filter(id => selectedIdSet.has(id)).length;
+  const allOnPage = pageSelected > 0 && pageSelected === pageIds.length;
+  const offPage = selectedIdSet.size - pageSelected;
+  const paperWindow = usePaperWindow(pagePapers, shelf, !loading && (shelf || !allowHorizontalScroll));
+  useEffect(() => {
+    onPageIds(loading || searchPending ? [] : pageIds);
+  }, [onPageIds, pageIds, loading, searchPending]);
+
+  const pageFocus = useRef<string>();
+  const jumpToPaper = (index: number) => {
+    const paper = visiblePapers[index];
+    if (!paper) return;
+    selectionAnchorIdRef.current = paper.id;
+    pageFocus.current = paper.id;
+    onFilteredSelection(paper.id);
+  };
+  useLayoutEffect(() => {
+    const scroller = paperWindow.scroller.current;
+    if (!scroller) return;
+    scroller.scrollTop = 0;
+    if (!pageFocus.current) return;
+    const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-paper-row-id]'))
+      .find(item => item.dataset.paperRowId === pageFocus.current);
+    pageFocus.current = undefined;
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [page.index, paperWindow.scroller]);
+
+  // A Buddy result may be on a later page, or outside the user's filters.
+  // In the latter case the inspector can preview it without resetting the list.
+  useLayoutEffect(() => {
+    if (!locate || loading || (searchPending && !error)) return;
+    if (!visiblePapers.some(paper => paper.id === locate.id)) {
+      onLocated(false);
+      return;
+    }
+    if (selectedPaper?.id !== locate.id) {
+      onFilteredSelection(locate.id);
+      return;
+    }
+    selectionAnchorIdRef.current = locate.id;
+    const row = paperWindow.scroller.current?.querySelector<HTMLElement>('[data-paper-row-id][aria-current=true]');
+    row?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    onLocated(Boolean(row));
+  }, [locate, loading, searchPending, error, onLocated, onFilteredSelection, visiblePapers, selectedPaper, paperWindow.scroller]);
+
+  useEffect(() => {
+    if (!searchJump || searchPending || loading) return;
+    setSearchJump(null);
+    if (document.activeElement !== searchInputRef?.current || canAsk) return;
+    const index = searchJump === 'first' ? 0 : visiblePapers.length - 1;
+    const paper = visiblePapers[index];
+    if (!paper) return;
+    onFilteredSelection(paper.id);
+    selectionAnchorIdRef.current = paper.id;
+    if (index < page.start || index >= page.end) {
+      pageFocus.current = paper.id;
+      return;
+    }
+    const row = paperWindow.scroller.current?.querySelectorAll<HTMLElement>('[data-paper-row-id]')[index - page.start];
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [searchJump, searchPending, loading, searchInputRef, canAsk, paperWindow.scroller,
+    onFilteredSelection, visiblePapers, page.start, page.end]);
 
   const unreadOnly = readFilters.size === 1 && readFilters.has('unread');
   const titleSegments: Array<{ id: TitleDisplayMode; label: string }> = [
@@ -1085,9 +1241,11 @@ export default function LiteraturePaperList({
       onWheelCapture={handleWheelCapture}
       className="pq-floating-canvas pq-paper-list-container relative flex h-full min-h-0 flex-col overflow-hidden"
     >
+      <ReadingBanner papers={visiblePapers} storageDir={libraryStorageDir} resumes={resumes}
+        readingTime={heatmapsByPaperId} onOpenPaper={onOpenPaper} onSelect={onSelectPaper} />
       <header className="shrink-0 px-3.5 pb-2 pt-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[160px] flex-1">
+        <div className="rx-library-toolbar flex flex-wrap items-center gap-2">
+          <div className="rx-library-search relative min-w-[160px] flex-1">
             <Search
               className={clsx(
                 'pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 transition-colors',
@@ -1098,12 +1256,17 @@ export default function LiteraturePaperList({
             <input
               ref={searchInputRef}
               value={searchQuery}
-              onChange={(event) => onSearchQueryChange(event.target.value)}
+              onChange={(event) => { setSearchJump(null); onSearchQueryChange(event.target.value); }}
+              onBlur={() => setSearchJump(null)}
               aria-label={l('搜索文献', 'Search papers')}
               aria-keyshortcuts="/"
               onKeyDown={event => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
-                if (event.key === 'Enter' && canAsk) {
+                if (!canAsk && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+                    (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+                  event.preventDefault();
+                  setSearchJump(event.key === 'ArrowDown' ? 'first' : 'last');
+                } else if (event.key === 'Enter' && canAsk) {
                   event.preventDefault();
                   askBuddy();
                 } else if (event.key === 'Escape') {
@@ -1112,16 +1275,23 @@ export default function LiteraturePaperList({
                   else event.currentTarget.blur();
                 }
               }}
-              placeholder={l('搜索文献，输入 hey 问 Buddy…', 'Search papers or type hey for Buddy…')}
+              placeholder={l('搜索文献', 'Search papers')}
               className={clsx(
                 'pq-input h-8 w-full rounded-[var(--pq-radius-sm)] bg-[var(--pq-surface-2)] pl-9 text-pq-base text-[var(--pq-text)] placeholder:text-[var(--pq-text-faint)]',
                 canAsk ? 'pr-32' : 'pr-9',
               )}
             />
+            {!searchQuery && (
+              <span className="rx-hey-hint" aria-hidden="true">
+                {l('搜索文献，输入 hey 问 Buddy…', 'Search papers or type hey for Buddy…')}
+              </span>
+            )}
             {canAsk && (
               <button type="button" data-hey-submit onClick={askBuddy}
+                aria-label={hey ? l('问 Buddy', 'Ask Buddy') : l('打开 Buddy', 'Open Buddy')}
                 className="absolute right-8 top-1/2 -translate-y-1/2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-bg)] px-1.5 py-0.5 text-pq-xs font-medium text-[var(--pq-accent)]">
-                {hey ? l('问 Buddy ↵', 'Ask Buddy ↵') : l('打开 Buddy ↵', 'Open Buddy ↵')}
+                <span>{hey ? l('问 Buddy ↵', 'Ask Buddy ↵') : l('打开 Buddy ↵', 'Open Buddy ↵')}</span>
+                <CornerDownLeft size={14} />
               </button>
             )}
             {searchQuery ? (
@@ -1140,6 +1310,11 @@ export default function LiteraturePaperList({
             )}
           </div>
 
+          <button type="button" className="rx-compact-language" aria-pressed={titleDisplayMode === 'bilingual'}
+            aria-label={l('双语标题', 'Bilingual titles')} title={l('双语标题', 'Bilingual titles')}
+            onClick={() => onTitleDisplayModeChange(titleDisplayMode === 'bilingual' ? 'original' : 'bilingual')}>
+            <Languages size={15} />
+          </button>
           <div
             role="radiogroup"
             aria-label={l('标题显示模式', 'Title display mode')}
@@ -1175,10 +1350,12 @@ export default function LiteraturePaperList({
             })}
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="rx-library-tools flex items-center gap-1">
             <div ref={tagMenuRef} className="relative">
               <button
                 type="button"
+                aria-label={l('筛选', 'Filter')}
+                title={l('筛选', 'Filter')}
                 onClick={(event) => {
                   const rect = event.currentTarget.getBoundingClientRect();
                   setToolbarMenuAnchor({ x: Math.max(8, rect.right - 352), y: rect.bottom + 4 });
@@ -1194,7 +1371,7 @@ export default function LiteraturePaperList({
                 )}
               >
                 <Filter className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-                <span className="whitespace-nowrap">
+                <span className="rx-filter-label whitespace-nowrap">
                   {activeFilterCount > 0
                     ? l(`筛选 ${activeFilterCount}`, `Filter ${activeFilterCount}`)
                     : l('筛选', 'Filter')}
@@ -1592,10 +1769,11 @@ export default function LiteraturePaperList({
                   setImportMenuOpen(false);
                 }}
                 className="inline-flex h-8 items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
-                title={l('排序方式', 'Sort by')}
+                title={l('排序方式', 'Sort by') + ' · ' + currentSortLabel}
+                aria-label={l('排序方式', 'Sort by')}
               >
                 <ArrowUpDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-                <span className="hidden max-w-[84px] truncate sm:inline">{currentSortLabel}</span>
+                <span className="rx-sort-label max-w-[84px] truncate">{currentSortLabel}</span>
                 <ChevronDown className="h-3 w-3 opacity-70" strokeWidth={2} />
               </button>
               {sortMenuOpen ? (
@@ -1643,7 +1821,7 @@ export default function LiteraturePaperList({
               onClick={onRefresh}
               disabled={working || resolvingVenues}
               className="pq-icon-button h-8 w-8 shrink-0 border border-[var(--pq-border)] bg-[var(--pq-surface-1)]"
-              title={l('刷新', 'Refresh')}
+              title={page.count > 1 ? l('刷新文库，核对本页题录', 'Refresh library and check this page') : l('刷新', 'Refresh')}
               aria-label={l('刷新', 'Refresh')}
             >
               <RefreshCw className={clsx('h-3.5 w-3.5', (working || resolvingVenues) && 'animate-spin')} strokeWidth={1.8} />
@@ -1734,6 +1912,19 @@ export default function LiteraturePaperList({
           </div>
         </div>
 
+        {identifier && (
+          <div className="rx-identifier" role="group" aria-label={l('按编号查找', 'Identifier search')}>
+            <span><Link2 size={14} />{identifier.kind}</span>
+            <button type="button" data-id-search="record" aria-pressed={!identifier.body}
+              onClick={() => identifier.onChange(false)}>{l('本篇题录', 'Exact record')}</button>
+            <button type="button" data-id-search="body" aria-pressed={identifier.body}
+              onClick={() => identifier.onChange(true)}>{l('正文提及', 'PDF mentions')}</button>
+            <span role="status">{searchFailure ? '' : searchPending ? l('查找中…', 'Looking up…') : identifier.body
+              ? l('查找已索引 PDF，包含参考文献', 'Includes references in indexed PDFs')
+              : l('只核对文库中的编号和链接', 'Checks saved identifiers and links')}</span>
+          </div>
+        )}
+
         {duplicateGroupCount > 0 ? (
           <div
             className="mt-2 flex items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] border px-2.5 py-1 text-pq-sm"
@@ -1783,14 +1974,8 @@ export default function LiteraturePaperList({
                 {l(unreadCount + ' 篇未读', unreadCount + ' unread')}{unreadOnly && <X size={12} />}
               </button>
             ) : null}
-            {papers.length >= 500 ? (
-              <span
-                className="text-[var(--pq-warning)]"
-                title={l('当前单次加载上限为 500 条，可按分类或搜索缩小范围。', 'Library view currently caps each load at 500 papers. Use categories or search to narrow results.')}
-              >
-                {l('已达 500 条上限', '500-item load cap reached')}
-              </span>
-            ) : null}
+            <PaperPager page={page} total={visiblePapers.length} onChange={index => jumpToPaper(index * PAGE_SIZE)} />
+            <PaperLayout shelf={shelf} onChange={chooseLayout} />
           </div>
         ) : null}
 
@@ -1802,10 +1987,13 @@ export default function LiteraturePaperList({
       </header>
 
       <div
+        ref={paperWindow.scroller}
+        aria-busy={loading || searchPending}
         data-wheel-scroll-target
+        data-reflow={reflowRows || undefined}
         className={clsx(
           'h-0 min-h-0 flex-1 overscroll-y-contain',
-          allowHorizontalScroll ? 'overflow-auto' : 'overflow-y-auto overflow-x-hidden',
+          allowHorizontalScroll && !shelf ? 'overflow-auto' : 'overflow-y-auto overflow-x-hidden',
           multiSelectActive ? 'pb-14' : 'pb-0',
         )}
         onKeyDown={(event) => {
@@ -1813,7 +2001,7 @@ export default function LiteraturePaperList({
           if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
           if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && onSetMultiSelectPapers && visiblePapers.length > 0) {
             event.preventDefault();
-            onSetMultiSelectPapers(visiblePapers.map((p) => p.id));
+            onSetMultiSelectPapers(selectPaperPage(selectedPaperIds, pageIds, true));
             return;
           }
           if (event.key === 'Escape' && multiSelectActive && onClearMultiSelect) {
@@ -1821,17 +2009,9 @@ export default function LiteraturePaperList({
             onClearMultiSelect();
             return;
           }
-          if (visiblePapers.length === 0 || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
-          event.preventDefault();
-          const currentIndex = selectedPaper ? visiblePapers.findIndex((p) => p.id === selectedPaper.id) : -1;
-          const nextIndex = event.key === 'ArrowDown'
-            ? Math.min(visiblePapers.length - 1, currentIndex + 1)
-            : Math.max(0, currentIndex - 1);
-          const nextPaper = visiblePapers[nextIndex];
-          if (nextPaper) onSelectPaper(nextPaper.id);
         }}
       >
-        {!loading && visiblePapers.length > 0 ? (
+        {!shelf && !loading && visiblePapers.length > 0 ? (
           <div
             data-col-header-row="true"
             className="sticky top-0 z-20 grid shrink-0 items-stretch border-b border-l-2 border-b-[var(--pq-border)] border-l-transparent bg-[var(--pq-surface-2)] text-pq-sm font-medium text-[var(--pq-text-muted)] select-none"
@@ -1841,26 +2021,17 @@ export default function LiteraturePaperList({
               {onSetMultiSelectPapers ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    const allVisibleIds = visiblePapers.map((p) => p.id);
-                    const allSelected =
-                      allVisibleIds.length > 0 &&
-                      allVisibleIds.every((id) => selectedIdSet.has(id));
-                    onSetMultiSelectPapers(allSelected ? [] : allVisibleIds);
-                  }}
-                  aria-label={l('全选当前列表', 'Select all visible')}
-                  aria-pressed={
-                    visiblePapers.length > 0 &&
-                    visiblePapers.every((p) => selectedIdSet.has(p.id))
-                  }
+                  onClick={() => onSetMultiSelectPapers(selectPaperPage(selectedPaperIds, pageIds, !allOnPage))}
+                  aria-label={l('全选当前页', 'Select all on this page')}
+                  aria-pressed={allOnPage}
                   className={clsx(
                     'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors',
-                    visiblePapers.length > 0 && visiblePapers.every((p) => selectedIdSet.has(p.id))
+                    allOnPage
                       ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
                       : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] hover:border-[var(--pq-accent)]',
                   )}
                 >
-                  {visiblePapers.length > 0 && visiblePapers.every((p) => selectedIdSet.has(p.id)) ? (
+                  {allOnPage ? (
                     <Check className="h-2.5 w-2.5" strokeWidth={3} />
                   ) : null}
                 </button>
@@ -2024,43 +2195,34 @@ export default function LiteraturePaperList({
             {allowHorizontalScroll ? <div aria-hidden="true" /> : null}
           </div>
         ) : null}
-        {loading ? (
+        {loading || (identifier && searchPending) ? (
           <div className="divide-y divide-[var(--pq-border-subtle)]">
             <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]" />
             <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]" />
             <div className="h-14 animate-pulse bg-[var(--pq-surface-2)]" />
+          </div>
+        ) : searchFailure ? (
+          <div role="alert" className="flex flex-col items-center gap-2 px-6 py-10 text-center text-pq-sm">
+            <strong>{l('暂时无法读取文献', 'Could not load the results')}</strong>
+            <span className="max-w-md break-words text-[var(--pq-text-muted)]">{searchFailure}</span>
+            <button type="button" data-retry-search onClick={onRetrySearch} className="pq-button h-8 gap-1.5 px-3">
+              <RefreshCw size={14} />{l('重新查找', 'Try again')}
+            </button>
           </div>
         ) : visiblePapers.length === 0 ? (
-          <div className="flex h-full min-h-[280px] flex-col items-center justify-center px-6 text-center">
-            <p className="text-pq-base text-[var(--pq-text-muted)]">
-              {activeFilterCount > 0
-                ? l('没有符合当前筛选条件的文献。', 'No papers match the current filters.')
-                : l('暂无文献，拖入 PDF 或点击导入。', 'No papers yet. Drop PDFs or click import.')}
-            </p>
-            {activeFilterCount > 0 ? (
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                className="pq-button mt-3 h-8 px-3 text-pq-base"
-              >
-                {l('重置筛选', 'Reset Filters')}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onImportPdfs}
-                disabled={working}
-                className="pq-button mt-3 h-8 px-3 text-pq-base"
-              >
-                <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.8} />
-                {l('导入 PDF', 'Import PDF')}
-              </button>
-            )}
-          </div>
+          <LibraryEmpty query={canAsk ? '' : searchQuery} scope={scope} filtered={activeFilterCount > 0} busy={working}
+            mentions={identifier?.body}
+            onClear={() => { onSearchQueryChange(''); searchInputRef?.current?.focus(); }} onReset={resetAllFilters}
+            onShowLibrary={onShowLibrary} onImport={onImportPdfs} onFolder={onImportPdfFolder}
+            onIdentifier={onQuickAddIdentifier} />
         ) : (
-          <div className="divide-y divide-[var(--pq-border-subtle)]">
-            {visiblePapers.map((paper, rowIndex) => {
+          <div data-paper-shelf={shelf || undefined} className={shelf ? 'rx-paper-shelf' : 'divide-y divide-[var(--pq-border-subtle)]'}>
+            {pagePapers.map((paper, rowIndex) => {
               const active = selectedPaper?.id === paper.id;
+              // One Tab stop for the whole collection, followed by only
+              // this paper's actions, even with hundreds of results.
+              const tabIndex = active || (!selectedPaper && rowIndex === 0) ? 0 : -1;
+              const renderCells = active || paperWindow.mounted(paper.id, rowIndex);
               const checked = selectedIdSet.has(paper.id);
               const showBeforeIndicator =
                 dropIndicator?.paperId === paper.id && dropIndicator.placement === 'before';
@@ -2071,11 +2233,25 @@ export default function LiteraturePaperList({
                 paperStatuses[paper.id]?.overviewGenerated ?? Boolean(paper.aiSummary?.trim());
               const readingMs = heatmapsByPaperId[paper.id]?.totalMs ?? 0;
               const isUnread = readingMs <= 0 && !paper.lastReadAt && !resumes?.has(paper.id);
-              const authorLabel = paperAuthors(paper, locale);
+              const authorLabel = renderCells ? paperAuthors(paper, locale) : '';
               const venueLabel = paper.publication?.trim() || '';
               const ranks = venueRanks.get(paper.id)!;
-              const journal = showCcf ? lookupJournalRank(journalIndex, venueLabel, ranks) : null;
+              const journal = showCcf && renderCells ? lookupJournalRank(journalIndex, venueLabel, ranks) : null;
 
+              const selectRange = () => {
+                if (!onSetMultiSelectPapers) return false;
+                const anchorId = selectionAnchorIdRef.current ?? selectedPaper?.id ?? paper.id;
+                const anchor = pagePapers.findIndex(p => p.id === anchorId);
+                if (anchor < 0) return false;
+                const range = pagePapers.slice(Math.min(anchor, rowIndex), Math.max(anchor, rowIndex) + 1);
+                onSetMultiSelectPapers([...new Set([...selectedPaperIds, ...range.map(p => p.id)])]);
+                return true;
+              };
+              const toggleChecked = (shift: boolean) => {
+                if (shift && selectRange()) return;
+                selectionAnchorIdRef.current = paper.id;
+                onToggleMultiSelectPaper?.(paper.id);
+              };
               const primaryTitle = paper.title;
               const secondaryTitle =
                 titleDisplayMode === 'bilingual' && hasTranslatedTitle
@@ -2083,19 +2259,32 @@ export default function LiteraturePaperList({
                   : null;
 
               return (
-                <div key={paper.id} className="relative">
-                  {showBeforeIndicator ? (
+                <div key={paper.id} className="relative min-w-0"
+                  data-shelf-drop={shelf ? (showBeforeIndicator ? 'before' : showAfterIndicator ? 'after' : undefined) : undefined}>
+                  {!shelf && showBeforeIndicator ? (
                     <div className="pointer-events-none absolute -top-[1px] left-0 right-0 z-20 h-[2px] bg-[var(--pq-accent)]" />
                   ) : null}
                   <div
                     role="button"
-                    tabIndex={0}
+                    tabIndex={tabIndex}
                     data-paper-row-id={paper.id}
+                    data-row-placeholder={renderCells ? undefined : true}
+                    aria-label={renderCells ? undefined : primaryTitle}
                     draggable={false}
-                    onPointerDown={(event) => handleCategoryPointerDown(event, paper)}
-                    onPointerMove={handleCategoryPointerMove}
-                    onPointerUp={handleCategoryPointerUp}
-                    onPointerCancel={resetCategoryDrag}
+                    onPointerDown={event => {
+                      if (shelf && manualSortingEnabled && !(event.target as Element).closest('button')) {
+                        handleSortPointerDown(event, paper);
+                      } else handleCategoryPointerDown(event, paper);
+                    }}
+                    onPointerMove={event => {
+                      if (shelf && sortDragRef.current) handleSortPointerMove(event);
+                      else handleCategoryPointerMove(event);
+                    }}
+                    onPointerUp={event => {
+                      if (shelf && sortDragRef.current) handleSortPointerUp(event);
+                      else handleCategoryPointerUp(event);
+                    }}
+                    onPointerCancel={shelf && manualSortingEnabled ? resetSortDrag : resetCategoryDrag}
                     onDragStart={(event) => {
                       setDraggingPaperId(paper.id);
                       onPaperDragStart(event, paper);
@@ -2112,33 +2301,24 @@ export default function LiteraturePaperList({
                       if (suppressClickPaperId === paper.id) {
                         return;
                       }
-                      if (event.shiftKey && onSetMultiSelectPapers) {
-                        const anchorId = selectionAnchorIdRef.current ?? selectedPaper?.id ?? paper.id;
-                        const anchorIdx = visiblePapers.findIndex((p) => p.id === anchorId);
-                        const currentIdx = visiblePapers.findIndex((p) => p.id === paper.id);
-                        if (anchorIdx !== -1 && currentIdx !== -1) {
-                          const start = Math.min(anchorIdx, currentIdx);
-                          const end = Math.max(anchorIdx, currentIdx);
-                          const rangeIds = visiblePapers.slice(start, end + 1).map((p) => p.id);
-                          const merged = new Set([...selectedPaperIds, ...rangeIds]);
-                          onSetMultiSelectPapers([...merged]);
-                          return;
-                        }
-                      }
+                      if (event.shiftKey && selectRange()) return;
                       if ((event.ctrlKey || event.metaKey || multiSelectActive) && onToggleMultiSelectPaper) {
-                        selectionAnchorIdRef.current = paper.id;
-                        onToggleMultiSelectPaper(paper.id);
+                        toggleChecked(false);
                         return;
                       }
                       selectionAnchorIdRef.current = paper.id;
                       onSelectPaper(paper.id);
                     }}
-                    onDoubleClick={() => onOpenPaper(paper)}
+                    onDoubleClick={event => {
+                      if (!(event.target as Element).closest('button, select, input, a')) onOpenPaper(paper);
+                    }}
                     onKeyDown={(event) => handleRowKeyDown(event, paper)}
-                    style={wideGridStyle}
+                    style={shelf ? undefined : wideGridStyle}
+                    aria-current={active ? 'true' : undefined}
+                    data-selected={checked || undefined}
                     className={clsx(
-                      'pq-reading-list-row group relative grid w-full items-start border-l-2 py-2.5 text-left transition-colors',
-                      active
+                      shelf ? 'rx-shelf-row' : 'pq-reading-list-row group relative grid w-full items-start border-l-2 py-2.5 text-left transition-colors',
+                      !shelf && (active
                         ? 'border-l-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
                         : checked
                           ? 'border-l-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
@@ -2146,382 +2326,393 @@ export default function LiteraturePaperList({
                             ? 'border-l-[var(--pq-accent)] bg-[var(--pq-accent-soft)]'
                             : rowIndex % 2 === 1
                               ? 'pq-paper-alternate border-l-transparent hover:bg-[var(--pq-hover)]'
-                              : 'border-l-transparent bg-transparent hover:bg-[var(--pq-hover)]',
+                              : 'border-l-transparent bg-transparent hover:bg-[var(--pq-hover)]'),
                       (sortDraggingPaperId === paper.id || categoryDraggingPaperId === paper.id) && 'opacity-55',
                     )}
                   >
-                    <div className="flex min-w-0 items-start gap-2 pl-3 pr-2">
-                      <div className="relative mt-[5px] flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                        {onToggleMultiSelectPaper ? (
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              if (event.shiftKey && onSetMultiSelectPapers) {
-                                const anchorId = selectionAnchorIdRef.current ?? selectedPaper?.id ?? paper.id;
-                                const anchorIdx = visiblePapers.findIndex((p) => p.id === anchorId);
-                                const currentIdx = visiblePapers.findIndex((p) => p.id === paper.id);
-                                if (anchorIdx !== -1 && currentIdx !== -1) {
-                                  const start = Math.min(anchorIdx, currentIdx);
-                                  const end = Math.max(anchorIdx, currentIdx);
-                                  const merged = new Set([
-                                    ...selectedPaperIds,
-                                    ...visiblePapers.slice(start, end + 1).map((p) => p.id),
-                                  ]);
-                                  onSetMultiSelectPapers([...merged]);
-                                  return;
-                                }
-                              }
-                              selectionAnchorIdRef.current = paper.id;
-                              onToggleMultiSelectPaper(paper.id);
-                            }}
-                            aria-label={l('选择文献', 'Select paper')}
-                            aria-pressed={checked}
-                            className={clsx(
-                              'flex h-3.5 w-3.5 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors',
-                              checked
-                                ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)] opacity-100'
-                                : multiSelectActive
-                                  ? 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] opacity-100 hover:border-[var(--pq-accent)]'
-                                  : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] opacity-0 group-hover:opacity-100 hover:border-[var(--pq-accent)]',
-                            )}
-                          >
-                            {checked ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : null}
+                    {!renderCells ? (
+                      <span className="rx-placeholder-title" aria-hidden>{primaryTitle}</span>
+                    ) : shelf ? (
+                      <PaperCover paperId={paper.id} active={tabIndex === 0} title={primaryTitle} subtitle={secondaryTitle}
+                        onJump={page => { onSelectPaper(paper.id); onOpenPaper(paper, page); }}
+                        authors={visibleColSet.has('authors') ? authorLabel : ''}
+                        imprint={[showVenue ? displayVenueName(ranks.shortName, locale) : '', showYear ? paper.year : ''].filter(Boolean).join(' · ')}
+                        unread={showReadStatus && isUnread} favorite={!!paper.isFavorite}
+                        page={resumes?.get(paper.id)?.page}
+                        selectable={!!onToggleMultiSelectPaper} checked={checked} selecting={multiSelectActive} onCheck={toggleChecked}
+                        snippet={!canAsk && searchQuery.trim().length >= 2 ? fulltextSnippets[paper.id] : undefined}>
+                        {reviewPaperIds.has(paper.id) && onReviewMetadata ? (
+                          <button type="button" tabIndex={tabIndex} className="text-pq-xs font-medium text-[var(--pq-accent)] hover:underline"
+                            onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
+                            onClick={event => { event.stopPropagation(); onReviewMetadata(paper); }}>
+                            {l('待核对', 'Review')}
                           </button>
-                        ) : null}
-                        {showReadStatus && !checked && !multiSelectActive && isUnread ? (
-                          <span
-                            title={l('未读', 'Unread')}
-                            className="pointer-events-none absolute h-1.5 w-1.5 rounded-full bg-[var(--pq-accent)] group-hover:opacity-0"
-                          />
-                        ) : null}
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-start gap-1.5">
-                          {paper.isFavorite ? (
-                            <Star
-                              className="mt-[3px] h-3 w-3 shrink-0 text-[var(--pq-warning)]"
-                              fill="currentColor"
-                              strokeWidth={1.8}
-                            />
-                          ) : null}
-                          <div
-                            className={clsx(
-                              'min-w-0 flex-1 line-clamp-2 text-pq-base leading-[1.38] text-[var(--pq-text)]',
-                              titleDisplayMode === 'bilingual' || (showReadStatus && isUnread)
-                                ? 'font-semibold'
-                                : 'font-medium',
-                            )}
-                          >
-                            {primaryTitle}
-                          </div>
-                          {showOverview && overviewGenerated ? (
-                            <span
-                              title={l('已概览', 'Overview')}
-                              className="mt-[3px] shrink-0 text-[var(--pq-accent)]"
-                            >
-                              <Sparkles className="h-3 w-3" strokeWidth={2} />
-                            </span>
-                          ) : null}
-                          {(notesByPaperId[paper.id] ?? []).length > 0 ? (
-                            <button
-                              type="button"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                const linked = notesByPaperId[paper.id] ?? [];
-                                if (linked.length === 1) {
-                                  emitOpenNote(linked[0].id);
-                                  return;
-                                }
-                                const rect = event.currentTarget.getBoundingClientRect();
-                                setNotePicker({ notes: linked, x: rect.left, y: rect.bottom + 4 });
-                              }}
-                              title={l(
-                                `打开关联笔记 (${(notesByPaperId[paper.id] ?? []).length})`,
-                                `Open linked notes (${(notesByPaperId[paper.id] ?? []).length})`,
-                              )}
-                              aria-label={l('打开关联笔记', 'Open linked notes')}
-                              className="mt-[2px] inline-flex shrink-0 items-center gap-0.5 rounded-[var(--pq-radius-sm)] p-[1px] text-[var(--pq-success)] transition-colors hover:bg-[var(--pq-hover)]"
-                            >
-                              <NotebookText className="h-3 w-3" strokeWidth={2} />
-                              {(notesByPaperId[paper.id] ?? []).length > 1 ? (
-                                <span className="text-pq-xs font-semibold tabular-nums leading-none">
-                                  {(notesByPaperId[paper.id] ?? []).length}
-                                </span>
-                              ) : null}
-                            </button>
-                          ) : null}
-                        </div>
-                        {secondaryTitle ? (
-                          <div className="mt-1 line-clamp-2 border-l-2 border-[var(--pq-border)] pl-2 text-pq-sm font-normal leading-[1.4] text-[var(--pq-text-muted)]">
-                            {secondaryTitle}
-                          </div>
-                        ) : null}
-                        {!canAsk && searchQuery.trim().length >= 2 && fulltextSnippets[paper.id] ? (
-                          <div
-                            className="mt-1 line-clamp-1 text-pq-xs leading-[1.35] text-[var(--pq-text-faint)]"
-                            title={fulltextSnippets[paper.id]}
-                          >
-                            <span className="mr-1 font-medium text-[var(--pq-accent)]">{l('正文', 'Body')}</span>
-                            {fulltextSnippets[paper.id]}
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    {orderedTableColumns.map((colKey) => {
-                      if (colKey === 'authors') {
-                        return (
-                          <div key={colKey} className="min-w-0 truncate px-2.5 pt-[2px] text-left text-pq-sm text-[var(--pq-text-muted)]">
-                            {authorLabel || '—'}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'venue') {
-                        return (
-                          <div key={colKey} className="flex min-w-0 items-start justify-between gap-1 px-2.5 pt-[1px]">
-                            <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
-                              <span title={venueLabel || undefined}
-                                className="max-w-full truncate text-pq-sm font-medium text-[var(--pq-text)]">
-                                {displayVenueName(ranks.shortName, locale) || '—'}
-                              </span>
-                              {reviewPaperIds.has(paper.id) && onReviewMetadata ? (
-                                <button type="button" className="text-pq-xs font-medium text-[var(--pq-accent)] hover:underline"
-                                  onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}
-                                  onDoubleClick={(event) => event.stopPropagation()}
-                                  onClick={(event) => {event.stopPropagation(); onReviewMetadata(paper);}}>
-                                  {l('待核对', 'Review')}
-                                </button>
-                              ) : showCcf ? (
-                                <VenueBadges ranks={ranks} journal={journal} compact />
-                              ) : null}
-                            </div>
-                            {resolvePaperExternalUrl(paper) ? (
+                        ) : showCcf && showVenue ? <VenueBadges ranks={ranks} journal={journal} compact /> : null}
+                      </PaperCover>
+                    ) : (
+                      <>
+                        <div className="flex min-w-0 items-start gap-2 pl-3 pr-2">
+                          <div className="relative mt-[5px] flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                            {onToggleMultiSelectPaper ? (
                               <button
-                                type="button"
+                                type="button" tabIndex={tabIndex}
                                 onClick={(event) => {
                                   event.stopPropagation();
-                                  void openExternalUrl(resolvePaperExternalUrl(paper));
+                                  toggleChecked(event.shiftKey);
                                 }}
-                                title={resolvePaperExternalUrl(paper)}
-                                aria-label={l('打开外部链接', 'Open external link')}
-                                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] opacity-0 transition-opacity hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)] group-hover:opacity-100"
-                              >
-                                <ExternalLink className="h-3 w-3" strokeWidth={1.9} />
-                              </button>
-                            ) : null}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'tags') {
-                        return (
-                          <div key={colKey} className="flex min-w-0 flex-wrap items-start gap-1 px-2.5 pt-[1px]">
-                            {(paper.tags ?? []).length > 0 ? (
-                              <>
-                                {(paper.tags ?? []).slice(0, 4).map((tag) => (
-                                  <span
-                                    key={tag.id}
-                                    title={tag.name}
-                                    style={tagBadgeStyle(tagHueMap.get(tag.name.trim()) ?? 214)}
-                                    className="pq-tag-badge inline-flex max-w-full items-center truncate rounded-[var(--pq-radius-sm)] px-1.5 py-[2px] text-pq-xs font-medium leading-tight"
-                                  >
-                                    <span className="truncate">{tag.name}</span>
-                                  </span>
-                                ))}
-                                {(paper.tags ?? []).length > 4 ? (
-                                  <span className="self-center text-pq-xs text-[var(--pq-text-faint)]">
-                                    +{(paper.tags ?? []).length - 4}
-                                  </span>
-                                ) : null}
-                              </>
-                            ) : (
-                              <span className="text-pq-sm text-[var(--pq-text-faint)]">—</span>
-                            )}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'doi') {
-                        return (
-                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-left text-pq-sm text-[var(--pq-text-faint)]" title={paper.doi || undefined}>
-                            {paper.doi || '—'}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'citations') {
-                        return (
-                          <div key={colKey} className="px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
-                            {formatCitationCount(citationsByPaperId[paper.id])}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'year') {
-                        return (
-                          <div key={colKey} className="flex items-center justify-center gap-0.5 px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
-                            <span>{paper.year || '—'}</span>
-                            {manualSortingEnabled ? (
-                              <span
-                                data-paper-sort-handle
-                                draggable={false}
-                                title={l('拖拽排序', 'Drag to reorder')}
-                                onPointerDown={(event) => handleSortPointerDown(event, paper)}
-                                onPointerMove={handleSortPointerMove}
-                                onPointerUp={handleSortPointerUp}
-                                onPointerCancel={resetSortDrag}
-                                className="flex h-4 w-3.5 cursor-grab items-center justify-center rounded text-[var(--pq-text-faint)] opacity-0 transition group-hover:opacity-100 hover:text-[var(--pq-accent)] active:cursor-grabbing"
-                              >
-                                <GripVertical className="h-3 w-3" strokeWidth={1.8} />
-                              </span>
-                            ) : null}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'keywords') {
-                        const kw = (paper.keywords ?? []).join(', ');
-                        return (
-                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-pq-sm text-[var(--pq-text-muted)]" title={kw || undefined}>
-                            {kw || '—'}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'importedAt') {
-                        return (
-                          <div key={colKey} className="px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
-                            {formatDateCell(paper.importedAt)}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'lastReadAt') {
-                        return (
-                          <div key={colKey} className="px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
-                            {formatDateCell(paper.lastReadAt)}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'readingProgress') {
-                        const pct = Math.round(Math.min(100, Math.max(0, (paper.readingProgress || 0) * (paper.readingProgress <= 1 ? 100 : 1))));
-                        return (
-                          <div key={colKey} className="px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
-                            {pct > 0 ? `${pct}%` : '—'}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'source') {
-                        return (
-                          <div key={colKey} className="truncate px-2 pt-[2px] text-center text-pq-sm text-[var(--pq-text-muted)]">
-                            {paper.source === 'zotero' ? 'Zotero' : l('本地', 'Local')}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'abstract') {
-                        return (
-                          <div key={colKey} className="line-clamp-2 px-2.5 pt-[2px] text-pq-sm leading-[1.35] text-[var(--pq-text-muted)]" title={paper.abstractText || undefined}>
-                            {paper.abstractText?.trim() || '—'}
-                          </div>
-                        );
-                      }
-                      if (colKey === 'userNote') {
-                        return (
-                          <div key={colKey} className="truncate px-2.5 pt-[2px] text-pq-sm text-[var(--pq-text-muted)]" title={paper.userNote || undefined}>
-                            {paper.userNote?.trim() || '—'}
-                          </div>
-                        );
-                      }
-                      const customCol = customColumnByKey.get(colKey);
-                      if (customCol) {
-                        const rawVal = customValuesMap[paper.id]?.[customCol.id];
-                        if (customCol.type === 'checkbox') {
-                          const checked = Boolean(rawVal);
-                          return (
-                            <div key={colKey} className="flex items-center justify-center px-2 pt-[2px]">
-                              <button
-                                type="button"
+                                aria-label={l('选择文献', 'Select paper')}
                                 aria-pressed={checked}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  setPaperCustomFieldValue(paper.id, customCol.id, !checked);
-                                }}
                                 className={clsx(
-                                  'flex h-4 w-4 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors',
+                                  'peer flex h-3.5 w-3.5 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors',
                                   checked
-                                    ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
-                                    : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-transparent hover:border-[var(--pq-accent)]',
+                                    ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)] opacity-100'
+                                    : multiSelectActive
+                                      ? 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] opacity-100 hover:border-[var(--pq-accent)]'
+                                      : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:border-[var(--pq-accent)]',
                                 )}
                               >
-                                <Check className="h-3 w-3" strokeWidth={3} />
+                                {checked ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : null}
                               </button>
-                            </div>
-                          );
-                        }
-                        if (customCol.type === 'select') {
-                          const strVal = typeof rawVal === 'string' ? rawVal : '';
-                          const options = collectCustomColumnOptionPool(customCol, customValuesMap);
-                          return (
-                            <div key={colKey} className="flex min-w-0 items-center px-2 pt-[1px]" onClick={(e) => e.stopPropagation()}>
-                              <select
-                                value={strVal}
-                                onChange={(event) =>
-                                  setPaperCustomFieldValue(paper.id, customCol.id, event.target.value)
-                                }
-                                className="h-6 w-full min-w-0 truncate rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-transparent px-1.5 text-pq-sm text-[var(--pq-text)] outline-none hover:border-[var(--pq-border-strong)] focus:border-[var(--pq-accent)]"
+                            ) : null}
+                            {showReadStatus && !checked && !multiSelectActive && isUnread ? (
+                              <span
+                                title={l('未读', 'Unread')}
+                                className="pointer-events-none absolute h-1.5 w-1.5 rounded-full bg-[var(--pq-accent)] group-hover:opacity-0 peer-focus-visible:opacity-0"
+                              />
+                            ) : null}
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start gap-1.5">
+                              {paper.isFavorite ? (
+                                <Star
+                                  className="mt-[3px] h-3 w-3 shrink-0 text-[var(--pq-warning)]"
+                                  fill="currentColor"
+                                  strokeWidth={1.8}
+                                />
+                              ) : null}
+                              <div
+                                className={clsx(
+                                  'min-w-0 flex-1 line-clamp-2 text-pq-base leading-[1.38] text-[var(--pq-text)]',
+                                  titleDisplayMode === 'bilingual' || (showReadStatus && isUnread)
+                                    ? 'font-semibold'
+                                    : 'font-medium',
+                                )}
                               >
-                                <option value="">—</option>
-                                {options.map((opt) => (
-                                  <option key={opt} value={opt}>
-                                    {opt}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          );
-                        }
-                        if (customCol.type === 'tags') {
-                          const tagsList = Array.isArray(rawVal)
-                            ? rawVal.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-                            : [];
-                          const pool = collectCustomColumnOptionPool(customCol, customValuesMap);
-                          const hueMap = buildTagHueMap(pool);
-                          return (
-                            <div key={colKey} className="flex min-w-0 flex-wrap items-start gap-1 px-2.5 pt-[1px]">
-                              {tagsList.length > 0 ? (
-                                <>
-                                  {tagsList.slice(0, 3).map((tag) => (
-                                    <span
-                                      key={tag}
-                                      style={tagBadgeStyle(hueMap.get(tag) ?? 210)}
-                                      className="pq-tag-badge inline-flex max-w-full items-center truncate rounded-[var(--pq-radius-sm)] px-1.5 py-[2px] text-pq-xs font-medium leading-tight"
-                                    >
-                                      <span className="truncate">{tag}</span>
-                                    </span>
-                                  ))}
-                                  {tagsList.length > 3 ? (
-                                    <span className="self-center text-pq-xs text-[var(--pq-text-faint)]">
-                                      +{tagsList.length - 3}
+                                {primaryTitle}
+                              </div>
+                              {showOverview && overviewGenerated ? (
+                                <span
+                                  title={l('已概览', 'Overview')}
+                                  className="mt-[3px] shrink-0 text-[var(--pq-accent)]"
+                                >
+                                  <Sparkles className="h-3 w-3" strokeWidth={2} />
+                                </span>
+                              ) : null}
+                              {(notesByPaperId[paper.id] ?? []).length > 0 ? (
+                                <button
+                                  type="button" tabIndex={tabIndex}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    const linked = notesByPaperId[paper.id] ?? [];
+                                    if (linked.length === 1) {
+                                      emitOpenNote(linked[0].id);
+                                      return;
+                                    }
+                                    const rect = event.currentTarget.getBoundingClientRect();
+                                    setNotePicker({ notes: linked, x: rect.left, y: rect.bottom + 4 });
+                                  }}
+                                  title={l(
+                                    `打开关联笔记 (${(notesByPaperId[paper.id] ?? []).length})`,
+                                    `Open linked notes (${(notesByPaperId[paper.id] ?? []).length})`,
+                                  )}
+                                  aria-label={l('打开关联笔记', 'Open linked notes')}
+                                  className="mt-[2px] inline-flex shrink-0 items-center gap-0.5 rounded-[var(--pq-radius-sm)] p-[1px] text-[var(--pq-success)] transition-colors hover:bg-[var(--pq-hover)]"
+                                >
+                                  <NotebookText className="h-3 w-3" strokeWidth={2} />
+                                  {(notesByPaperId[paper.id] ?? []).length > 1 ? (
+                                    <span className="text-pq-xs font-semibold tabular-nums leading-none">
+                                      {(notesByPaperId[paper.id] ?? []).length}
                                     </span>
                                   ) : null}
-                                </>
-                              ) : (
-                                <span className="text-pq-sm text-[var(--pq-text-faint)]">—</span>
-                              )}
+                                </button>
+                              ) : null}
                             </div>
-                          );
-                        }
-                        const displayStr = rawVal === undefined || rawVal === null || rawVal === '' ? '—' : String(rawVal);
-                        return (
-                          <div
-                            key={colKey}
-                            className="truncate px-2.5 pt-[2px] text-pq-sm text-[var(--pq-text-muted)]"
-                            title={displayStr !== '—' ? displayStr : undefined}
-                          >
-                            {displayStr}
+                            {secondaryTitle ? (
+                              <div className="mt-1 line-clamp-2 border-l-2 border-[var(--pq-border)] pl-2 text-pq-sm font-normal leading-[1.4] text-[var(--pq-text-muted)]">
+                                {secondaryTitle}
+                              </div>
+                            ) : null}
+                            {!canAsk && searchQuery.trim().length >= 2 && fulltextSnippets[paper.id] ? (
+                              <div
+                                className="mt-1 line-clamp-1 text-pq-xs leading-[1.35] text-[var(--pq-text-faint)]"
+                                title={fulltextSnippets[paper.id]}
+                              >
+                                <span className="mr-1 font-medium text-[var(--pq-accent)]">{l('正文', 'Body')}</span>
+                                {fulltextSnippets[paper.id]}
+                              </div>
+                            ) : null}
                           </div>
-                        );
-                      }
-                      return null;
-                    })}
-                    {allowHorizontalScroll ? <div aria-hidden="true" /> : null}
+                        </div>
+
+                        {orderedTableColumns.map((colKey) => {
+                          if (colKey === 'authors') {
+                            return (
+                              <div key={colKey} data-cell="authors" title={authorLabel} className="min-w-0 truncate px-2.5 pt-[2px] text-left text-pq-sm text-[var(--pq-text-muted)]">
+                                {authorLabel || '—'}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'venue') {
+                            return (
+                              <div key={colKey} data-cell="venue" className="flex min-w-0 items-start justify-between gap-1 px-2.5 pt-[1px]">
+                                <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+                                  <span title={venueLabel || undefined}
+                                    className="max-w-full truncate text-pq-sm font-medium text-[var(--pq-text)]">
+                                    {displayVenueName(ranks.shortName, locale) || '—'}
+                                  </span>
+                                  {reviewPaperIds.has(paper.id) && onReviewMetadata ? (
+                                    <button type="button" tabIndex={tabIndex} className="text-pq-xs font-medium text-[var(--pq-accent)] hover:underline"
+                                      onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}
+                                      onDoubleClick={(event) => event.stopPropagation()}
+                                      onClick={(event) => {event.stopPropagation(); onReviewMetadata(paper);}}>
+                                      {l('待核对', 'Review')}
+                                    </button>
+                                  ) : showCcf ? (
+                                    <VenueBadges ranks={ranks} journal={journal} compact />
+                                  ) : null}
+                                </div>
+                                {resolvePaperExternalUrl(paper) ? (
+                                  <button
+                                    type="button" tabIndex={tabIndex}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      void openExternalUrl(resolvePaperExternalUrl(paper));
+                                    }}
+                                    title={resolvePaperExternalUrl(paper)}
+                                    aria-label={l('打开外部链接', 'Open external link')}
+                                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] opacity-0 focus-visible:opacity-100 transition-opacity hover:bg-[var(--pq-hover)] hover:text-[var(--pq-accent)] group-hover:opacity-100"
+                                  >
+                                    <ExternalLink className="h-3 w-3" strokeWidth={1.9} />
+                                  </button>
+                                ) : null}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'tags') {
+                            return (
+                              <div key={colKey} data-cell="tags" data-empty={!paper.tags?.length} className="flex min-w-0 flex-wrap items-start gap-1 px-2.5 pt-[1px]">
+                                {(paper.tags ?? []).length > 0 ? (
+                                  <>
+                                    {(paper.tags ?? []).slice(0, 4).map((tag) => (
+                                      <span
+                                        key={tag.id}
+                                        title={tag.name}
+                                        style={tagBadgeStyle(tagHueMap.get(tag.name.trim()) ?? 214)}
+                                        className="pq-tag-badge inline-flex max-w-full items-center truncate rounded-[var(--pq-radius-sm)] px-1.5 py-[2px] text-pq-xs font-medium leading-tight"
+                                      >
+                                        <span className="truncate">{tag.name}</span>
+                                      </span>
+                                    ))}
+                                    {(paper.tags ?? []).length > 4 ? (
+                                      <span className="self-center text-pq-xs text-[var(--pq-text-faint)]">
+                                        +{(paper.tags ?? []).length - 4}
+                                      </span>
+                                    ) : null}
+                                  </>
+                                ) : (
+                                  <span className="text-pq-sm text-[var(--pq-text-faint)]">—</span>
+                                )}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'doi') {
+                            return (
+                              <div key={colKey} className="truncate px-2.5 pt-[2px] text-left text-pq-sm text-[var(--pq-text-faint)]" title={paper.doi || undefined}>
+                                {paper.doi || '—'}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'citations') {
+                            return (
+                              <div key={colKey} data-cell="citations" data-label={l('引用', 'Cites')}
+                                data-empty={citationsByPaperId[paper.id] == null}
+                                className="truncate px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
+                                {formatCitationCount(citationsByPaperId[paper.id])}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'year') {
+                            return (
+                              <div key={colKey} data-cell="year" className="relative flex min-w-0 items-center justify-center gap-0.5 px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
+                                <span className="truncate">{paper.year || '—'}</span>
+                                {manualSortingEnabled ? (
+                                  <span
+                                    data-paper-sort-handle
+                                    draggable={false}
+                                    title={l('拖拽排序', 'Drag to reorder')}
+                                    onPointerDown={(event) => handleSortPointerDown(event, paper)}
+                                    onPointerMove={handleSortPointerMove}
+                                    onPointerUp={handleSortPointerUp}
+                                    onPointerCancel={resetSortDrag}
+                                    className="absolute -right-1 flex h-4 w-3.5 cursor-grab items-center justify-center rounded text-[var(--pq-text-faint)] opacity-0 transition group-hover:opacity-100 hover:text-[var(--pq-accent)] active:cursor-grabbing"
+                                  >
+                                    <GripVertical className="h-3 w-3" strokeWidth={1.8} />
+                                  </span>
+                                ) : null}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'keywords') {
+                            const kw = (paper.keywords ?? []).join(', ');
+                            return (
+                              <div key={colKey} className="truncate px-2.5 pt-[2px] text-pq-sm text-[var(--pq-text-muted)]" title={kw || undefined}>
+                                {kw || '—'}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'importedAt') {
+                            return (
+                              <div key={colKey} className="px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
+                                {formatDateCell(paper.importedAt)}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'lastReadAt') {
+                            return (
+                              <div key={colKey} className="px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
+                                {formatDateCell(paper.lastReadAt)}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'readingProgress') {
+                            const pct = Math.round(Math.min(100, Math.max(0, (paper.readingProgress || 0) * (paper.readingProgress <= 1 ? 100 : 1))));
+                            return (
+                              <div key={colKey} className="px-2 pt-[2px] text-center text-pq-sm tabular-nums text-[var(--pq-text-muted)]">
+                                {pct > 0 ? `${pct}%` : '—'}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'source') {
+                            return (
+                              <div key={colKey} className="truncate px-2 pt-[2px] text-center text-pq-sm text-[var(--pq-text-muted)]">
+                                {paper.source === 'zotero' ? 'Zotero' : l('本地', 'Local')}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'abstract') {
+                            return (
+                              <div key={colKey} className="line-clamp-2 px-2.5 pt-[2px] text-pq-sm leading-[1.35] text-[var(--pq-text-muted)]" title={paper.abstractText || undefined}>
+                                {paper.abstractText?.trim() || '—'}
+                              </div>
+                            );
+                          }
+                          if (colKey === 'userNote') {
+                            return (
+                              <div key={colKey} className="truncate px-2.5 pt-[2px] text-pq-sm text-[var(--pq-text-muted)]" title={paper.userNote || undefined}>
+                                {paper.userNote?.trim() || '—'}
+                              </div>
+                            );
+                          }
+                          const customCol = customColumnByKey.get(colKey);
+                          if (customCol) {
+                            const rawVal = customValuesMap[paper.id]?.[customCol.id];
+                            if (customCol.type === 'checkbox') {
+                              const checked = Boolean(rawVal);
+                              return (
+                                <div key={colKey} className="flex items-center justify-center px-2 pt-[2px]">
+                                  <button
+                                    type="button" tabIndex={tabIndex}
+                                    aria-label={customCol.name}
+                                    aria-pressed={checked}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      setPaperCustomFieldValue(paper.id, customCol.id, !checked);
+                                    }}
+                                    className={clsx(
+                                      'flex h-4 w-4 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors',
+                                      checked
+                                        ? 'border-[var(--pq-accent)] bg-[var(--pq-accent)] text-[var(--pq-accent-text)]'
+                                        : 'border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] text-transparent hover:border-[var(--pq-accent)]',
+                                    )}
+                                  >
+                                    <Check className="h-3 w-3" strokeWidth={3} />
+                                  </button>
+                                </div>
+                              );
+                            }
+                            if (customCol.type === 'select') {
+                              const strVal = typeof rawVal === 'string' ? rawVal : '';
+                              const options = collectCustomColumnOptionPool(customCol, customValuesMap);
+                              return (
+                                <div key={colKey} className="flex min-w-0 items-center px-2 pt-[1px]" onClick={(e) => e.stopPropagation()}>
+                                  <select tabIndex={tabIndex}
+                                    aria-label={customCol.name}
+                                    value={strVal}
+                                    onChange={(event) =>
+                                      setPaperCustomFieldValue(paper.id, customCol.id, event.target.value)
+                                    }
+                                    className="h-6 w-full min-w-0 truncate rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-transparent px-1.5 text-pq-sm text-[var(--pq-text)] outline-none hover:border-[var(--pq-border-strong)] focus:border-[var(--pq-accent)]"
+                                  >
+                                    <option value="">—</option>
+                                    {options.map((opt) => (
+                                      <option key={opt} value={opt}>
+                                        {opt}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              );
+                            }
+                            if (customCol.type === 'tags') {
+                              const tagsList = Array.isArray(rawVal)
+                                ? rawVal.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+                                : [];
+                              const pool = collectCustomColumnOptionPool(customCol, customValuesMap);
+                              const hueMap = buildTagHueMap(pool);
+                              return (
+                                <div key={colKey} className="flex min-w-0 flex-wrap items-start gap-1 px-2.5 pt-[1px]">
+                                  {tagsList.length > 0 ? (
+                                    <>
+                                      {tagsList.slice(0, 3).map((tag) => (
+                                        <span
+                                          key={tag}
+                                          style={tagBadgeStyle(hueMap.get(tag) ?? 210)}
+                                          className="pq-tag-badge inline-flex max-w-full items-center truncate rounded-[var(--pq-radius-sm)] px-1.5 py-[2px] text-pq-xs font-medium leading-tight"
+                                        >
+                                          <span className="truncate">{tag}</span>
+                                        </span>
+                                      ))}
+                                      {tagsList.length > 3 ? (
+                                        <span className="self-center text-pq-xs text-[var(--pq-text-faint)]">
+                                          +{tagsList.length - 3}
+                                        </span>
+                                      ) : null}
+                                    </>
+                                  ) : (
+                                    <span className="text-pq-sm text-[var(--pq-text-faint)]">—</span>
+                                  )}
+                                </div>
+                              );
+                            }
+                            const displayStr = rawVal === undefined || rawVal === null || rawVal === '' ? '—' : String(rawVal);
+                            return (
+                              <div
+                                key={colKey}
+                                className="truncate px-2.5 pt-[2px] text-pq-sm text-[var(--pq-text-muted)]"
+                                title={displayStr !== '—' ? displayStr : undefined}
+                              >
+                                {displayStr}
+                              </div>
+                            );
+                          }
+                          return null;
+                        })}
+                        {allowHorizontalScroll ? <div aria-hidden="true" /> : null}
+                      </>
+                    )}
                   </div>
-                  {showAfterIndicator ? (
+                  {!shelf && showAfterIndicator ? (
                     <div className="pointer-events-none absolute -bottom-[1px] left-0 right-0 z-20 h-[2px] bg-[var(--pq-accent)]" />
                   ) : null}
                 </div>
@@ -2536,7 +2727,12 @@ export default function LiteraturePaperList({
           <div className="pq-acrylic pointer-events-auto flex flex-wrap items-center gap-1 rounded-[var(--pq-radius-md)] px-2.5 py-1.5">
             <span className="px-2 text-pq-sm font-medium tabular-nums text-[var(--pq-text)]">
               {l(`已选 ${selectedPaperIds.length} 篇`, `${selectedPaperIds.length} selected`)}
+              {offPage > 0 && <span className="ml-1 text-[var(--pq-text-muted)]" data-off-page={offPage}>
+                {l(`（含未显示的 ${offPage} 篇）`, `(${offPage} outside this page)`)}
+              </span>}
             </span>
+
+            {onReviewMetadata && <EnqueueSelection ids={selectedPaperIds} />}
 
             {onBatchFavorite ? (
               <button

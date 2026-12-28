@@ -1,0 +1,108 @@
+.rx-desk-cat {
+  flex-shrink: 0;
+  color: var(--pq-text-muted);
+  align-self: center;
+  padding: 8px 8px 15px;
+  width: min(100%, 189px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  border-radius: 10px;
+}
+.rx-desk-cat > svg { width: min(100%, 162px); height: auto; }
+.rx-desk-cat span { display: flex; align-items: center; gap: 4px; font-size: .74rem; max-width: 100%; }
+.rx-desk-cat span svg { flex: none; }
+.rx-desk-cat span b { font-weight: inherit; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.rx-desk-cat:is(:hover, :focus-visible) span { color: var(--pq-accent); }
+.rx-cat-heart, .rx-cat-open { opacity: 0; }
+:is(.rx-desk-cat,.rx-companion-option):is(:hover, :focus-visible) :is(.rx-cat-open, .rx-cat-heart) { opacity: 1; }
+:is(.rx-desk-cat,.rx-companion-option):is(:hover, :focus-visible) .rx-cat-closed { opacity: 0; }
+@media (max-height: 760px) {
+  .rx-desk-cat { padding: 4px; }
+  .rx-desk-cat > svg { max-width: 120px; }
+  .rx-desk-cat span { display: none; }
+}
+@media (max-height: 615px) {
+  .rx-desk-cat { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ambient="on"]:not([data-animations="off"]) .rx-desk-cat {
+    .rx-cup-steam { animation: rx-tea 4.7s ease-in-out infinite; }
+    .rx-cat-tail, .rx-panda-tail { animation: rx-tail 9s ease-in-out infinite; transform-origin: 145px 85px; }
+    .rx-bunny-ear { animation: rx-bunny-ear 7s ease-in-out infinite; transform-origin: 62px 36px; }
+    .rx-penguin-wing { animation: rx-wave 8s ease-in-out infinite; transform-origin: 126px 71px; }
+    &:is(:hover, :focus-visible) .rx-cat-heart { animation: rx-hello .35s ease-out; transform-origin: 28px 38px; }
+  }
+}
+@keyframes rx-tail { 0%, 55%, 100% { transform: rotate(0); } 72%, 91% { transform: rotate(10deg); } 84% { transform: rotate(-6deg); } }
+@keyframes rx-bunny-ear { 0%, 75%, 92%, 100% { transform: rotate(0); } 80%, 88% { transform: rotate(12deg); } 84% { transform: rotate(3deg); } }
+@keyframes rx-wave { 0%, 68%, 97%, 100% { transform: rotate(0); } 77%, 90% { transform: rotate(17deg); } 83% { transform: rotate(5deg); } }
+@keyframes rx-hello { from { transform: scale(.55) translateY(9px); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes rx-tea { 0% { opacity: 0; transform: translateY(2px); } 45% { opacity: .68; } 100% { opacity: 0; transform: translate(4px, -10px); } }
+
+.pq-icon-button.rx-clock-button { width: auto; min-width: 28px; gap: 5px; flex-shrink: 0; }
+.pq-icon-button.rx-clock-button[data-status] {
+  font-size: .768rem;
+  font-variant-numeric: tabular-nums;
+  padding-inline: 8px;
+  color: var(--pq-accent);
+  background: var(--pq-accent-soft);
+  white-space: nowrap;
+}
+.pq-icon-button.rx-clock-button[data-status="done"] { color: var(--rx-detail, var(--pq-accent)); }
+.rx-clock-button[data-status="paused"] span { opacity: .8; }
+@media (max-width: 860px) {
+  .pq-icon-button.rx-clock-button[data-status] { padding-inline: 4px; }
+  .pq-icon-button.rx-clock-button[data-status] svg { display: none; }
+}
+.rx-clock-dialog { width: clamp(358px, 21rem, 504px); }
+.rx-clock-dialog::backdrop { background: #11192408; }
+.rx-clock-scene {
+  position: relative;
+  isolation: isolate;
+  padding: 12px 14px 16px;
+  background: var(--rx-banner, var(--pq-surface-2));
+  border-bottom: 1px solid var(--pq-border);
+}
+.rx-clock-art {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 61%;
+  z-index: -1;
+  mask-image: linear-gradient(to right, transparent, #000 42%);
+}
+.rx-clock-scene .rx-desk-title button { background-color: var(--pq-surface-1); }
+.rx-clock-face {
+  display: block;
+  font-weight: 640;
+  letter-spacing: -.035em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.07;
+  margin-top: 8px;
+  font-size: 38px;
+}
+.rx-clock-track { position: absolute; inset: auto 0 0; height: 3px; background: var(--pq-border-soft); }
+.rx-clock-track span { display: block; height: 100%; background: var(--pq-accent); }
+.rx-clock-content { padding: 14px 15px 16px; }
+.rx-clock-presets, .rx-clock-controls { display: flex; gap: 6px; flex-wrap: wrap; font-size: .8rem; }
+.rx-clock-presets button, .rx-clock-presets label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 8px;
+  color: var(--pq-text-muted);
+  border: 1px solid var(--pq-border);
+  border-radius: 6px;
+  gap: 5px;
+  flex: 1 0 auto;
+}
+.rx-clock-presets button:hover { background: var(--pq-hover); }
+.rx-clock-presets button[aria-pressed="true"] { background-color: var(--pq-accent-soft); color: var(--pq-accent); border-color: var(--pq-accent-border-strong); }
+.rx-clock-presets input { width: 45px; background: none; color: var(--pq-text); outline: none; }
+.rx-clock-presets label:focus-within { outline: 2px solid var(--pq-accent-border-strong); }
+.rx-clock-content p { color: var(--pq-text-muted); margin-bottom: 12px; font-size: .79rem; }
+.rx-clock-content form p { margin-top: 10px; }
+.rx-clock-content form .rx-desk-action { width: 100%; }
+.rx-clock-content form .rx-desk-action:disabled { opacity: .55; }
+.rx-clock-controls button { flex: 1 0 auto; white-space: nowrap; min-height: 32px; font-size: .8rem; }

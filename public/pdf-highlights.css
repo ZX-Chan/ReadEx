@@ -5,6 +5,12 @@
   text-decoration: underline color-mix(in srgb, var(--pq-accent) 70%, transparent);
 }
 
+@media screen {
+  ::highlight(readex-guide) {
+    text-decoration: underline 1px color-mix(in srgb, var(--pq-accent) 60%, transparent);
+  }
+}
+
 ::highlight(readex-hover) {
   background-color: color-mix(in srgb, var(--pq-accent) 18%, transparent);
 }

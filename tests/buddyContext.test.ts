@@ -307,6 +307,14 @@ test('term trace preserves word boundaries, symbols and metacharacters', () => {
   assert.deepEqual(findTermOccurrences(doc, ''), []);
 });
 
+test('trace avoids chopped English context, respects acronym case and marks the matching words', () => {
+  const doc = buildBuddyIndex('# Page 1\nTitle of the paper\nAbstract\nMOVE is a baseline. Experiments may move on.\n# Page 3\nWe move quickly.\n# Page 4\nFirst sentence. We use MOVE twice. Last sentence.');
+  const hits = findTermOccurrences(doc, 'MOVE');
+  assert.deepEqual(hits.map(hit => hit.quote), ['MOVE is a baseline.', 'We use MOVE twice.']);
+  for (const hit of hits) assert.equal(hit.quote.slice(hit.matchOffset, hit.matchOffset + hit.match.length), 'MOVE');
+  assert.equal(findTermOccurrences(buildBuddyIndex('我们研究阅 读 体 验。'), '阅读体验')[0].match, '阅读体验');
+});
+
 test('passage scope keeps one short run, supports pinning and replay, never includes an adjacent paragraph or history', () => {
   const source = '# Page 4\n2 Method\nThis is outside the interest area.\n' +
     'The target passage crosses\na real line wrap.\nAnother paragraph about medication.\n' +
@@ -392,4 +400,75 @@ test('missing, zero and invalid stored panel widths leave room for chat', () => 
     if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
     else Reflect.deleteProperty(globalThis, 'localStorage');
   }
+});
+
+test('guide resolves the pointed sentence across printed lines and keeps the original paper budget', () => {
+  const source = '# Page 1\n2 Approach\nCalibration adjusts the score. We\nincorporate a position prior and measure\nhow much recall changes. Fig. 2 shows a 0.7 point gain.\n\nOther work.';
+  const index = buildBuddyIndex(source);
+  const position = { page: 1, needle: 'Calibration adjusts the score. We', guided: true, lineChar: 4 };
+  const first = turn({ index, position });
+  const second = turn({ index, position: { ...position, lineChar: 31 } });
+  const middle = turn({ index, position: { ...position, needle: 'incorporate a position prior and measure' } });
+  assert.equal(first.guideQuote?.text, 'Calibration adjusts the score.');
+  assert.equal(second.guideQuote?.text, 'We incorporate a position prior and measure how much recall changes.');
+  assert.deepEqual(middle.guideQuote, second.guideQuote);
+  assert.match(second.content, /Near "We incorporate/);
+  assert.equal(second.reading.paperTokens, first.reading.paperTokens);
+  assert.equal(second.documentText, first.documentText);
+  const fig = turn({ index, position: { ...position, needle: 'how much recall changes. Fig. 2 shows a 0.7 point gain.', lineChar: 31 } });
+  assert.equal(fig.guideQuote?.text, 'Fig. 2 shows a 0.7 point gain.');
+  assert.equal(turn({ index, position: { ...position, needle: 'absent' } }).guideQuote, undefined);
+  assert.equal(turn({ index, position: { ...position, needle: '2 Approach' } }).guideQuote, undefined);
+});
+
+test('guide keeps Chinese punctuation, skips incomplete or uncertain spans, and yields to explicit sources', () => {
+  const index = buildBuddyIndex('# Page 1\n前一句。模型的\n效果提高了。下一项呢？\n\n文末还没讲完\n\n# Page 2\nNext page.');
+  const position = { page: 1, needle: '效果提高了。下一项呢？', guided: true, lineChar: 1 };
+  const guided = turn({ index, position });
+  assert.equal(guided.guideQuote?.text, '模型的效果提高了。');
+  assert.equal(turn({ index, position: { ...position, lineChar: 8 } }).guideQuote?.text, '下一项呢？');
+  assert.equal(turn({ index, position: { ...position, needle: '文末还没讲完' } }).guideQuote, undefined);
+  assert.equal(turn({ index, position: { ...position, guided: false } }).guideQuote, undefined);
+  assert.equal(turn({ index, position, pinned: { page: 2 } }).guideQuote, undefined);
+  assert.equal(turn({ index, position, question: '介绍第2页' }).guideQuote, undefined);
+  assert.equal(turn({ index, position, attachments: [quote] }).guideQuote, undefined);
+  assert.equal(turn({ index, position, scope: 'attachments', attachments: [quote] }).guideQuote, undefined);
+  assert.equal(turn({ index, position, scope: 'passage' }).guideQuote?.text, guided.guideQuote?.text);
+});
+
+test('guide matches split Chinese text and keeps the original PDF offsets and numbers', () => {
+  const body = '这 是 ⼀ 段 测 试 ⽂ 本 。 指 针 在 第 ⼆ 句 。\n\n实 验 结 果 。 召 回 率 从 72.5% 提 升 ⾄ 81.2% 。';
+  const index = buildBuddyIndex('# Page 1\n' + body);
+  const position = { page: 1, needle: '这是⼀段测试⽂本。指针在第⼆句。', guided: true, lineChar: 11 };
+  const match = turn({ index, position });
+  assert.deepEqual(match.guideQuote, { page: 1, start: body.indexOf('指 针'), text: '指针在第二句。' });
+  assert.equal(turn({ index, position: { ...position, lineChar: 2 } }).guideQuote?.text, '这是一段测试文本。');
+  const needle = '实验结果。召回率从 72.5% 提升至 81.2%。';
+  const reading = turn({ index, position: { ...position, needle }, scope: 'passage' });
+  assert.equal(reading.guideQuote?.text, '召回率从 72.5% 提升至 81.2%。');
+  assert.equal(reading.reading.offset, body.indexOf('实 验'));
+  assert.equal(index.pages.get(1)?.text, body);
+  for (const wrong of ['72.4', '7 2.5', '−72.5']) {
+    assert.equal(turn({ index, position: { ...position, needle: needle.replace('72.5', wrong) } }).guideQuote, undefined);
+  }
+});
+
+test('guide does not select a duplicated physical line or a clipped sentence at a token boundary', () => {
+  const repeated = buildBuddyIndex('# Page 1\n下 ⾬ 天 很 适 合 阅 读 。\n\n下雨天很适合阅读。');
+  const position = { page: 1, needle: '下雨天很适合阅读。', guided: true, lineChar: 2 };
+  assert.equal(turn({ index: repeated, position }).guideQuote, undefined);
+  const sentence = 'The same words on two lines.';
+  const duplicate = buildBuddyIndex('# Page 1\n' + sentence + '\n\n' + sentence);
+  assert.equal(turn({ index: duplicate, position: { ...position, needle: sentence } }).guideQuote, undefined);
+
+  const needle = 'prior to the experiment. A second sentence starts here.';
+  const index = buildBuddyIndex('# Page 1\n' + 'x'.repeat(1234) + ' ' + needle + ' A final line.'.repeat(10));
+  assert.equal(index.passages.length, 2);
+  const plan = turn({ index, position: { ...position, needle, lineChar: 27 }, scope: 'passage' });
+  assert.equal(plan.guideQuote?.text, 'A second sentence starts here.');
+  assert.ok(plan.documentText.includes(plan.guideQuote!.text));
+  assert.equal(plan.reading.offset, index.passages[1].start);
+
+  const partial = buildBuddyIndex('# Page 1\n' + 'x'.repeat(1260) + ' we discussed the previous paper in detail. Next topic.');
+  assert.equal(turn({ index: partial, position: { ...position, needle: 'paper in detail.' } }).guideQuote, undefined);
 });

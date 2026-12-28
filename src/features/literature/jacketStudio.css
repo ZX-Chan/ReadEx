@@ -1,0 +1,117 @@
+.rx-jacket-studio {
+  margin: auto;
+  width: min(788px, 100vw - 28px);
+  border: 1px solid var(--pq-border);
+  border-radius: var(--pq-radius-lg);
+  box-shadow: var(--pq-shadow-dialog);
+  padding: 0;
+  color: var(--pq-text);
+  background: var(--pq-surface-1);
+  max-height: calc(100vh - 28px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: clamp(13px, .875rem, 17px);
+  -webkit-app-region: no-drag;
+}
+.rx-jacket-studio::backdrop { background: rgb(6 18 28 / 32%); }
+.rx-jacket-studio header, .rx-jacket-studio h2, .rx-jacket-studio footer, .rx-jacket-studio button,
+.rx-jacket-options { display: flex; gap: 7px; align-items: center; }
+.rx-jacket-studio h2 { font-weight: 600; font-size: 1.05em; }
+.rx-jacket-studio header, .rx-jacket-studio footer { justify-content: space-between; padding: 12px 18px; }
+.rx-jacket-studio header { border-bottom: 1px solid var(--pq-border); }
+.rx-jacket-studio header button { padding: 5px; }
+.rx-jacket-studio button { justify-content: center; padding: 5px 10px; border-radius: 6px; }
+.rx-jacket-studio button:enabled:hover { background: var(--pq-hover); }
+.rx-jacket-studio button:disabled { opacity: .55; }
+.rx-jacket-layout {
+  display: grid;
+  grid-template-columns: minmax(0, .64fr) minmax(0, 1fr);
+  gap: 22px;
+  align-items: center;
+  padding: 18px 20px;
+}
+.rx-jacket-preview .rx-jacket {
+  height: 256px;
+  padding: 14px 14px 0 19px;
+  font-size: 16px;
+  box-shadow: 0 9px 14px -9px color-mix(in srgb, var(--rx-print) 42%, transparent);
+  border-radius: 4px 9px 9px 4px;
+}
+.rx-jacket-preview .rx-jacket-title strong { font-size: 18px; }
+.rx-jacket-preview .rx-imprint span, .rx-jacket-preview .rx-byline { font-size: 12px; }
+.rx-jacket-preview .rx-byline { margin-bottom: 69px; }
+.rx-jacket-preview .rx-jacket-art, .rx-jacket-preview .rx-jacket-scene { height: 64px; }
+.rx-jacket-preview .rx-figure-byline { font-size: 12px; }
+.rx-jacket-layout fieldset { min-width: 0; }
+.rx-jacket-options { flex-wrap: wrap; }
+.rx-jacket-options button {
+  border: 1px solid var(--pq-border);
+  font-size: .94em;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+.rx-jacket-scenes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-block: 15px;
+}
+.rx-jacket-scenes button {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 1px solid var(--pq-border);
+  overflow: hidden;
+  text-align: left;
+  font-size: clamp(12px, .78rem, 14px);
+}
+.rx-jacket-scenes button .rx-scene-art { width: 100%; height: 50px; }
+.rx-jacket-scenes button span { display: flex; align-items: center; gap: 2px; padding: 5px 7px; white-space: nowrap; }
+.rx-jacket-scenes button span svg {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  padding: 2px;
+  border-radius: 50%;
+  color: var(--pq-accent-button-text);
+  background: var(--pq-accent-button-bg);
+}
+.rx-jacket-studio button[aria-pressed=true] {
+  color: var(--pq-accent);
+  background: var(--pq-accent-soft);
+  border-color: currentColor;
+  box-shadow: 0 0 0 1px currentColor;
+  font-weight: 550;
+}
+.rx-jacket-studio p { font-size: .91em; color: var(--pq-text-muted); }
+.rx-jacket-studio > p { padding: 12px 20px; }
+.rx-jacket-studio [role=alert] { color: var(--pq-danger); }
+.rx-jacket-studio footer { justify-content: flex-end; border-top: 1px solid var(--pq-border); }
+.rx-jacket-studio footer button { min-width: 5em; }
+.rx-jacket-studio footer button:last-child:not(:only-child) {
+  color: var(--pq-accent-button-text);
+  background: var(--pq-accent-button-bg);
+}
+.rx-jacket-studio footer button:last-child:not(:only-child):enabled:hover { filter: brightness(1.09); }
+@media (max-width: 760px) {
+  .rx-jacket-layout { grid-template-columns: minmax(0, .57fr) minmax(0, 1fr); }
+  .rx-jacket-scenes { gap: 7px; }
+  .rx-jacket-scenes button span { padding-inline: 4px; }
+  .rx-jacket-scenes button { font-size: 12px; }
+}
+@media (max-width: 660px), (max-height: 540px) {
+  .rx-jacket-studio header, .rx-jacket-studio footer { padding-block: 8px; }
+  .rx-jacket-layout { padding: 12px; gap: 15px; }
+  .rx-jacket-scenes { margin-block: 11px; }
+  .rx-jacket-options button { padding-inline: 6px; }
+  .rx-jacket-scenes button span { padding-inline: 5px; }
+}
+@media (max-width: 625px) {
+  .rx-jacket-scenes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 548px) {
+  .rx-jacket-layout { display: flex; flex-direction: column; }
+  .rx-jacket-preview { width: 210px; }
+}

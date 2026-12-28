@@ -1,97 +1,38 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+import { buildSync } from 'esbuild';
 import react from '@vitejs/plugin-react';
 
-function manualChunks(id: string) {
-  const normalized = id.replace(/\\/g, '/');
-
-  if (!normalized.includes('/node_modules/')) {
-    return undefined;
-  }
-
-  if (
-    normalized.includes('/node_modules/pdfjs-dist/') ||
-    normalized.includes('/node_modules/react-pdf/')
-  ) {
-    return 'vendor-pdf';
-  }
-
-  if (
-    normalized.includes('/node_modules/lucide-react/')
-  ) {
-    return 'vendor-icons';
-  }
-
-  if (
-    normalized.includes('/node_modules/llamaindex/') ||
-    normalized.includes('/node_modules/@llamaindex/')
-  ) {
-    return 'vendor-llamaindex';
-  }
-
-  if (
-    normalized.includes('/node_modules/katex/') ||
-    normalized.includes('/node_modules/react-markdown/') ||
-    normalized.includes('/node_modules/rehype-') ||
-    normalized.includes('/node_modules/remark-') ||
-    normalized.includes('/node_modules/unified/') ||
-    normalized.includes('/node_modules/mdast-') ||
-    normalized.includes('/node_modules/micromark') ||
-    normalized.includes('/node_modules/hast') ||
-    normalized.includes('/node_modules/unist-') ||
-    normalized.includes('/node_modules/vfile')
-  ) {
-    return 'vendor-markdown';
-  }
-
-  if (
-    normalized.includes('/node_modules/@tiptap/') ||
-    normalized.includes('/node_modules/prosemirror-')
-  ) {
-    return 'vendor-tiptap';
-  }
-
-  if (normalized.includes('/node_modules/cytoscape/')) {
-    return 'vendor-cytoscape';
-  }
-
-  if (
-    normalized.includes('/node_modules/docxtemplater/') ||
-    normalized.includes('/node_modules/pizzip/') ||
-    normalized.includes('/node_modules/adm-zip/') ||
-    normalized.includes('/node_modules/temml/') ||
-    normalized.includes('/node_modules/mathml2omml/') ||
-    normalized.includes('/node_modules/@xmldom/')
-  ) {
-    return 'vendor-docx';
-  }
-
-  if (
-    normalized.includes('/node_modules/lowlight/') ||
-    normalized.includes('/node_modules/highlight.js/')
-  ) {
-    return 'vendor-highlight';
-  }
-
-  if (normalized.includes('/node_modules/sql.js/')) {
-    return 'vendor-sql';
-  }
-
-  if (
-    normalized.includes('/node_modules/react/') ||
-    normalized.includes('/node_modules/react-dom/') ||
-    normalized.includes('/node_modules/scheduler/') ||
-    normalized.includes('/node_modules/zustand/')
-  ) {
-    return 'vendor-react';
-  }
-
-  return 'vendor';
+// Load a local classic script before any deferred renderer modules. Keep the
+// same schedule, storage validation and scene rotation as the live store.
+function earlyTheme(): Plugin {
+  const fileName = 'readex-theme.js';
+  const bundle = () => buildSync({
+    entryPoints: ['src/features/appearance/firstPaint.ts'],
+    bundle: true, format: 'iife', target: 'chrome120', minify: true, write: false,
+  }).outputFiles[0].contents;
+  return {
+    name: 'readex-early-theme',
+    configureServer(server) {
+      server.middlewares.use('/' + fileName, (_req, res) => {
+        res.setHeader('Content-Type', 'text/javascript');
+        res.end(bundle());
+      });
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName, source: bundle() });
+    },
+    transformIndexHtml() {
+      return [{ tag: 'script', attrs: { src: './' + fileName }, injectTo: 'head-prepend' }];
+    },
+  };
 }
 
-export default defineConfig(() => ({
+// Let Vite follow dynamic imports. Broad vendor groups also pull shared
+// runtime helpers into PDF.js and KaTeX, forcing both onto the library screen.
+export default defineConfig({
   base: './',
   clearScreen: false,
-  plugins: [react()],
+  plugins: [earlyTheme(), react()],
   server: {
     host: '127.0.0.1',
     port: 1420,
@@ -110,9 +51,6 @@ export default defineConfig(() => ({
       checks: {
         pluginTimings: false,
       },
-      output: {
-        manualChunks,
-      },
     },
   },
-}));
+});

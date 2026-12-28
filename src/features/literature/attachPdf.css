@@ -1,0 +1,93 @@
+.rx-attach {
+  width: min(43rem, 100vw - 28px);
+  max-height: min(90dvh, 100vh - 24px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--pq-text);
+  background: var(--pq-surface-1);
+  border: 1px solid var(--pq-border-strong);
+  box-shadow: var(--pq-shadow-dialog);
+  border-radius: var(--pq-radius-lg);
+  font-size: .9rem;
+  -webkit-app-region: no-drag;
+}
+.rx-attach[open] { display: flex; flex-direction: column; }
+.rx-attach::backdrop { background: rgb(9 18 25 / 26%); }
+.rx-attach > :is(header, footer) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem;
+  padding: .75rem 1rem;
+  flex: none;
+}
+.rx-attach header svg:first-child { color: var(--pq-accent); }
+.rx-attach header button { margin-left: auto; padding: .25rem; border-radius: var(--pq-radius-sm); }
+.rx-attach header button:hover { background: var(--pq-hover); }
+.rx-attach section { overflow: auto; padding: .25rem 1rem .9rem; overscroll-behavior: contain; }
+.rx-attach-body { display: grid; grid-template-columns: minmax(10rem, 38%) minmax(0, 1fr); gap: 1.2rem; }
+.rx-attach-body[data-large] { grid-template-columns: minmax(0, 1fr); }
+.rx-attach-page {
+  position: relative;
+  display: grid;
+  padding: .85rem;
+  place-items: center;
+  min-height: 10rem;
+  color: var(--pq-text-muted);
+  border-radius: var(--pq-radius-md);
+  background: var(--pq-surface-2);
+  cursor: zoom-in;
+}
+.rx-attach-body[data-large] .rx-attach-page { cursor: zoom-out; }
+.rx-attach-page img { width: 100%; box-shadow: 0 2px 5px rgb(0 0 0 / 14%); }
+.rx-attach-page span {
+  position: absolute;
+  right: .5rem;
+  bottom: .5rem;
+  padding: .32rem;
+  color: var(--pq-text);
+  background: var(--pq-surface-1);
+  border: 1px solid var(--pq-border);
+  border-radius: var(--pq-radius-sm);
+}
+.rx-attach-details { display: flex; flex-direction: column; justify-content: center; gap: .95rem; overflow-wrap: anywhere; }
+.rx-attach-details > div + div { border-top: 1px solid var(--pq-border); padding-top: .95rem; }
+.rx-attach-details strong, .rx-attach-details small { display: block; }
+.rx-attach-details small { color: var(--pq-text-muted); margin-bottom: .3rem; font-size: .8rem; }
+.rx-attach-details p, .rx-attach-note { font-size: .84rem; margin-top: .3rem; color: var(--pq-text-muted); }
+.rx-attach-details code { display: block; margin-top: .3rem; font-size: .8rem; }
+.rx-attach-details label, .rx-id-match { display: flex; gap: .4rem; align-items: flex-start; font-size: .85rem; }
+.rx-attach-details label { color: var(--pq-warning); cursor: pointer; }
+.rx-attach-details input { margin-top: .18rem; accent-color: var(--pq-accent); }
+.rx-id-match { color: var(--pq-accent); align-items: center; }
+.rx-title-warning { color: var(--pq-warning); font-size: .85rem; }
+.rx-attach-note { margin-top: .8rem; }
+.rx-attach [role=alert] { color: var(--pq-error); overflow-wrap: anywhere; margin-bottom: .8rem; }
+.rx-attach footer { border-top: 1px solid var(--pq-border); justify-content: flex-end; }
+.rx-attach footer button { padding: .4rem .85rem; }
+.rx-attach footer button:first-child { margin-right: auto; }
+@media (max-height: 640px), (max-width: 860px) {
+  .rx-attach { max-height: calc(100dvh - 18px); font-size: min(.9rem, 21px); }
+  .rx-attach > :is(header, footer) { padding: 9px 13px; gap: 7px; }
+  .rx-attach section { padding: 4px 13px 12px; }
+  .rx-attach-body { grid-template-columns: minmax(140px, 35%) minmax(0, 1fr); gap: 14px; }
+  .rx-attach-body:not([data-large]) .rx-attach-page {
+    align-self: start;
+    position: sticky;
+    top: 0;
+    padding: 8px;
+    min-height: 120px;
+  }
+  .rx-attach-body:not([data-large]) img { max-height: 51vh; object-fit: contain; }
+  .rx-attach-body[data-large] .rx-attach-page span { top: 8px; bottom: auto; }
+  .rx-attach-details { gap: .6em; }
+  .rx-attach-details > div + div { padding-top: .6em; }
+  .rx-attach-details :is(label, small, code, p, span), .rx-attach-note { font-size: .9em; }
+  .rx-attach footer button { font-size: min(.88rem, 18px); padding: 7px 12px; }
+}
+@media (max-width: 32rem) {
+  .rx-attach .rx-attach-body { grid-template-columns: minmax(0, 1fr); }
+  .rx-attach-body:not([data-large]) img { max-height: 8rem; width: auto; }
+  .rx-attach footer button { padding-inline: .5rem; }
+}

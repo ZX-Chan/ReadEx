@@ -1,7 +1,10 @@
 import clsx from 'clsx';
+import { LibrarySlip } from '../../desk/ReadingSlip';
+import { QueueButton } from '../../desk/ReadingDeskPanel';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   AlertCircle,
+  Paperclip,
   MessageSquareText,
   BookOpenText,
   Check,
@@ -10,7 +13,7 @@ import {
   ChevronDown,
   Copy,
   ExternalLink,
-  FileText,
+  Keyboard,
   Languages,
   Loader2,
   Pencil,
@@ -42,7 +45,7 @@ import {
 } from '../literatureUi';
 import { openExternalUrl } from '../../../services/desktop';
 import { displayVenueName, lookupVenueRankings } from '../../../utils/venueRankings';
-import { lookupJournalRank } from '../../../utils/journalRank';
+import { canHaveJournalRank, lookupJournalRank } from '../../../utils/journalRank';
 import { useJournalRanks } from '../useJournalRanks';
 import { VenueBadges } from './VenueBadges';
 import { metadataSourceName, preprintDoi } from '../metadataReview';
@@ -58,6 +61,7 @@ interface LiteraturePaperDetailsProps {
   quickNotes: QuickNotes | null;
   resume?: PaperResume;
   hasLocalPdf?: boolean;
+  onAttachPdf?: (paper: LiteraturePaper) => void;
   onOpenDiscussion?: (paper: LiteraturePaper, link: DiscussionLink) => void;
   selectedPaper: LiteraturePaper | null;
   allTags?: LiteratureTag[];
@@ -68,7 +72,7 @@ interface LiteraturePaperDetailsProps {
   titleDisplayMode?: TitleDisplayMode;
   showTranslatedTitles?: boolean;
   onTranslateTitle?: (title: string) => Promise<string>;
-  onOpenPaper: (paper: LiteraturePaper) => void;
+  onOpenPaper: (paper: LiteraturePaper, page?: number) => void;
   onSavePaper: (request: UpdatePaperRequest) => void;
   onReviewMetadata?: (paper: LiteraturePaper) => void;
   needsMetadataReview?: boolean;
@@ -351,6 +355,7 @@ export default function LiteraturePaperDetails({
   quickNotes,
   resume,
   hasLocalPdf,
+  onAttachPdf,
   onOpenDiscussion,
   selectedPaper,
   allTags = [],
@@ -566,7 +571,7 @@ export default function LiteraturePaperDetails({
   const volume = ranks.proceedings;
   const confirmation = ranks.basis === 'doi' && selectedPaper?.publication
     ? verifiedVenues.read(selectedPaper.publication.trim(), selectedPaper) : null;
-  const journalIndex = useJournalRanks(Boolean(selectedPaper));
+  const journalIndex = useJournalRanks(canHaveJournalRank(selectedPaper?.publication, ranks));
   const journal = lookupJournalRank(journalIndex, selectedPaper?.publication, ranks);
   const venueParts = [
     ranks.shortName || selectedPaper?.publication?.trim() || null,
@@ -809,19 +814,22 @@ export default function LiteraturePaperDetails({
               <div className="pq-inspector-actions">
                 <button
                   type="button"
-                  disabled={!hasPdf}
-                  onClick={() => onOpenPaper(selectedPaper)}
+                  disabled={!hasPdf && (!onAttachPdf || saving)}
+                  data-attach-pdf={!hasPdf && onAttachPdf ? true : undefined}
+                  onClick={() => hasPdf ? onOpenPaper(selectedPaper) : onAttachPdf?.(selectedPaper)}
                   className="pq-hero-cta min-w-0 flex-1 whitespace-nowrap px-2 text-pq-base"
-                  title={resume?.page ? l('上次读到第 ' + resume.page + ' 页', 'Last read on page ' + resume.page) :
-                    hasPdf ? l('打开阅读', 'Open Reader') : l('未关联 PDF', 'No PDF attached')}
+                  title={!hasPdf ? l('关联本地 PDF', 'Attach a local PDF') : resume?.page
+                    ? l('上次读到第 ' + resume.page + ' 页', 'Last read on page ' + resume.page)
+                    : l('打开阅读', 'Open Reader')}
                 >
-                  <BookOpenText className="h-4 w-4 shrink-0" strokeWidth={2} />
-                  <span>{!hasPdf ? l('无 PDF', 'No PDF') : resume || selectedPaper.lastReadAt
+                  {hasPdf ? <BookOpenText className="h-4 w-4 shrink-0" strokeWidth={2} /> : <Paperclip size={15} />}
+                  <span>{!hasPdf ? onAttachPdf ? l('关联 PDF', 'Attach PDF') : l('无 PDF', 'No PDF') : resume || selectedPaper.lastReadAt
                     ? l('继续阅读', 'Resume') : l('打开阅读', 'Open Reader')}</span>
                   {hasPdf && resume?.page ? <small>p.{resume.page}</small> : null}
                 </button>
 
                 <div className="pq-inspector-tools">
+                  {quickNotes && <QueueButton id={selectedPaper.id} />}
                   <button
                     type="button"
                     onClick={handleToggleFavorite}
@@ -890,6 +898,7 @@ export default function LiteraturePaperDetails({
                   </button>
                 </div>
               </div>
+              {hasPdf && <LibrarySlip paperId={selectedPaper.id} onOpen={page => onOpenPaper(selectedPaper, page)} />}
               {discussion && onOpenDiscussion && hasPdf && (
                 <button type="button" className="pq-resume-chat" onClick={() => onOpenDiscussion(selectedPaper, discussion)}
                   title={l('返回上次讨论', 'Resume discussion') + ' · ' + discussion.question}>
@@ -1197,16 +1206,21 @@ export default function LiteraturePaperDetails({
             )}
           </div>
         ) : (
-          <div className="flex h-full min-h-[260px] flex-col items-center justify-center px-6 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--pq-surface-2)] text-[var(--pq-text-faint)]">
-              <FileText className="h-5 w-5" strokeWidth={1.7} />
-            </div>
-            <div className="mt-3 text-pq-base font-semibold text-[var(--pq-text)]">
-              {l('未选择文献', 'No Paper Selected')}
-            </div>
-            <div className="mt-1 text-pq-sm leading-5 text-[var(--pq-text-faint)]">
-              {l('点击列表中的文献，即可查看 AI 概览与详细信息。', 'Select a paper to inspect AI overview and details.')}
-            </div>
+          <div className="rx-inspector-keys">
+            <h3><Keyboard size={18} />{l('文库快捷键', 'Library shortcuts')}</h3>
+            <dl>
+              {[
+                ['/', l('搜索文献', 'Find a paper')],
+                ['hey', l('在搜索框里问 Buddy', 'Ask Buddy in search')],
+                ['↑ ↓', l('选择文献', 'Select a paper')],
+                ['Enter', l('打开阅读', 'Open paper')],
+                ['[ ]', l('开合左右侧栏', 'Toggle side panels')],
+                [window.paperquay?.platform === 'darwin' ? '⌘ K' : 'Ctrl K', l('命令面板', 'Command palette')],
+                [window.paperquay?.platform === 'darwin' ? '⌘ ⇧ T' : 'Ctrl ⇧ T', l('恢复误关的论文', 'Reopen paper')],
+              ].map(([keys, action]) => (
+                <div key={keys}><dt>{action}</dt><dd>{keys.split(' ').map(key => <kbd key={key}>{key}</kbd>)}</dd></div>
+              ))}
+            </dl>
           </div>
         )}
       </div>

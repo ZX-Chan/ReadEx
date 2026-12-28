@@ -1,4 +1,6 @@
 import clsx from 'clsx';
+import { DeskLink } from '../../desk/ReadingDeskPanel';
+import { DeskCat } from '../../desk/DeskCat';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -569,9 +571,7 @@ export default function LiteratureCategorySidebar({
               'ml-2 shrink-0 text-pq-sm tabular-nums',
               isSelected
                 ? 'font-medium text-[var(--pq-accent)]'
-                : category.paperCount > 0
-                  ? 'text-[var(--pq-text-faint)]'
-                  : 'text-[var(--pq-text-faint)] opacity-45',
+                : 'text-[var(--pq-text-faint)]',
             )}
           >
             {category.paperCount}
@@ -610,6 +610,7 @@ export default function LiteratureCategorySidebar({
           </div>
           <div className="space-y-0.5">
             {systemCategories.map(renderCategoryRow)}
+            <DeskLink onClose={onClose} />
           </div>
         </div>
 
@@ -704,6 +705,8 @@ export default function LiteratureCategorySidebar({
           ))}
         </section>
       )}
+
+      <DeskCat />
 
       {contextMenu ? (
         <FloatingMenuSurface

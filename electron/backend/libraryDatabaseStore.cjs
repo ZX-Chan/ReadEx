@@ -3,6 +3,8 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { DatabaseSync, sqlStringLiteral, withTransaction } = require('./nodeSqlite.cjs');
 const { normalizeDoi } = require('./publicationIdentifiers.mjs');
+const { hasFulltextFts, searchFulltext } = require('./libraryFulltext.cjs');
+const { createLibrarySearchReader } = require('./librarySearchReader.cjs');
 const { decryptSecret, encryptSecret } = require('./secretStorage.cjs');
 const { cleanString, readJson, writeJsonSync } = require('./utils.cjs');
 
@@ -203,59 +205,12 @@ function createSchema(db) {
 
 const MAX_FULLTEXT_CHARS = 250_000;
 
-function hasFulltextFts(db) {
-  const row = db
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'paper_fulltext_fts'")
-    .get();
-  return Boolean(row?.name);
-}
-
 function normalizeFulltextContent(rawText) {
   return String(rawText ?? '')
     .replace(/\u0000/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, MAX_FULLTEXT_CHARS);
-}
-
-function buildFulltextSnippet(text, query) {
-  const content = String(text ?? '');
-  const trimmedQuery = String(query ?? '').trim();
-  if (!content || !trimmedQuery) return '';
-  const lower = content.toLowerCase();
-  const terms = [
-    trimmedQuery.toLowerCase(),
-    ...trimmedQuery
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((t) => t.length >= 2),
-  ];
-  let idx = -1;
-  let matchLen = trimmedQuery.length;
-  for (const term of terms) {
-    const pos = lower.indexOf(term);
-    if (pos >= 0) {
-      idx = pos;
-      matchLen = term.length;
-      break;
-    }
-  }
-  if (idx < 0) return content.slice(0, 96);
-  const start = Math.max(0, idx - 32);
-  const end = Math.min(content.length, idx + matchLen + 60);
-  const prefix = start > 0 ? '…' : '';
-  const suffix = end < content.length ? '…' : '';
-  return `${prefix}${content.slice(start, end).trim()}${suffix}`;
-}
-
-function buildSafeFtsMatchQuery(query) {
-  const tokens = String(query ?? '')
-    .trim()
-    .split(/[\s"'*():^+\-.,;/\\]+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2 && /[a-z0-9]/i.test(t));
-  if (tokens.length === 0) return '';
-  return tokens.map((token) => `"${token.replace(/"/g, '')}"*`).join(' AND ');
 }
 
 function upsertFulltextRow(db, paperId, rawText) {
@@ -294,57 +249,6 @@ function pruneFulltextRows(db, validPaperIds) {
       if (deleteFts) deleteFts.run(row.paper_id);
     }
   }
-}
-
-function searchFulltextRows(db, rawQuery, limit = 50) {
-  const query = cleanString(rawQuery);
-  if (query.length < 2) return [];
-  const cap = Math.max(1, Math.min(200, Number(limit) || 50));
-  const results = new Map();
-  const containsCjk = /[\u4e00-\u9fff]/.test(query);
-
-  if (!containsCjk && hasFulltextFts(db)) {
-    const ftsQuery = buildSafeFtsMatchQuery(query);
-    if (ftsQuery) {
-      try {
-        const rows = db
-          .prepare(`
-            SELECT pf.paper_id AS paperId, pf.full_text AS fullText
-            FROM paper_fulltext_fts fts
-            JOIN paper_fulltext pf ON pf.paper_id = fts.paper_id
-            WHERE paper_fulltext_fts MATCH ?
-            LIMIT ?
-          `)
-          .all(ftsQuery, cap);
-        for (const row of rows) {
-          if (!results.has(row.paperId)) {
-            results.set(row.paperId, buildFulltextSnippet(row.fullText, query));
-          }
-        }
-      } catch {
-        // Fall through to LIKE query below.
-      }
-    }
-  }
-
-  if (results.size < cap) {
-    const pattern = `%${query.replace(/[%_\\]/g, '\\$&')}%`;
-    const rows = db
-      .prepare(`
-        SELECT paper_id AS paperId, full_text AS fullText
-        FROM paper_fulltext
-        WHERE full_text LIKE ? ESCAPE '\\' COLLATE NOCASE
-        LIMIT ?
-      `)
-      .all(pattern, cap);
-    for (const row of rows) {
-      if (!results.has(row.paperId)) {
-        results.set(row.paperId, buildFulltextSnippet(row.fullText, query));
-      }
-    }
-  }
-
-  return [...results.entries()].slice(0, cap).map(([paperId, snippet]) => ({ paperId, snippet }));
 }
 
 function tableHasPrimaryKey(db, tableName) {
@@ -430,6 +334,16 @@ function loadLibraryFromDb(db, appPaths, normalizeLibrary) {
   if (githubSync && typeof githubSync.token === 'string') {
     githubSync.token = decryptSecret(githubSync.token);
   }
+  return normalizeLibrary({
+    version: 1,
+    settings,
+    webdav,
+    githubSync,
+    ...loadCatalog(db),
+  }, appPaths);
+}
+
+function loadCatalog(db) {
   const categories = db.prepare(`
     SELECT
       id,
@@ -531,14 +445,7 @@ function loadLibraryFromDb(db, appPaths, normalizeLibrary) {
     })),
   }));
 
-  return normalizeLibrary({
-    version: 1,
-    settings,
-    webdav,
-    githubSync,
-    categories,
-    papers,
-  }, appPaths);
+  return { categories, papers };
 }
 
 function clearData(db) {
@@ -686,6 +593,42 @@ function restoreReferenceRows(db, refs, paperIds) {
   }
 }
 
+function attachmentWriter(db) {
+  const insertAttachment = db.prepare(`
+    INSERT INTO attachments (
+      id,
+      paper_id,
+      kind,
+      original_path,
+      stored_path,
+      relative_path,
+      file_name,
+      mime_type,
+      file_size,
+      content_hash,
+      created_at,
+      missing
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  return (paperId, attachment) => {
+    insertAttachment.run(
+      attachment.id,
+      paperId,
+      attachment.kind || 'pdf',
+      attachment.originalPath ?? null,
+      attachment.storedPath,
+      attachment.relativePath ?? null,
+      attachment.fileName,
+      attachment.mimeType,
+      Number(attachment.fileSize) || 0,
+      attachment.contentHash ?? null,
+      Number(attachment.createdAt) || 0,
+      boolToInteger(attachment.missing),
+    );
+  };
+}
+
 function saveLibraryToDb(db, appPaths, normalizeLibrary, library) {
   const normalized = normalizeLibrary(library, appPaths);
 
@@ -775,23 +718,7 @@ function saveLibraryToDb(db, appPaths, normalizeLibrary, library) {
       INSERT INTO paper_categories (paper_id, category_id, sort_order)
       VALUES (?, ?, ?)
     `);
-    const insertAttachment = db.prepare(`
-      INSERT INTO attachments (
-        id,
-        paper_id,
-        kind,
-        original_path,
-        stored_path,
-        relative_path,
-        file_name,
-        mime_type,
-        file_size,
-        content_hash,
-        created_at,
-        missing
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    const insertAttachment = attachmentWriter(db);
 
     for (const category of normalized.categories) {
       insertCategory.run(
@@ -847,22 +774,7 @@ function saveLibraryToDb(db, appPaths, normalizeLibrary, library) {
       (paper.categoryIds ?? []).forEach((categoryId, index) => {
         insertPaperCategory.run(paper.id, categoryId, index);
       });
-      (paper.attachments ?? []).forEach((attachment) => {
-        insertAttachment.run(
-          attachment.id,
-          paper.id,
-          attachment.kind || 'pdf',
-          attachment.originalPath ?? null,
-          attachment.storedPath,
-          attachment.relativePath ?? null,
-          attachment.fileName,
-          attachment.mimeType,
-          Number(attachment.fileSize) || 0,
-          attachment.contentHash ?? null,
-          Number(attachment.createdAt) || 0,
-          boolToInteger(attachment.missing),
-        );
-      });
+      (paper.attachments ?? []).forEach(attachment => insertAttachment(paper.id, attachment));
     }
 
     const survivingPaperIds = new Set(normalized.papers.map((paper) => paper.id));
@@ -890,7 +802,34 @@ function legacyRagIndexes(raw) {
 
 function createLibraryDatabaseStore(appPaths, helpers) {
   let db = openDatabase(appPaths.libraryDatabasePath);
+  let reader = createLibrarySearchReader(db, appPaths.libraryDatabasePath);
   const { normalizeLibrary } = helpers;
+  // Only the list IPC uses these read-only objects. Edits always start from
+  // a fresh store.load(). No secrets or PDF bodies in the catalog snapshot.
+  let cachedCatalog;
+  let expiry;
+  function clearCatalog() {
+    clearTimeout(expiry);
+    cachedCatalog = undefined;
+  }
+
+  function save(library) {
+    saveLibraryToDb(db, appPaths, normalizeLibrary, library);
+    clearCatalog();
+    reader.invalidate();
+  }
+
+  function checkPdfTarget({ paperId, contentHash, title, doi }) {
+    const current = db.prepare('SELECT title, doi FROM papers WHERE id = ?').get(paperId);
+    if (!current) return { status: 'missing' };
+    if (current.title !== title || normalizeDoi(current.doi) !== normalizeDoi(doi)) return { status: 'edited' };
+    const attached = db.prepare("SELECT content_hash FROM attachments WHERE paper_id = ? AND kind = 'pdf'").get(paperId);
+    if (attached) return { status: attached.content_hash === contentHash ? 'present' : 'occupied', paperId };
+    const duplicate = db.prepare("SELECT paper_id FROM attachments WHERE content_hash = ? AND kind = 'pdf'").get(contentHash);
+    if (duplicate) return { status: 'duplicate', paperId: duplicate.paper_id };
+    const settings = loadKeyValueTable(db, 'library_settings');
+    return { status: 'ready', storageDir: settings.storageDir || path.join(appPaths.dataDir, 'paperquay-data') };
+  }
 
   if (!databaseInitialized(db)) {
     const rawLibrary = readJson(appPaths.libraryPath, null);
@@ -902,6 +841,8 @@ function createLibraryDatabaseStore(appPaths, helpers) {
 
   return {
     close() {
+      clearCatalog();
+      void reader.close();
       if (db.isOpen) db.close();
     },
 
@@ -909,16 +850,39 @@ function createLibraryDatabaseStore(appPaths, helpers) {
       return loadLibraryFromDb(db, appPaths, normalizeLibrary);
     },
 
-    save(library) {
-      saveLibraryToDb(db, appPaths, normalizeLibrary, library);
+    readCatalog() {
+      const revision = db.prepare('PRAGMA data_version').get().data_version;
+      if (cachedCatalog?.revision !== revision) {
+        const { categories, papers } = normalizeLibrary(loadCatalog(db), appPaths);
+        cachedCatalog = { revision, categories, papers };
+      }
+      clearTimeout(expiry);
+      expiry = setTimeout(clearCatalog, 15_000);
+      expiry.unref();
+      return cachedCatalog;
     },
 
-    saveSync(library) {
-      saveLibraryToDb(db, appPaths, normalizeLibrary, library);
+    save,
+    saveSync: save,
+    checkPdfTarget,
+    attachFirstPdf(target, attachment, storageDir) {
+      const result = withTransaction(db, () => {
+        // A second picker, a sync, or a metadata edit can finish while the
+        // PDF is being copied. Only insert into the same, still-empty record.
+        const check = checkPdfTarget(target);
+        if (check.status !== 'ready') return check;
+        if (storageDir !== check.storageDir) return { status: 'moved' };
+        attachmentWriter(db)(target.paperId, attachment);
+        db.prepare('UPDATE papers SET updated_at = ? WHERE id = ?').run(attachment.createdAt, target.paperId);
+        return { status: 'saved', paperId: target.paperId };
+      });
+      if (result.status === 'saved') clearCatalog();
+      return result;
     },
     recordPaperRead(paperId, timestamp) {
       db.prepare('UPDATE papers SET last_read_at = MAX(COALESCE(last_read_at, 0), ?) WHERE id = ?')
         .run(timestamp, paperId);
+      clearCatalog();
     },
 
     saveReferences(paperId, refs, expectedDoi) {
@@ -940,15 +904,29 @@ function createLibraryDatabaseStore(appPaths, helpers) {
     },
 
     savePaperFulltext(paperId, text) {
-      return withTransaction(db, () => upsertFulltextRow(db, paperId, text));
+      const saved = withTransaction(db, () => upsertFulltextRow(db, paperId, text));
+      if (saved) reader.invalidate();
+      return saved;
     },
 
     listIndexedPaperIds() {
       return db.prepare('SELECT paper_id FROM paper_fulltext').all().map((row) => row.paper_id);
     },
 
+    searchPaperFulltextIds(query) {
+      return searchFulltext(db, { query: cleanString(query), idsOnly: true });
+    },
+
     searchPaperFulltext(query, limit = 50) {
-      return searchFulltextRows(db, query, limit);
+      return searchFulltext(db, { query: cleanString(query), limit });
+    },
+
+    matchPaperText(query) {
+      return reader.ids(cleanString(query));
+    },
+
+    previewPaperText(query, limit, paperIds) {
+      return reader.snippets(cleanString(query), limit, paperIds);
     },
 
     getUiMeta(key) {
@@ -1003,6 +981,8 @@ function createLibraryDatabaseStore(appPaths, helpers) {
       const replacementPath = `${appPaths.libraryDatabasePath}.restore-${Date.now()}.tmp`;
       await fsp.mkdir(path.dirname(appPaths.libraryDatabasePath), { recursive: true });
       await fsp.copyFile(snapshotPath, replacementPath);
+      await reader.close();
+      clearCatalog();
 
       if (db.isOpen) db.close();
 
@@ -1014,6 +994,7 @@ function createLibraryDatabaseStore(appPaths, helpers) {
       } finally {
         await fsp.rm(replacementPath, { force: true }).catch(() => {});
         db = openDatabase(appPaths.libraryDatabasePath);
+        reader = createLibrarySearchReader(db, appPaths.libraryDatabasePath);
       }
     },
   };

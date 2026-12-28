@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useState } from 'react';
+import { LocalDialog } from '../../../components/LocalDialog';
 import { Loader2, X } from 'lucide-react';
 import { useAppLocale, useLocaleText } from '../../../i18n/uiLanguage';
 import type { LiteratureCategory } from '../../../types/library';
@@ -7,7 +7,7 @@ import { parseQuickAddIdentifier } from '../../../utils/quickAddIdentifier';
 import { categoryDisplayName } from '../literatureUi';
 
 interface QuickAddIdentifierDialogProps {
-  open: boolean;
+  initialInput?: string;
   categories: LiteratureCategory[];
   defaultCategoryId?: string | null;
   busy: boolean;
@@ -17,7 +17,7 @@ interface QuickAddIdentifierDialogProps {
 }
 
 export function QuickAddIdentifierDialog({
-  open,
+  initialInput = '',
   categories,
   defaultCategoryId = null,
   busy,
@@ -27,46 +27,20 @@ export function QuickAddIdentifierDialog({
 }: QuickAddIdentifierDialogProps) {
   const l = useLocaleText();
   const locale = useAppLocale();
-  const [input, setInput] = useState('');
-  const [categoryId, setCategoryId] = useState('');
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const editableCategories = categories.filter((category) => !category.isSystem);
+  const editableCategories = categories.filter(category => !category.isSystem);
+  // The parent mounts a fresh form for every open. Retry and validation
+  // failures keep the user's edits, selection and folder intact.
+  const [input, setInput] = useState(initialInput);
+  const [categoryId, setCategoryId] = useState(() =>
+    defaultCategoryId && editableCategories.some(category => category.id === defaultCategoryId)
+      ? defaultCategoryId : '',
+  );
   const parsed = parseQuickAddIdentifier(input);
-
-  useEffect(() => {
-    if (!open) {
-      setInput('');
-      return undefined;
-    }
-    setCategoryId(
-      defaultCategoryId && editableCategories.some((c) => c.id === defaultCategoryId)
-        ? defaultCategoryId
-        : '',
-    );
-    const frame = window.requestAnimationFrame(() => inputRef.current?.focus());
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener('keydown', handleKey);
-    };
-  }, [busy, defaultCategoryId, open]);
-
-  if (!open) return null;
-
-  const dialog = (
-    <div
-      className="pq-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4 dark:bg-black/60"
-      onMouseDown={() => {
-        if (!busy) onClose();
-      }}
-    >
+  const title = l('通过 DOI 或论文链接添加', 'Add by DOI or paper link');
+  return (
+    <LocalDialog label={title} className="m-auto rounded-[var(--pq-radius-lg)] bg-transparent p-0 backdrop:bg-black/35 dark:backdrop:bg-black/60"
+      onDismiss={() => { if (!busy) onClose(); }}>
       <form
-        onMouseDown={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault();
           if (busy || !parsed) return;
@@ -76,7 +50,7 @@ export function QuickAddIdentifierDialog({
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-pq-base font-semibold text-[var(--pq-text)]">
-            {l('通过 DOI 或论文链接添加', 'Add by DOI or paper link')}
+            {title}
           </h2>
           <button
             type="button"
@@ -92,7 +66,7 @@ export function QuickAddIdentifierDialog({
         <div className="mt-3 space-y-2.5">
           <div>
             <input
-              ref={inputRef}
+              data-dialog-focus
               value={input}
               onChange={(event) => setInput(event.target.value)}
               disabled={busy}
@@ -127,7 +101,7 @@ export function QuickAddIdentifierDialog({
           </label>
 
           {error ? (
-            <div className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2.5 py-2 text-pq-sm text-[var(--pq-error)]">
+            <div role="alert" className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2.5 py-2 text-pq-sm text-[var(--pq-error)]">
               {error}
             </div>
           ) : null}
@@ -152,8 +126,6 @@ export function QuickAddIdentifierDialog({
           </button>
         </div>
       </form>
-    </div>
+    </LocalDialog>
   );
-
-  return typeof document === 'undefined' ? null : createPortal(dialog, document.body);
 }

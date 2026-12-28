@@ -1,5 +1,5 @@
 const path = require('node:path');
-const { app, BrowserWindow, clipboard, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, clipboard, ipcMain, nativeTheme, shell } = require('electron');
 const { createBackend } = require('./backend.cjs');
 const { applyAppProxySettings } = require('./backend/networkFetch.cjs');
 const { readJson } = require('./backend/utils.cjs');
@@ -59,7 +59,7 @@ function createWindow() {
     frame: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     icon: getAppIconPath(),
-    backgroundColor: '#fafaf9',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#141413' : '#f3f3f1',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

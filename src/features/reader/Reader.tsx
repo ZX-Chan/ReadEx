@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -36,16 +38,15 @@ import type {
 } from '../../types/library';
 import type { Note } from '../../types/notes';
 import type {
-  AssistantPanelKey,
   TranslationDisplayMode,
   WorkspaceItem,
 } from '../../types/reader';
-import DocumentReaderTab from './DocumentReaderTab';
-import { AssistantSidebar } from './AssistantSidebar';
+import { OnFirstUse } from '../../components/OnFirstUse';
+import { useReaderPanels } from './useReaderPanels';
 import LiteratureLibraryView from '../literature/LiteratureLibraryView';
 import type { DiscussionLink } from '../literature/readingResume';
+import { DeskHost } from '../desk/ReadingDeskPanel';
 import { emitLibraryMetadataEnrichRequest } from '../literature/libraryEvents';
-import ReaderPreferencesWindow from './ReaderPreferencesWindow';
 import { useReaderLibraryActions } from './useReaderLibraryActions';
 import { useReaderLibraryPreview } from './useReaderLibraryPreview';
 import { useReaderSettings } from './useReaderSettings';
@@ -66,6 +67,10 @@ import {
   resolveLanguageLabel,
   type PreferencesSectionKey,
 } from './readerShared';
+
+const DocumentReaderTab = lazy(() => import('./DocumentReaderTab'));
+const AssistantSidebar = lazy(() => import('./AssistantSidebar').then(m => ({ default: m.AssistantSidebar })));
+const ReaderPreferencesWindow = lazy(() => import('./ReaderPreferencesWindow'));
 
 interface ReaderProps {
   workspaceActive?: boolean;
@@ -184,14 +189,15 @@ function Reader({ workspaceActive = true }: ReaderProps) {
   const [selectedLibraryItemId, setSelectedLibraryItemId] = useState<string | null>(null);
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [readerBridges, setReaderBridges] = useState<Record<string, ReaderTabBridgeState>>({});
-  const [readerAssistantActivePanel, setReaderAssistantActivePanel] = useState<AssistantPanelKey>('chat');
-  const [readerAssistantDetached, setReaderAssistantDetached] = useState(false);
+
   const [readerAssistantPanelWidth, setReaderAssistantPanelWidth] = useState(() =>
     loadStoredNumber(ASSISTANT_PANEL_WIDTH_STORAGE_KEY, 408),
   );
   const [readerAssistantPanelResizing, setReaderAssistantPanelResizing] = useState(false);
   const [discussionLink, setDiscussionLink] = useState<DiscussionLink | null>(null);
   const clearDiscussionLink = useCallback(() => setDiscussionLink(null), []);
+  const [pageLink, setPageLink] = useState<{ workspaceId: string; page: number } | null>(null);
+  const clearPageLink = useCallback(() => setPageLink(null), []);
   const [focusedSplitPane, setFocusedSplitPane] = useState<'primary' | 'split'>('primary');
   const [splitPaneRatio, setSplitPaneRatio] = useState(0.5);
   const [splitResizing, setSplitResizing] = useState(false);
@@ -228,6 +234,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
   const [readerNotesLoading, setReaderNotesLoading] = useState(false);
   const [readerNotesSaving, setReaderNotesSaving] = useState(false);
   const [readerNotesError, setReaderNotesError] = useState('');
+  const [revealPaper, setRevealPaper] = useState<LiteraturePaper | null>(null);
   const [notePaperCandidates, setNotePaperCandidates] = useState<LiteraturePaper[]>([]);
   const [pendingNoteAnchorJump, setPendingNoteAnchorJump] =
     useState<JumpToNoteAnchorEventDetail | null>(null);
@@ -440,12 +447,16 @@ function Reader({ workspaceActive = true }: ReaderProps) {
 
   const focusedReaderId = focusedSplitPane === 'split' && splitTabId && splitTabId !== activeTabId &&
     readerTabs.some(tab => tab.id === splitTabId) ? splitTabId : activeTabId;
+  const {
+    panel: readerAssistantActivePanel, setPanel: setReaderAssistantActivePanel,
+    detached: readerAssistantDetached, setDetached: setReaderAssistantDetached, room, enter,
+  } = useReaderPanels(focusedReaderId);
   const activeReaderBridge =
     activeTab?.type === 'reader' ? readerBridges[focusedReaderId] ?? null : null;
   const activeAssistantSidebarProps =
     workspaceActive && activeReaderBridge ? activeReaderBridge.assistantSidebarProps : null;
   const showReaderAssistantSidebar = Boolean(
-    activeAssistantSidebarProps && !readerAssistantDetached,
+    activeAssistantSidebarProps && !readerAssistantDetached && (!room || room.panelOpen),
   );
 
   useEffect(() => {
@@ -672,7 +683,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
 
     let cancelled = false;
 
-    void listLibraryPapers({ limit: 1000, sortBy: 'updatedAt', sortDirection: 'desc' })
+    void listLibraryPapers({ allMatches: true, sortBy: 'updatedAt', sortDirection: 'desc' })
       .then((papers) => {
         if (!cancelled) {
           setNotePaperCandidates(papers);
@@ -776,9 +787,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
       const paperId = workspaceId.slice('native-library:'.length);
 
       try {
-        const papers = await listLibraryPapers({ limit: 1000, sortBy: 'updatedAt', sortDirection: 'desc' });
-        setNotePaperCandidates(papers);
-        const paper = papers.find((item) => item.id === paperId);
+        const [paper] = await listLibraryPapers({ paperIds: [paperId], limit: 1 });
         const workspaceItem = paper
           ? createNativeLibraryWorkspaceItem(paper, librarySettings?.storageDir)
           : null;
@@ -810,70 +819,41 @@ function Reader({ workspaceActive = true }: ReaderProps) {
   );
 
   const handleNotePaperClick = useCallback(
-    async (paperId: string, options?: { splitMode?: boolean }) => {
+    async (paperId: string, options?: { splitMode?: boolean; locate?: boolean }) => {
       const normalizedPaperId = paperId.trim();
-
-      if (!normalizedPaperId) {
-        return;
-      }
-
-      const openPaper = (paper: LiteraturePaper) => {
-        const workspaceItem = createNativeLibraryWorkspaceItem(paper, librarySettings?.storageDir);
-
-        if (!workspaceItem) {
-          const message = l('这篇文献缺少可打开的 PDF 附件', 'This paper has no openable PDF attachment');
+      if (!normalizedPaperId) return;
+      try {
+        // The note picker can predate an attachment, edit or deletion. Get
+        // just this record before jumping from the palette, notes or graph.
+        const [paper] = await listLibraryPapers({ paperIds: [normalizedPaperId], limit: 1 });
+        if (!paper) {
+          const message = l('没有找到该引用对应的文献', 'No paper was found for this reference.');
           setError(message);
           setStatusMessage(message);
-          return false;
+          return;
         }
-
+        const workspaceItem = createNativeLibraryWorkspaceItem(paper, librarySettings?.storageDir);
+        if (options?.locate || !workspaceItem) {
+          setRevealPaper(paper);
+          setActiveTab(HOME_TAB_ID);
+          return;
+        }
         setNativeLibraryItems((current) => [
           workspaceItem,
           ...current.filter((item) => item.workspaceId !== workspaceItem.workspaceId),
         ]);
         setSelectedLibraryItemId(workspaceItem.workspaceId);
         const openedTabId = openTab(workspaceItem.workspaceId, workspaceItem.title);
-        if (options?.splitMode) {
-          useTabsStore.getState().setSplitTab(openedTabId);
-        }
-        return true;
-      };
-
-      const cachedPaper = notePaperCandidates.find((paper) => paper.id === normalizedPaperId);
-      if (cachedPaper && openPaper(cachedPaper)) {
-        return;
-      }
-
-      try {
-        const papers = await listLibraryPapers({ limit: 1000, sortBy: 'updatedAt', sortDirection: 'desc' });
-        setNotePaperCandidates(papers);
-
-        const paper = papers.find((item) => item.id === normalizedPaperId);
-
-        if (!paper || !openPaper(paper)) {
-          const message = l('没有找到该引用对应的文献', 'No paper was found for this reference.');
-          setError(message);
-          setStatusMessage(message);
-        }
+        if (options?.splitMode) useTabsStore.getState().setSplitTab(openedTabId);
       } catch (nextError) {
-        const message =
-          nextError instanceof Error
-            ? nextError.message
-            : l('打开引用文献失败', 'Failed to open the referenced paper.');
+        const message = nextError instanceof Error
+          ? nextError.message : l('打开引用文献失败', 'Failed to open the referenced paper.');
         setError(message);
         setStatusMessage(message);
       }
     },
-    [
-      l,
-      librarySettings?.storageDir,
-      notePaperCandidates,
-      openTab,
-      setError,
-      setNativeLibraryItems,
-      setSelectedLibraryItemId,
-      setStatusMessage,
-    ],
+    [l, librarySettings?.storageDir, openTab, setActiveTab, setError, setNativeLibraryItems,
+      setSelectedLibraryItemId, setStatusMessage],
   );
 
   useEffect(() => {
@@ -900,7 +880,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
         return;
       }
 
-      void handleNotePaperClick(detail.paperId, { splitMode: detail.splitMode });
+      void handleNotePaperClick(detail.paperId, detail);
     };
     const handleJumpToNoteAnchorEvent = (event: Event) => {
       const detail = (event as CustomEvent<JumpToNoteAnchorEventDetail>).detail;
@@ -922,24 +902,29 @@ function Reader({ workspaceActive = true }: ReaderProps) {
     };
   }, [handleNotePaperClick, handleOpenStandalonePdf, openNoteAnchorJump]);
 
-  useEffect(() => {
-    if (!workspaceActive) {
-      return undefined;
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && preferencesOpen) {
-        setPreferencesOpen(false);
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [preferencesOpen, workspaceActive]);
+  const openFromLibrary = (paper: LiteraturePaper, page?: number, discussion?: DiscussionLink) => {
+    setFocusedSplitPane('primary');
+    setDiscussionLink(discussion ?? null);
+    if (discussion) setReaderAssistantActivePanel('chat');
+    setPageLink(page ? { workspaceId: 'native-library:' + paper.id, page } : null);
+    handleOpenNativeLibraryPaper(paper);
+  };
 
   return (
     <AppLocaleProvider value={settings.uiLanguage}>
+      <DeskHost storageDir={librarySettings?.storageDir} onOpenPaper={openFromLibrary}
+        canOpenLocal={id => workspaceItemMap.has(id)}
+        onOpenLocal={(workspaceId, page, discussion) => {
+          const item = workspaceItemMap.get(workspaceId);
+          if (!item) return;
+          setDiscussionLink(discussion ?? null);
+          if (discussion) setReaderAssistantActivePanel('chat');
+          setPageLink(page ? { workspaceId, page } : null);
+          setFocusedSplitPane('primary');
+          setSelectedLibraryItemId(workspaceId);
+          openTab(workspaceId, item.title);
+        }}
+      />
       <div className="relative h-full min-h-0 overflow-hidden bg-[var(--pq-bg-primary)] text-[var(--pq-text)]">
         <div className="flex h-full min-h-0 flex-col bg-[var(--pq-bg-primary)]">
           <main ref={readerMainRef} className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -960,12 +945,10 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                 hidden={!workspaceActive || activeTabId !== HOME_TAB_ID}
               >
                 <LiteratureLibraryView
-                  onOpenPaper={handleOpenNativeLibraryPaper}
-                  onOpenDiscussion={(paper, link) => {
-                    setDiscussionLink(link);
-                    setReaderAssistantActivePanel('chat');
-                    handleOpenNativeLibraryPaper(paper);
-                  }}
+                  revealPaper={revealPaper}
+                  onRevealHandled={() => setRevealPaper(null)}
+                  onOpenPaper={openFromLibrary}
+                  onOpenDiscussion={(paper, link) => openFromLibrary(paper, link.page, link)}
                   active={workspaceActive && activeTabId === HOME_TAB_ID}
                   autoTranslateImportedTitles={settings.autoTranslateImportedTitles}
                   onTranslateTitle={handleTranslateTitle}
@@ -1058,55 +1041,65 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                     </div>
                   ) : null}
                   <div className="h-full min-h-0 flex-1 overflow-hidden">
-                  <DocumentReaderTab
-                    tabId={tab.id}
-                    document={item}
-                    isVisible={workspaceActive && isVisiblePane}
-                    discussionLink={discussionLink?.workspaceId === item.workspaceId ? discussionLink : null}
-                    onDiscussionOpened={clearDiscussionLink}
-                    isActive={workspaceActive && isVisiblePane && tab.id === focusedReaderId}
-                    settings={settings}
-                    zoteroLocalDataDir={zoteroLocalDataDir}
-                    mineruApiToken={mineruApiToken}
-                    translationApiKey={translationApiKey}
-                    summaryApiKey={summaryApiKey}
-                    qaModelPresets={qaModelPresets}
-                    zoteroApiKey={zoteroApiKey}
-                    zoteroUserId={zoteroUserId}
-                    onZoteroUserIdChange={handleReaderZoteroUserIdChange}
-                    onQaActivePresetChange={handleReaderQaActivePresetChange}
-                    onDocumentResolved={handleWorkspaceItemResolved}
-                    onLibraryPreviewSync={handleLibraryPreviewSync}
-                    onOpenPreferences={handleOpenPreferences}
-                    onOpenStandalonePdf={handleReaderOpenStandalonePdf}
-                    onBridgeStateChange={handleBridgeStateChange}
-                    onTranslationDisplayModeChange={handleReaderTranslationDisplayModeChange}
-                    translationTargetLanguageLabel={translationTargetLanguageLabel}
-                    assistantActivePanel={readerAssistantActivePanel}
-                    setAssistantActivePanel={setReaderAssistantActivePanel}
-                    assistantDetached={readerAssistantDetached}
-                    setAssistantDetached={setReaderAssistantDetached}
-                    overlayAssistant={isCompactReaderViewport}
-                    notes={readerNotes}
-                    setNotes={setReaderNotes}
-                    activeNoteId={readerActiveNoteId}
-                    setActiveNoteId={setReaderActiveNoteId}
-                    notesLoading={readerNotesLoading}
-                    setNotesLoading={setReaderNotesLoading}
-                    notesSaving={readerNotesSaving}
-                    setNotesSaving={setReaderNotesSaving}
-                    notesError={readerNotesError}
-                    setNotesError={setReaderNotesError}
-                    notePaperCandidates={notePaperCandidates}
-                    onNotePaperClick={handleNotePaperClick}
-                    pendingNoteAnchorJump={
-                      isNoteAnchorJumpForWorkspace(pendingNoteAnchorJump, item.workspaceId)
-                        ? pendingNoteAnchorJump
-                        : null
-                    }
-                    onPendingNoteAnchorJumpHandled={handlePendingNoteAnchorJumpHandled}
-                    translationSnapshot={libraryTranslationSnapshots[item.workspaceId] ?? null}
-                  />
+                  <Suspense fallback={
+                    <div role="status" className="flex h-full items-center justify-center text-pq-sm text-[var(--pq-text-muted)]">
+                      {l('正在打开论文…', 'Opening paper…')}
+                    </div>
+                  }>
+                    <DocumentReaderTab
+                      tabId={tab.id}
+                      room={tab.id === focusedReaderId ? room : undefined}
+                      onEnterImmersive={enter}
+                      document={item}
+                      isVisible={workspaceActive && isVisiblePane}
+                      targetPage={pageLink?.workspaceId === item.workspaceId ? pageLink.page : undefined}
+                      onTargetPageOpened={clearPageLink}
+                      discussionLink={discussionLink?.workspaceId === item.workspaceId ? discussionLink : null}
+                      onDiscussionOpened={clearDiscussionLink}
+                      isActive={workspaceActive && isVisiblePane && tab.id === focusedReaderId}
+                      settings={settings}
+                      zoteroLocalDataDir={zoteroLocalDataDir}
+                      mineruApiToken={mineruApiToken}
+                      translationApiKey={translationApiKey}
+                      summaryApiKey={summaryApiKey}
+                      qaModelPresets={qaModelPresets}
+                      zoteroApiKey={zoteroApiKey}
+                      zoteroUserId={zoteroUserId}
+                      onZoteroUserIdChange={handleReaderZoteroUserIdChange}
+                      onQaActivePresetChange={handleReaderQaActivePresetChange}
+                      onDocumentResolved={handleWorkspaceItemResolved}
+                      onLibraryPreviewSync={handleLibraryPreviewSync}
+                      onOpenPreferences={handleOpenPreferences}
+                      onOpenStandalonePdf={handleReaderOpenStandalonePdf}
+                      onBridgeStateChange={handleBridgeStateChange}
+                      onTranslationDisplayModeChange={handleReaderTranslationDisplayModeChange}
+                      translationTargetLanguageLabel={translationTargetLanguageLabel}
+                      assistantActivePanel={readerAssistantActivePanel}
+                      setAssistantActivePanel={setReaderAssistantActivePanel}
+                      assistantDetached={readerAssistantDetached}
+                      setAssistantDetached={setReaderAssistantDetached}
+                      overlayAssistant={isCompactReaderViewport}
+                      notes={readerNotes}
+                      setNotes={setReaderNotes}
+                      activeNoteId={readerActiveNoteId}
+                      setActiveNoteId={setReaderActiveNoteId}
+                      notesLoading={readerNotesLoading}
+                      setNotesLoading={setReaderNotesLoading}
+                      notesSaving={readerNotesSaving}
+                      setNotesSaving={setReaderNotesSaving}
+                      notesError={readerNotesError}
+                      setNotesError={setReaderNotesError}
+                      notePaperCandidates={notePaperCandidates}
+                      onNotePaperClick={handleNotePaperClick}
+                      pendingNoteAnchorJump={
+                        isNoteAnchorJumpForWorkspace(pendingNoteAnchorJump, item.workspaceId)
+                          ? pendingNoteAnchorJump
+                          : null
+                      }
+                      onPendingNoteAnchorJumpHandled={handlePendingNoteAnchorJumpHandled}
+                      translationSnapshot={libraryTranslationSnapshots[item.workspaceId] ?? null}
+                    />
+                  </Suspense>
                   </div>
                 </div>
               );
@@ -1183,82 +1176,86 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                     isCompactReaderViewport && activeAssistantSidebarProps.activePanel ? 'shadow-[var(--pq-shadow-dialog)]' : '',
                   ].join(' ')}
                 >
-                  <AssistantSidebar
-                    {...activeAssistantSidebarProps}
-                    panelWidth={effectiveAssistantPanelWidth}
-                    isResizing={readerAssistantPanelResizing}
-                    chatLayoutMode="compact"
-                    onDetach={activeReaderBridge?.onDetachAssistant}
-                  />
+                  <Suspense fallback={null}>
+                    <AssistantSidebar
+                      {...activeAssistantSidebarProps}
+                      panelWidth={effectiveAssistantPanelWidth}
+                      isResizing={readerAssistantPanelResizing}
+                      chatLayoutMode="compact"
+                      onDetach={activeReaderBridge?.onDetachAssistant}
+                    />
+                  </Suspense>
                 </aside>
               </>
             ) : null}
           </main>
         </div>
 
-        <ReaderPreferencesWindow
-          open={preferencesOpen}
-          onClose={() => setPreferencesOpen(false)}
-          preferredSection={preferredPreferencesSection}
-          settings={settings}
-          librarySettings={librarySettings}
-          zoteroLocalDataDir={zoteroLocalDataDir}
-          mineruApiToken={mineruApiToken}
-          translationApiKey={translationApiKey}
-          summaryApiKey={summaryApiKey}
-          embeddingApiKey={embeddingApiKey}
-          modelProviders={modelProviders}
-          qaModelPresets={qaModelPresets}
-          zoteroApiKey={zoteroApiKey}
-          zoteroUserId={zoteroUserId}
-          libraryLoading={libraryLoading}
-          translating={activeReaderBridge?.translating ?? false}
-          translatedCount={activeReaderBridge?.translatedCount ?? 0}
-          onSettingChange={updateSetting}
-          onNativeLibrarySettingsChange={(patch) => void updateNativeLibrarySettings(patch)}
-          onSelectLibraryStorageDir={() => void handleSelectLibraryStorageDir()}
-          onZoteroLocalDataDirChange={setZoteroLocalDataDir}
-          onMineruApiTokenChange={(value) => updateReaderSecret('mineruApiToken', value)}
-          onTranslationApiKeyChange={(value) => updateReaderSecret('translationApiKey', value)}
-          onSummaryApiKeyChange={(value) => updateReaderSecret('summaryApiKey', value)}
-          onEmbeddingApiKeyChange={(value) => updateReaderSecret('embeddingApiKey', value)}
-          onZoteroApiKeyChange={(value) => updateReaderSecret('zoteroApiKey', value)}
-          onZoteroUserIdChange={(value) => updateReaderSecret('zoteroUserId', value)}
-          onDetectLocalZotero={() => void handleDetectLocalZotero()}
-          onSelectLocalZoteroDir={() => void handleSelectLocalZoteroDir()}
-          onReloadLocalZotero={() => void handleReloadLocalZotero()}
-          onImportLocalZotero={() => void handleImportLocalZoteroToNativeLibrary()}
-          onEnrichAllLibraryMetadata={emitLibraryMetadataEnrichRequest}
-          onSelectMineruCacheDir={() => void handleSelectMineruCacheDir()}
-          onSelectRemotePdfDownloadDir={() => void handleSelectRemotePdfDownloadDir()}
-          onListLlmModels={handleListLlmModels}
-          onTestLlmConnection={handleTestLlmConnection}
-          onModelProviderAdd={addModelProvider}
-          onModelProviderRemove={removeModelProvider}
-          onModelProviderChange={updateModelProvider}
-          onProviderModelAdd={addProviderModel}
-          onProviderModelRemove={removeProviderModel}
-          onProviderModelToggle={toggleProviderModel}
-          onProviderModelUpdate={updateProviderModel}
-          onQaModelPresetAdd={addQaModelPreset}
-          onQaModelPresetRemove={removeQaModelPreset}
-          onQaModelPresetChange={updateQaModelPreset}
-          onTranslate={activeReaderBridge?.onTranslate}
-          onCancelTranslate={activeReaderBridge?.onCancelTranslate}
-          onClearTranslations={activeReaderBridge?.onClearTranslations}
-          onBatchMineruParse={() => void handleBatchMineruParse()}
-          onBatchGenerateSummaries={() => void handleBatchGenerateSummaries()}
-          onToggleBatchMineruPause={handleToggleBatchMineruPause}
-          onCancelBatchMineru={handleCancelBatchMineru}
-          onToggleBatchSummaryPause={handleToggleBatchSummaryPause}
-          onCancelBatchSummary={handleCancelBatchSummary}
-          batchMineruRunning={batchMineruRunning}
-          batchSummaryRunning={batchSummaryRunning}
-          batchMineruPaused={batchMineruPaused}
-          batchSummaryPaused={batchSummaryPaused}
-          batchMineruProgress={batchMineruProgress}
-          batchSummaryProgress={batchSummaryProgress}
-        />
+        <OnFirstUse active={preferencesOpen}>
+          <ReaderPreferencesWindow
+            open={preferencesOpen}
+            onClose={() => setPreferencesOpen(false)}
+            preferredSection={preferredPreferencesSection}
+            settings={settings}
+            librarySettings={librarySettings}
+            zoteroLocalDataDir={zoteroLocalDataDir}
+            mineruApiToken={mineruApiToken}
+            translationApiKey={translationApiKey}
+            summaryApiKey={summaryApiKey}
+            embeddingApiKey={embeddingApiKey}
+            modelProviders={modelProviders}
+            qaModelPresets={qaModelPresets}
+            zoteroApiKey={zoteroApiKey}
+            zoteroUserId={zoteroUserId}
+            libraryLoading={libraryLoading}
+            translating={activeReaderBridge?.translating ?? false}
+            translatedCount={activeReaderBridge?.translatedCount ?? 0}
+            onSettingChange={updateSetting}
+            onNativeLibrarySettingsChange={(patch) => void updateNativeLibrarySettings(patch)}
+            onSelectLibraryStorageDir={() => void handleSelectLibraryStorageDir()}
+            onZoteroLocalDataDirChange={setZoteroLocalDataDir}
+            onMineruApiTokenChange={(value) => updateReaderSecret('mineruApiToken', value)}
+            onTranslationApiKeyChange={(value) => updateReaderSecret('translationApiKey', value)}
+            onSummaryApiKeyChange={(value) => updateReaderSecret('summaryApiKey', value)}
+            onEmbeddingApiKeyChange={(value) => updateReaderSecret('embeddingApiKey', value)}
+            onZoteroApiKeyChange={(value) => updateReaderSecret('zoteroApiKey', value)}
+            onZoteroUserIdChange={(value) => updateReaderSecret('zoteroUserId', value)}
+            onDetectLocalZotero={() => void handleDetectLocalZotero()}
+            onSelectLocalZoteroDir={() => void handleSelectLocalZoteroDir()}
+            onReloadLocalZotero={() => void handleReloadLocalZotero()}
+            onImportLocalZotero={() => void handleImportLocalZoteroToNativeLibrary()}
+            onEnrichAllLibraryMetadata={emitLibraryMetadataEnrichRequest}
+            onSelectMineruCacheDir={() => void handleSelectMineruCacheDir()}
+            onSelectRemotePdfDownloadDir={() => void handleSelectRemotePdfDownloadDir()}
+            onListLlmModels={handleListLlmModels}
+            onTestLlmConnection={handleTestLlmConnection}
+            onModelProviderAdd={addModelProvider}
+            onModelProviderRemove={removeModelProvider}
+            onModelProviderChange={updateModelProvider}
+            onProviderModelAdd={addProviderModel}
+            onProviderModelRemove={removeProviderModel}
+            onProviderModelToggle={toggleProviderModel}
+            onProviderModelUpdate={updateProviderModel}
+            onQaModelPresetAdd={addQaModelPreset}
+            onQaModelPresetRemove={removeQaModelPreset}
+            onQaModelPresetChange={updateQaModelPreset}
+            onTranslate={activeReaderBridge?.onTranslate}
+            onCancelTranslate={activeReaderBridge?.onCancelTranslate}
+            onClearTranslations={activeReaderBridge?.onClearTranslations}
+            onBatchMineruParse={() => void handleBatchMineruParse()}
+            onBatchGenerateSummaries={() => void handleBatchGenerateSummaries()}
+            onToggleBatchMineruPause={handleToggleBatchMineruPause}
+            onCancelBatchMineru={handleCancelBatchMineru}
+            onToggleBatchSummaryPause={handleToggleBatchSummaryPause}
+            onCancelBatchSummary={handleCancelBatchSummary}
+            batchMineruRunning={batchMineruRunning}
+            batchSummaryRunning={batchSummaryRunning}
+            batchMineruPaused={batchMineruPaused}
+            batchSummaryPaused={batchSummaryPaused}
+            batchMineruProgress={batchMineruProgress}
+            batchSummaryProgress={batchSummaryProgress}
+          />
+        </OnFirstUse>
       </div>
     </AppLocaleProvider>
   );

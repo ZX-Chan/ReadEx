@@ -66,6 +66,7 @@ export interface PositionedMineruBlock extends MineruBlockBase {
 }
 
 export interface PdfHighlightTarget {
+  lineBboxes?: BBox[];
   blockId: string;
   pageIndex: number;
   bbox: BBox;
@@ -400,6 +401,11 @@ export interface PaperAnnotation {
   bboxPageSize?: BBoxPageSize;
   note: string;
   quote?: string;
+  quoteTruncated?: boolean;
+  /** A new ink explicitly chosen for an existing manual mark. */
+  markInk?: string;
+  /** Text fragments in the same coordinate system as the navigation bbox. */
+  lineBboxes?: BBox[];
   sourceMessageId?: string;
   sourceSessionId?: string;
   createdAt: number;
@@ -420,6 +426,9 @@ export interface ZoteroRelatedNote {
   sourceLabel: string;
   filePath?: string;
 }
+
+/** Region selection stays local until explicitly added to a draft. */
+export type PdfCropTarget = false | 'draft' | 'pin';
 
 export type DocumentChatAttachmentKind = "image" | "file" | "screenshot" | "quote" | "paper";
 
@@ -551,6 +560,7 @@ export type TextSelectionPlacement = "top" | "bottom";
 export type SelectedExcerptOrigin = "text-selection" | "pdf-block";
 
 export interface TextSelectionPayload {
+  lineBboxes?: BBox[];
   text: string;
   blockId?: string;
   anchorClientX: number;
@@ -568,6 +578,7 @@ export interface TextSelectionPayload {
 }
 
 export interface SelectedExcerpt {
+  lineBboxes?: BBox[];
   text: string;
   source: TextSelectionSource;
   origin?: SelectedExcerptOrigin;

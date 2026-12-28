@@ -91,3 +91,31 @@ test('libraryDatabaseStore supports fulltext FTS5/CJK search, save preservation,
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('fulltext membership includes late results without lifting the snippet limit', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'readex-id-search-'));
+  const store = createLibraryDatabaseStore({
+    dataDir: tempDir, libraryPath: path.join(tempDir, 'library.json'),
+    libraryDatabasePath: path.join(tempDir, 'library.sqlite'),
+  }, { normalizeLibrary: raw => raw });
+  try {
+    const papers = Array.from({ length: 207 }, (_, i) => ({
+      id: 'paper-' + i, title: 'Study ' + i, source: 'local', sortOrder: i,
+      authors: [], tags: [], categoryIds: [], attachments: [], keywords: [],
+    }));
+    store.save({ settings: {}, webdav: {}, categories: [], papers });
+    for (const { id } of papers) store.savePaperFulltext(id, '中文检索 retrieval methods 80%');
+    assert.equal(store.searchPaperFulltext('检索', 500).length, 200);
+    assert.equal(store.searchPaperFulltext('retrieval', 8).length, 8);
+    for (const query of ['检索', 'retrieval', '80%']) {
+      const ids = store.searchPaperFulltextIds(query);
+      assert.equal(ids.length, papers.length);
+      assert.ok(ids.includes('paper-206'));
+    }
+    assert.deepEqual(store.searchPaperFulltextIds('检_'), []);
+    assert.deepEqual(store.searchPaperFulltextIds(' '), []);
+  } finally {
+    store.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

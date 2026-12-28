@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { findTermOccurrences, type BuddyIndex } from './buddyIndex';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { BookA, Image as ImageIcon, X } from 'lucide-react';
+import { matchAcronym, paperAcronyms, type PaperAcronym } from './paperAcronyms';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import type { ClientAnchorRect, SelectedExcerpt } from '../../types/reader';
 import { MarkdownPreview } from './assistantSidebarPrimitives';
+import { HIGHLIGHT_PENS, readPenNames } from './selectionPens';
 
 function clampSelectionPopoverPosition(value: number, min: number, max: number) {
   if (max < min) {
@@ -135,6 +137,9 @@ export interface SelectionQuickActionsProps {
   aiConfigured: boolean;
   autoTranslateSelection: boolean;
   onAppendSelectedExcerptToQa: () => void;
+  onCreatePostcard: () => void;
+  onOpenAcronyms: () => void;
+  onInspectAcronym: (row: PaperAcronym) => void;
   onAddSelectionToNote: () => void;
   onMarkSelection?: (kind: 'highlight' | 'underline', color: string) => void;
   onTranslateSelectedExcerpt: () => void;
@@ -143,13 +148,6 @@ export interface SelectionQuickActionsProps {
   onLocateInBuddy?: () => void;
   onClearSelectedExcerpt: () => void;
 }
-
-const SELECTION_MARK_COLORS: ReadonlyArray<{ labelZh: string; labelEn: string; hex: string }> = [
-  { labelZh: '琥珀黄', labelEn: 'Yellow', hex: '#eab308' },
-  { labelZh: '松叶绿', labelEn: 'Green', hex: '#22c55e' },
-  { labelZh: '钢蓝色', labelEn: 'Blue', hex: '#3b82f6' },
-  { labelZh: '陶红色', labelEn: 'Red', hex: '#ef4444' },
-];
 
 export function SelectionQuickActions({
   selectedExcerpt,
@@ -160,6 +158,9 @@ export function SelectionQuickActions({
   autoTranslateSelection,
   onAppendSelectedExcerptToQa,
   onAddSelectionToNote,
+  onCreatePostcard,
+  onOpenAcronyms,
+  onInspectAcronym,
   onMarkSelection,
   onTranslateSelectedExcerpt,
   buddyIndex,
@@ -171,9 +172,13 @@ export function SelectionQuickActions({
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const [showTerm, setShowTerm] = useState(false);
   const term = selectedExcerpt?.text.trim() ?? '';
+  const penNames = useMemo(() => selectedExcerpt ? readPenNames() : {}, [selectedExcerpt]);
+  const underline = l('下划线标记', 'Underline') + (penNames.underline ? ' · ' + penNames.underline : '');
   useEffect(() => setShowTerm(false), [selectedExcerpt]);
   const occurrences = useMemo(() => showTerm && buddyIndex ? findTermOccurrences(buddyIndex, term) : [],
     [buddyIndex, showTerm, term]);
+  const acronyms = showTerm && buddyIndex ? paperAcronyms(buddyIndex) : [];
+  const pairs = useMemo(() => acronyms.filter(row => matchAcronym(row, term)), [acronyms, term]);
   const [popoverSize, setPopoverSize] = useState({
     width: FALLBACK_POPOVER_WIDTH,
     height: FALLBACK_POPOVER_HEIGHT,
@@ -219,8 +224,13 @@ export function SelectionQuickActions({
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onClearSelectedExcerpt();
+      if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+        if (showTerm) {
+          event.preventDefault();
+          event.stopPropagation();
+          setShowTerm(false);
+          popoverRef.current?.querySelector<HTMLButtonElement>('[data-term-trace]')?.focus();
+        } else onClearSelectedExcerpt();
       }
     };
 
@@ -231,7 +241,7 @@ export function SelectionQuickActions({
       document.removeEventListener('click', handleDocumentClick);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [onClearSelectedExcerpt, selectedExcerpt]);
+  }, [onClearSelectedExcerpt, selectedExcerpt, showTerm]);
 
   useLayoutEffect(() => {
     if (!selectedExcerpt || !popoverRef.current) {
@@ -380,10 +390,26 @@ export function SelectionQuickActions({
         ) : null}
 
         {showTerm ? (
-          <div className="pq-term-sources">
+          <div className="pq-term-sources" data-wheel-scroll-target>
+            <div className="rx-term-actions">
+              {pairs.length > 1 ? l('文中有多种写法', 'Multiple names in this paper')
+                : pairs.length ? l('文中写作', 'In this paper') : l('本地查找', 'On this device')}
+              {acronyms.length > 0 && (
+                <button type="button" data-all-acronyms onClick={onOpenAcronyms}>
+                  <BookA size={14} />{l('本文缩写', 'Paper abbreviations')} {acronyms.length}
+                </button>
+              )}
+            </div>
+            {pairs.map(row => (
+              <button key={row.short + row.long} className="rx-term-pair" type="button" title={row.quote}
+                onClick={() => onInspectAcronym(row)}>
+                <b>{row.short}</b>{row.long}<small>p.{row.page} ↗</small>
+              </button>
+            ))}
             {occurrences.length ? occurrences.map((item, i) => (
-              <button key={i} type="button" onClick={() => {
+              <button key={i} type="button" title={item.quote} onClick={() => {
                 onClearSelectedExcerpt();
+                window.getSelection()?.removeAllRanges();
                 onJumpToTerm?.({
                   id: 'term-' + item.page, kind: 'quote', mimeType: 'text/plain', name: term,
                   pdfLocation: { pageNumber: item.page }, textContent: item.quote, size: item.quote.length,
@@ -391,7 +417,7 @@ export function SelectionQuickActions({
               }}>
                 <strong>{'p.' + item.page} · {i === 0 ? l('首次出现', 'First mention') :
                   item.definition ? l('可能的定义', 'Possible definition') : l('相关原文', 'Mention')}</strong>
-                <span>{item.quote}</span>
+                <span>{item.quote.slice(0, item.matchOffset)}<mark>{item.match}</mark>{item.quote.slice(item.matchOffset + item.match.length)}</span>
               </button>
             )) : <p>{l('没有找到完全匹配的原文', 'No exact matches found')}</p>}
           </div>
@@ -401,22 +427,22 @@ export function SelectionQuickActions({
             <span className="mr-0.5 text-pq-xs text-[var(--pq-text-faint)]">
               {l('标记', 'Mark')}
             </span>
-            {SELECTION_MARK_COLORS.map((swatch) => (
-              <button
-                key={swatch.hex}
-                type="button"
-                title={l(`高亮：${swatch.labelZh}`, `Highlight: ${swatch.labelEn}`)}
-                aria-label={l(`高亮：${swatch.labelZh}`, `Highlight: ${swatch.labelEn}`)}
-                onClick={() => onMarkSelection('highlight', swatch.hex)}
-                className="h-4 w-4 shrink-0 rounded-full border border-[var(--pq-border)] transition-shadow hover:ring-2 hover:ring-[var(--pq-border-strong)]"
-                style={{ backgroundColor: swatch.hex }}
-              />
-            ))}
+            {HIGHLIGHT_PENS.map(({ key, zh, en }) => {
+              const name = penNames[key];
+              const title = l('高亮：' + zh, 'Highlight: ' + en) + (name ? ' · ' + name : '');
+              return (
+                <button key={key} type="button" data-mark-ink={key} title={title} aria-label={title}
+                  onClick={() => onMarkSelection('highlight', key)}
+                  className="h-4 w-4 shrink-0 rounded-full border border-[var(--pq-border)] transition-shadow hover:ring-2 hover:ring-[var(--pq-border-strong)]"
+                  style={{ backgroundColor: key }} />
+              );
+            })}
             <span className="mx-0.5 h-3.5 w-px bg-[var(--pq-border)]" />
             <button
               type="button"
-              title={l('下划线标记', 'Underline')}
-              aria-label={l('下划线标记', 'Underline')}
+              title={underline}
+              aria-label={underline}
+              data-mark-ink="underline"
               onClick={() => onMarkSelection('underline', '#3b82f6')}
               className="inline-flex h-5 items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-1.5 text-pq-xs font-medium text-[var(--pq-text-muted)] underline decoration-[#3b82f6] decoration-2 underline-offset-2 transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
             >
@@ -428,7 +454,7 @@ export function SelectionQuickActions({
         <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[var(--pq-border-subtle)] pt-2">
           {onJumpToTerm && buddyIndex && term.length > 0 && term.length <= 100 && (
             <button type="button" className="pq-button h-7 px-2 text-pq-sm" aria-expanded={showTerm}
-              title={l('在本地查找术语首次出现和定义', 'Find first use and definitions locally')}
+              data-term-trace title={l('在本文查缩写、首次出现和定义', 'Find abbreviations, first use and definitions in this paper')}
               onClick={() => setShowTerm(v => !v)}>{l('溯源', 'Trace')}</button>
           )}
           <button
@@ -444,6 +470,10 @@ export function SelectionQuickActions({
             className="pq-button h-7 px-2.5 text-pq-sm"
           >
             {l('记笔记', 'Note')}
+          </button>
+          <button type="button" onClick={onCreatePostcard} className="pq-button h-7 gap-1 px-2.5 text-pq-sm"
+            data-create-postcard title={l('制作带出处的摘录明信片', 'Make a postcard with the source')} aria-haspopup="dialog">
+            <ImageIcon size={14} />{l('明信片', 'Postcard')}
           </button>
           {onLocateInBuddy ? (
             <button

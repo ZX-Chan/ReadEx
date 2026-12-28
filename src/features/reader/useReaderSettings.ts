@@ -83,6 +83,8 @@ export function useReaderSettings({
 }: UseReaderSettingsOptions) {
   const legacyModelPresetMigrationDoneRef = useRef(false);
   const settingsUpdatedAtMsRef = useRef<number>(0);
+  const canWriteConfig = useRef(false);
+  const lastAppearance = useRef<string>();
 
   const [settings, setSettings] = useState<ReaderSettings>(loadSettings);
   const [readerSecrets, setReaderSecrets] = useState<ReaderSecrets>(DEFAULT_SECRETS);
@@ -496,7 +498,9 @@ export function useReaderSettings({
               legacySecrets,
               defaultPaths,
             );
+            if (!cancelled) canWriteConfig.current = true;
           } else {
+            if (!cancelled) canWriteConfig.current = true;
             const legacyConfigText = await readLocalTextFileIfExists(
               buildLegacyConfigPath(defaultPaths.executableDir),
             );
@@ -513,6 +517,13 @@ export function useReaderSettings({
             }
           }
         } catch {
+          if (!cancelled && !canWriteConfig.current) {
+            // Don't overwrite an unreadable config (including provider keys)
+            // with defaults when the pending save is flushed on close.
+            setError(pickLocaleText(loadSettings().uiLanguage,
+              '未能读取本机设置文件，已保留原文件。请检查文件后重启应用。',
+              'Could not load settings. The original file was preserved. Check the file and restart ReadEx.'));
+          }
         }
         if (cancelled) {
           return;
@@ -671,6 +682,7 @@ export function useReaderSettings({
 
   useEffect(() => {
     const handleTogglePdfDarkInvert = () => {
+      settingsUpdatedAtMsRef.current = Date.now();
       setSettings((current) =>
         normalizeReaderSettings({
           ...current,
@@ -690,7 +702,18 @@ export function useReaderSettings({
       return undefined;
     }
 
-    const timer = window.setTimeout(() => {
+    if (!canWriteConfig.current) return;
+    // Discrete theme changes may be followed by an immediate reload. Keep
+    // debouncing the text fields, but persist an appearance click right away.
+    const appearance = JSON.stringify([
+      settings.invertPdfInDarkMode, settings.uiStyle, settings.uiFontFamily, settings.uiLanguage,
+    ]);
+    const changed = lastAppearance.current !== undefined && lastAppearance.current !== appearance;
+    lastAppearance.current = appearance;
+    let pending = true;
+    const commit = () => {
+      if (!pending) return;
+      pending = false;
       const nextConfig: Partial<ReaderConfigFile> = {
         version: READER_CONFIG_VERSION,
         settings,
@@ -707,10 +730,18 @@ export function useReaderSettings({
         .catch((error) => {
           console.error('Failed to persist reader config to file.', error);
         });
-    }, CONFIG_WRITE_DEBOUNCE_MS);
-
+    };
+    if (changed) {
+      commit();
+      return;
+    }
+    const timer = window.setTimeout(commit, CONFIG_WRITE_DEBOUNCE_MS);
+    window.addEventListener('beforeunload', commit);
+    window.addEventListener('pagehide', commit);
     return () => {
       window.clearTimeout(timer);
+      window.removeEventListener('beforeunload', commit);
+      window.removeEventListener('pagehide', commit);
     };
   }, [
     appDefaultPaths,

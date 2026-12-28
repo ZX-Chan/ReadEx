@@ -203,6 +203,25 @@ function readThemeToken(name: string, fallback: string): string {
   return value || fallback;
 }
 
+// Custom properties can retain color-mix() and other CSS color functions.
+// Cytoscape accepts only a subset. Resolve one pixel through Chromium to
+// obtain concrete sRGB values without keeping a probe in the document.
+function graphColor(name: string, fallback: string) {
+  const value = readThemeToken(name, fallback);
+  if (/^#[a-f\d]{6}$/i.test(value)) return value;
+  if (!CSS.supports('color', value)) return fallback;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext('2d');
+  if (!context) return fallback;
+  context.fillStyle = fallback;
+  context.fillRect(0, 0, 1, 1);
+  context.fillStyle = value;
+  context.fillRect(0, 0, 1, 1);
+  const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
 function graphFontFamily() {
   return readThemeToken('--pq-font-family', 'system-ui, sans-serif')
     .split(',').map(name => name.trim().replace(/'/g, '"')).filter(name => /^[\w" -]+$/.test(name))
@@ -211,17 +230,17 @@ function graphFontFamily() {
 
 function buildGraphStyles(isDark: boolean): StylesheetJson {
   const edgePalette = isDark ? EDGE_HIGHLIGHT_DARK : EDGE_HIGHLIGHT_LIGHT;
-  const canvasBg = readThemeToken('--pq-bg-primary', isDark ? '#141413' : '#f8f8f5');
-  const cardBg = readThemeToken('--pq-surface-1', isDark ? '#20201e' : '#ffffff');
+  const canvasBg = graphColor('--pq-bg-primary', isDark ? '#141413' : '#f8f8f5');
+  const cardBg = graphColor('--pq-surface-1', isDark ? '#20201e' : '#ffffff');
   // Cytoscape's canvas stylesheet does not resolve CSS variables or 8-digit hex colors.
   const noteToken = readThemeToken('--pq-success-bg', '');
   const noteBg = /^#[a-f\d]{6}$/i.test(noteToken) ? noteToken : isDark ? '#1a2a22' : '#eff7f2';
   const fontFamily = graphFontFamily();
-  const pillBg = readThemeToken('--pq-surface-2', isDark ? '#262623' : '#f1f1ed');
-  const labelColor = readThemeToken('--pq-text', isDark ? '#e6e4dc' : '#1f1e1b');
-  const mutedLabel = readThemeToken('--pq-text-muted', isDark ? '#a6a39a' : '#636058');
-  const selectBorder = readThemeToken('--pq-accent', isDark ? '#f0efe9' : '#1c1b18');
-  const edgeRest = readThemeToken('--pq-text-faint', isDark ? '#66645d' : '#a8a59c');
+  const pillBg = graphColor('--pq-surface-2', isDark ? '#262623' : '#f1f1ed');
+  const labelColor = graphColor('--pq-text', isDark ? '#e6e4dc' : '#1f1e1b');
+  const mutedLabel = graphColor('--pq-text-muted', isDark ? '#a6a39a' : '#636058');
+  const selectBorder = graphColor('--pq-accent', isDark ? '#f0efe9' : '#1c1b18');
+  const edgeRest = graphColor('--pq-text-faint', isDark ? '#66645d' : '#a8a59c');
 
   return [
     {
@@ -522,6 +541,7 @@ export default function KnowledgeGraphWorkspace() {
   const renderedLayoutModeRef = useRef<LayoutMode>('global');
   const openNoteTab = useTabsStore((state) => state.openNoteTab);
   const resolvedTheme = useThemeStore((state) => state.resolved);
+  const scene = useThemeStore(state => state.scene);
   const isDarkGraph = resolvedTheme === 'dark';
 
   // Top 3-view switcher state
@@ -1080,7 +1100,6 @@ export default function KnowledgeGraphWorkspace() {
       container: containerRef.current,
       elements: [],
       style: buildGraphStyles(isDarkGraph),
-      wheelSensitivity: 1.0,
       minZoom: 0.16,
       maxZoom: 3.2,
     });
@@ -1212,7 +1231,7 @@ export default function KnowledgeGraphWorkspace() {
 
   useEffect(() => {
     cyRef.current?.style(buildGraphStyles(isDarkGraph));
-  }, [isDarkGraph]);
+  }, [isDarkGraph, scene]);
 
   // Sync elements smoothly
   useEffect(() => {
@@ -1453,7 +1472,7 @@ export default function KnowledgeGraphWorkspace() {
       output: 'blob',
       full: true,
       scale: 2,
-      bg: isDarkGraph ? '#141413' : '#f8f8f5',
+      bg: graphColor('--pq-bg-primary', isDarkGraph ? '#141413' : '#f8f8f5'),
     }) as Blob;
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1960,10 +1979,10 @@ export default function KnowledgeGraphWorkspace() {
           {/* Soft Dot-Grid Graph Canvas */}
           <section
             className={cn(
-              'relative min-w-0 flex-1 [background-size:24px_24px]',
+              'relative min-w-0 flex-1 bg-[var(--pq-bg-primary)] [background-size:24px_24px]',
               isDarkGraph
-                ? 'bg-[#141413] bg-[radial-gradient(circle_at_1px_1px,rgba(255,255,245,0.065)_1px,transparent_0)]'
-                : 'bg-[#f8f8f5] bg-[radial-gradient(circle_at_1px_1px,rgba(24,24,22,0.095)_1px,transparent_0)]',
+                ? 'bg-[radial-gradient(circle_at_1px_1px,rgba(255,255,245,0.065)_1px,transparent_0)]'
+                : 'bg-[radial-gradient(circle_at_1px_1px,rgba(24,24,22,0.095)_1px,transparent_0)]',
             )}
           >
             <div ref={containerRef} className="h-full w-full" />

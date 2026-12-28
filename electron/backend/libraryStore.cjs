@@ -114,6 +114,21 @@ function createLibraryStore(appPaths) {
   return createLibraryDatabaseStore(appPaths, { normalizeLibrary });
 }
 
+function descendantsOf(categoryId, categories) {
+  const ids = new Set([categoryId]);
+  // Iterating a Set also visits new entries. A bad parent cycle cannot loop.
+  const children = new Map();
+  for (const item of categories) {
+    if (item.isSystem || !item.parentId) continue;
+    if (!children.has(item.parentId)) children.set(item.parentId, []);
+    children.get(item.parentId).push(item.id);
+  }
+  for (const id of ids) {
+    for (const child of children.get(id) ?? []) ids.add(child);
+  }
+  return ids;
+}
+
 function categoryCounts(library) {
   const papers = library.papers;
   const counts = new Map();
@@ -124,19 +139,7 @@ function categoryCounts(library) {
 
   for (const category of library.categories) {
     if (category.isSystem) continue;
-    const descendants = new Set([category.id]);
-    let changed = true;
-
-    while (changed) {
-      changed = false;
-      for (const child of library.categories) {
-        if (!child.isSystem && child.parentId && descendants.has(child.parentId) && !descendants.has(child.id)) {
-          descendants.add(child.id);
-          changed = true;
-        }
-      }
-    }
-
+    const descendants = descendantsOf(category.id, library.categories);
     counts.set(category.id, papers.filter((paper) => paper.categoryIds.some((id) => descendants.has(id))).length);
   }
 
@@ -177,62 +180,32 @@ function normalizeTag(name) {
   };
 }
 
-function paperMatches(paper, request, library) {
-  if (request?.categoryId) {
-    const category = library.categories.find((item) => item.id === request.categoryId);
+// Prepare category membership once per query. In particular, opening
+// Recent should sort once, not once for each paper in the library.
+function createPaperMatcher(request, library, fulltextIds) {
+  const selected = Array.isArray(request.paperIds) ? new Set(request.paperIds) : null;
+  const scope = library.categories.find(item => item.id === request.categoryId)?.systemKey;
+  const recent = scope === 'recent' ? new Set(library.papers.slice()
+    .sort((a, b) => b.importedAt - a.importedAt || a.title.localeCompare(b.title))
+    .slice(0, 30).map(paper => paper.id)) : null;
+  const allowed = request.categoryId && !scope ? descendantsOf(request.categoryId, library.categories) : null;
+  const search = typeof request.search === 'string' ? request.search.trim().toLowerCase() : '';
+  return paper => {
+    if (selected && !selected.has(paper.id)) return false;
+    if (recent && !recent.has(paper.id)) return false;
+    if (scope === 'uncategorized' && paper.categoryIds.length) return false;
+    if (scope === 'favorites' && !paper.isFavorite) return false;
+    if (allowed && !paper.categoryIds.some(id => allowed.has(id))) return false;
+    if (request.tagId && !paper.tags.some(tag => tag.id === request.tagId)) return false;
+    if (!search || fulltextIds?.has(paper.id)) return true;
 
-    if (category?.systemKey === 'recent') {
-      const recentIds = new Set(
-        library.papers
-          .slice()
-          .sort((left, right) => right.importedAt - left.importedAt || left.title.localeCompare(right.title))
-          .slice(0, 30)
-          .map((item) => item.id),
-      );
-      if (!recentIds.has(paper.id)) return false;
-    } else if (category?.systemKey === 'uncategorized') {
-      if (paper.categoryIds.length > 0) return false;
-    } else if (category?.systemKey === 'favorites') {
-      if (!paper.isFavorite) return false;
-    } else if (!category?.systemKey) {
-      const allowed = new Set([request.categoryId]);
-      let changed = true;
-
-      while (changed) {
-        changed = false;
-        for (const item of library.categories) {
-          if (item.parentId && allowed.has(item.parentId) && !allowed.has(item.id)) {
-            allowed.add(item.id);
-            changed = true;
-          }
-        }
-      }
-
-      if (!paper.categoryIds.some((id) => allowed.has(id))) return false;
-    }
-  }
-
-  if (request?.tagId && !paper.tags.some((tag) => tag.id === request.tagId)) return false;
-
-  const search = typeof request?.search === 'string' ? request.search.trim().toLowerCase() : '';
-  if (!search) return true;
-
-  const haystack = [
-    paper.title,
-    paper.translatedTitle,
-    paper.year,
-    paper.publication,
-    paper.doi,
-    paper.abstractText,
-    paper.keywords.join(' '),
-    paper.authors.map((author) => author.name).join(' '),
-    paper.tags.map((tag) => tag.name).join(' '),
-  ]
-    .filter(Boolean)
-    .join('\n')
-    .toLowerCase();
-
-  return haystack.includes(search);
+    return [
+      paper.title, paper.translatedTitle, paper.year, paper.publication, paper.doi,
+      paper.abstractText, paper.keywords.join(' '),
+      paper.authors.map(author => author.name).join(' '),
+      paper.tags.map(tag => tag.name).join(' '),
+    ].filter(Boolean).join('\n').toLowerCase().includes(search);
+  };
 }
 
 function sortPapers(papers, request = {}) {
@@ -301,7 +274,7 @@ module.exports = {
   githubSyncView,
   normalizeAuthor,
   normalizeTag,
-  paperMatches,
+  createPaperMatcher,
   sortPapers,
   webdavView,
 };

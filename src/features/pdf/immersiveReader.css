@@ -1,0 +1,104 @@
+/* Side illustrations are siblings of the PDF, never a layer over its
+   canvases or selectable text. No transforms on the PDF coordinate system. */
+.paperquay-pdf-linked[data-immersive] {
+  container: rx-room / inline-size;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  position: relative;
+  background: var(--pq-bg-secondary);
+}
+.rx-window-margins {
+  display: none;
+  grid-area: 1 / 1;
+  overflow: hidden;
+}
+.rx-window-margins:has(> div) {
+  background: var(--rx-banner, var(--pq-bg-secondary));
+}
+.rx-window-margins > div {
+  container-type: inline-size;
+  display: flex;
+  align-items: flex-end;
+  background: linear-gradient(180deg, var(--pq-sidebar), transparent 57%);
+}
+.rx-window-margins .rx-scene-art {
+  height: min(68%, clamp(224px, 135cqw, 640px));
+  mask-image: linear-gradient(to bottom, transparent 0, #000 24%);
+  opacity: .82;
+}
+.dark .rx-window-margins .rx-scene-art { opacity: .68; }
+.paperquay-pdf-linked[data-immersive] .pq-navigation-frame {
+  grid-area: 1 / 1;
+  width: 100%;
+  margin-inline: auto;
+  background: var(--pq-bg-secondary);
+}
+@container rx-room (min-width: 1112px) {
+  .paperquay-pdf-linked[data-immersive="center"] .pq-navigation-frame {
+    width: clamp(932px, 69%, 1150px);
+    box-shadow: 0 0 32px #101d291a;
+  }
+  .rx-window-margins {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: clamp(932px, 69%, 1150px);
+  }
+}
+.rx-reading-rail {
+  grid-area: 2 / 1;
+  position: relative;
+  padding: 5px 10px 4px;
+  background: var(--pq-surface-1);
+  color: var(--pq-text-muted);
+  font-size: var(--pq-font-size-sm, .855rem);
+}
+.rx-rail-progress {
+  position: absolute;
+  inset: 0 0 auto;
+  background: var(--pq-border);
+  height: 2px;
+}
+.rx-rail-progress > div { background: var(--pq-accent); height: 100%; }
+.rx-rail-inner, .rx-rail-tools, .rx-rail-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rx-rail-inner {
+  container: rx-rail / inline-size;
+  max-width: clamp(932px, 69cqw, 1150px);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: auto;
+}
+.rx-rail-inner .rx-rail-width { display: none; }
+.rx-rail-tools > button, .rx-rail-inner .rx-rail-width {
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: var(--pq-radius-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.rx-rail-tools > button { display: inline-flex; }
+.rx-rail-tools > .rx-guide-trigger { width: 32px; padding: 0; }
+.rx-rail-tools > button:hover, .rx-rail-width:hover { background: var(--pq-hover); }
+.rx-rail-tools > [data-room-buddy] { color: var(--pq-accent); }
+.rx-rail-tools > [data-room-buddy][aria-expanded=true] { background: var(--pq-accent-soft); }
+.rx-rail-inner :is(.rx-slip-button, .pq-chip) { border-color: transparent; background: transparent; }
+@container rx-room (min-width: 1112px) {
+  .rx-rail-inner .rx-rail-width { display: inline-flex; }
+}
+@container rx-rail (max-width: 46rem) {
+  .rx-rail-tools > button > span, .rx-rail-width > span { display: none; }
+  .rx-rail-tools, .rx-rail-pages { gap: 2px; }
+}
+@container rx-rail (max-width: 25rem) {
+  .rx-rail-zoom { display: none; }
+}
+@container rx-room (max-width: 26rem) {
+  .rx-reading-rail { padding-inline: 4px; }
+  .rx-rail-tools > button { padding: 0 5px; }
+}

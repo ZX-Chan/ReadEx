@@ -9,11 +9,12 @@ const replacements: Record<string, string> = {
   '‘': "'", '’': "'", '“': '"', '”': '"', '‐': '-', '‑': '-',
 };
 const fold = (char: string) => /[\s\u00ad\u200b\ufeff]/u.test(char)
-  ? '' : (replacements[char] ?? char).toLowerCase().normalize('NFD');
+  ? '' : /[\u2f00-\u2fd5]/.test(char) ? char.normalize('NFKC')
+  : (replacements[char] ?? char).toLowerCase().normalize('NFD');
 
 /** PDF.js splits runs at arbitrary positions. Map each normalised UTF-16
  * offset back to its original DOM coordinates, even across ligatures. */
-export function findQuoteFragments(spans: string[], quote: string): QuoteFragment[] {
+export function findQuoteFragments(spans: string[], quote: string, unique = false): QuoteFragment[] {
   let needle = '';
   const spaces = new Set<number>();
   for (const char of quote) {
@@ -38,6 +39,7 @@ export function findQuoteFragments(spans: string[], quote: string): QuoteFragmen
     }
   }
   const locate = () => {
+    let match: QuoteFragment[] | undefined;
     candidate: for (let from = key.indexOf(needle); from >= 0; from = key.indexOf(needle, from + 1)) {
       const first = map[from];
       const last = map[from + needle.length - 1];
@@ -55,14 +57,17 @@ export function findQuoteFragments(spans: string[], quote: string): QuoteFragmen
         const spaced = prev.end < next.start && /\s/u.test(spans[prev.index].slice(prev.end, next.start));
         if (spaced !== spaces.has(i)) continue candidate;
       }
+      if (match) return [];
       const parts: QuoteFragment[] = [];
       for (let index = first.index; index <= last.index; index++) {
         const start = index === first.index ? first.start : 0;
         const end = index === last.index ? last.end : spans[index].length;
         if (end > start) parts.push({ index, start, end });
       }
-      return parts;
+      if (!unique) return parts;
+      match = parts;
     }
+    return match;
   };
   const direct = locate();
   if (direct) return direct;
@@ -77,9 +82,9 @@ export function findQuoteFragments(spans: string[], quote: string): QuoteFragmen
 const linkedRanges = new WeakMap<Element, Range>();
 
 /** Keep PDF.js in control of its nodes. Selection and Find may both be active. */
-export function highlightQuote(spans: HTMLElement[], fragments: QuoteFragment[], pinned: boolean) {
+export function highlightQuote(spans: HTMLElement[], fragments: QuoteFragment[], mode: 'guide' | 'pinned' | 'hover') {
   if (!fragments.length || typeof Highlight === 'undefined' || !CSS.highlights) return;
-  const name = pinned ? 'readex-pinned' : 'readex-hover';
+  const name = 'readex-' + mode;
   const ranges: { span: HTMLElement; range: Range }[] = [];
   for (const fragment of fragments) {
     const span = spans[fragment.index];
@@ -92,16 +97,21 @@ export function highlightQuote(spans: HTMLElement[], fragments: QuoteFragment[],
   }
   const highlights = CSS.highlights.get(name) ?? new Highlight();
   for (const { span, range } of ranges) {
-    linkedRanges.set(span, range);
-    span.dataset.pqAiPrecise = 'true';
+    // The reading guide is only a visual cue, never a clickable citation.
+    if (mode !== 'guide') {
+      linkedRanges.set(span, range);
+      span.dataset.pqAiPrecise = 'true';
+    }
     highlights.add(range);
   }
   CSS.highlights.set(name, highlights);
   return () => {
     for (const { span, range } of ranges) {
       highlights.delete(range);
-      linkedRanges.delete(span);
-      delete span.dataset.pqAiPrecise;
+      if (linkedRanges.get(span) === range) {
+        linkedRanges.delete(span);
+        delete span.dataset.pqAiPrecise;
+      }
     }
     if (!highlights.size && CSS.highlights.get(name) === highlights) CSS.highlights.delete(name);
   };

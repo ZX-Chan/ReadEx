@@ -1,6 +1,7 @@
 import type { ClientAnchorRect, TextSelectionPayload, PositionedMineruBlock } from '../../types/reader';
 import { bboxToRect, type PageSize } from '../../utils/bbox.ts';
 import { normalizeSelectionText } from '../../utils/text.ts';
+import { selectionLines } from './selectionLines.ts';
 import { resolveBBoxBaseSize } from './pdfViewerUtils.ts';
 
 export interface PageHostState {
@@ -179,6 +180,7 @@ export function getScopedSelectionPayload(container: HTMLElement | null): TextSe
 
   return {
     text,
+    lineBboxes: pdfLocation && pageRect ? selectionLines(range.getClientRects(), pageRect) : undefined,
     anchorClientX,
     anchorClientY,
     anchorClientRect,

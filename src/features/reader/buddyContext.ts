@@ -7,11 +7,14 @@ import type {
 } from '../../types/reader';
 import { referenceIndex, referenceLabel, referenceTokens, type PaperReference } from '../pdf/pdfReferenceIndex.ts';
 import { collectSectionEvidence } from './buddySections.ts';
-import { estimateTextTokens, findReadingOffset, findReadingPassage, fragmentAt, tokenPrefix, type BuddyIndex, type BuddyPassage } from './buddyIndex.ts';
+import { estimateTextTokens, findReadingOffset, findReadingPassage, fragmentAt, guidedSentence, tokenPrefix, type BuddyIndex, type BuddyPassage } from './buddyIndex.ts';
 
 export interface ReadingPosition {
   page: number;
-  /** A line nearest to the center of the viewport. Never persisted. */
+  /** The closest visible line to the reading guide or viewport center. */
+  guided?: boolean;
+  /** Character under the guide within the measured line. */
+  lineChar?: number;
   needle?: string;
   ratio?: number;
   /** Set by a deliberate step to another fragment on the same page. */
@@ -44,6 +47,7 @@ export interface BuddyPlan {
   /** Local-only targets. Never serialized into a chat message or the request. */
   references: PaperReference[];
   fragment?: ReturnType<typeof fragmentAt>;
+  guideQuote?: ReturnType<typeof guidedSentence>;
   issue?: 'too-many-pages' | 'missing-page' | 'no-text' | 'no-attachments' | 'missing-section' | 'missing-material' | 'unavailable-sections';
 }
 
@@ -154,13 +158,18 @@ function getFocus(turn: BuddyTurn) {
     offset = lastReading.offset;
     source = 'previous';
   }
-  const positionOffset = offset ?? focus.offset ?? findReadingOffset(index, focus.page, focus.needle, focus.ratio);
+  const guideQuote = focus.guided && focus.needle && (scope === 'auto' || scope === 'passage')
+    ? guidedSentence(index, focus.page, focus.needle, focus.lineChar ?? 0)
+    : undefined;
+  const positionOffset = offset ?? focus.offset ?? guideQuote?.start ?? findReadingOffset(index, focus.page, focus.needle, focus.ratio);
   const passage = findReadingPassage(index, focus.page, focus.needle, focus.ratio, positionOffset);
   const fragment = scope === 'passage' && positionOffset !== undefined
     ? fragmentAt(index, focus.page, positionOffset, !!replay || focus.offset !== undefined) : undefined;
   const needle = focus.needle?.trim().slice(0, 96);
-  const anchor = needle && passage?.text.includes(needle) ? needle : passage?.text.split('\n').find(line => line.length > 30)?.slice(0, 80);
-  return { page: focus.page, source, passage, scope, explicit, anchor, fragment, references };
+  // Reuse the short location hint. Never duplicate a long sentence in the prompt.
+  const anchor = guideQuote ? Array.from(guideQuote.text).slice(0, 96).join('')
+    : needle && passage?.text.includes(needle) ? needle : passage?.text.split('\n').find(line => line.length > 30)?.slice(0, 80);
+  return { page: focus.page, source, passage, scope, explicit, anchor, fragment, references, guideQuote };
 }
 
 function selectPassages(turn: BuddyTurn, focus: ReturnType<typeof getFocus>) {
@@ -375,6 +384,6 @@ export function planBuddyTurn(turn: BuddyTurn): BuddyPlan {
     },
     documentText: evidence.text,
     content, attachments, history: past.history,
-    hasSection: Boolean(passage?.sectionId), fragment: focus.fragment, issue, references: focus.references,
+    hasSection: Boolean(passage?.sectionId), fragment: focus.fragment, guideQuote: focus.guideQuote, issue, references: focus.references,
   };
 }

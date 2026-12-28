@@ -14,6 +14,17 @@ test('PDF quotes select only the cited words, including split text runs and Chin
   assert.deepEqual(selection(['item A: “New York.”'], '"New York."'), ['“New York.”']);
 });
 
+test('reader guide skips duplicate sentences without changing normal citation behaviour', () => {
+  const quote = 'The model is stable.';
+  const spans = [quote, 'We repeat the trial.', 'The model', 'is stable.'];
+  assert.deepEqual(findQuoteFragments(spans, quote, true), []);
+  assert.deepEqual(selection(spans, quote), [quote]);
+  assert.deepEqual(findQuoteFragments(spans, 'We repeat the trial.', true), [{ index: 1, start: 0, end: 20 }]);
+  assert.deepEqual(findQuoteFragments(['预测正确。预测正确。'], '预测正确。', true), []);
+  assert.deepEqual(selection(['第⼀组', '对⽐。'], '第一组对比。'), ['第⼀组', '对⽐。']);
+  assert.deepEqual(findQuoteFragments(['第⼀组对⽐。', '第一组对比。'], '第一组对比。', true), []);
+});
+
 test('mapped PDF offsets survive ligatures, combining marks, surrogate pairs and hyphenated lines', () => {
   assert.deepEqual(selection(['😀 The ﬁrst independent ex-', 'periment is shown.'], 'first independent experiment'),
     ['ﬁrst independent ex-', 'periment']);

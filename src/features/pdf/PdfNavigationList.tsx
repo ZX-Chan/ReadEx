@@ -23,6 +23,7 @@ interface ListProps {
   bookmarks: PdfBookmark[];
   update: (bookmark: PdfBookmark, action: 'add' | 'rename' | 'remove') => void;
   onNavigate: (target: PdfNavigationTarget) => void;
+  onPickHighlights?: () => void;
   onChooseSections?: (ranges: BuddySectionRange[]) => void;
   onShowPages: () => void;
   onToggleBookmark: () => void;
@@ -30,7 +31,7 @@ interface ListProps {
 
 export function PdfNavigationList({
   mode, position, page, sections, inferred, loading, index,
-  annotations, bookmarks, update, onNavigate, onShowPages, onToggleBookmark, onChooseSections,
+  annotations, bookmarks, update, onNavigate, onShowPages, onToggleBookmark, onChooseSections, onPickHighlights,
 }: ListProps) {
   const l = useLocaleText();
   const [filter, setFilter] = useState('');
@@ -192,7 +193,14 @@ export function PdfNavigationList({
               onClick={() => update(item, 'remove')}><X size={14} /></button>
           </div>
         ))}
-        {notes.length > 0 && <h4>{l('高亮与批注', 'Highlights & notes')} · {notes.length}</h4>}
+        {notes.length > 0 && (
+          <div className="pq-navigation-subtitle flex-wrap">
+            <span>{l('高亮与批注', 'Highlights & notes')} · {notes.length}</span>
+            {onPickHighlights && <button type="button" data-pick-highlights aria-haspopup="dialog" onClick={onPickHighlights}>
+              <MessageSquarePlus size={13} />{l('挑选高亮', 'Pick highlights')}
+            </button>}
+          </div>
+        )}
         {notes.map(annotation => (
           <button type="button" key={annotation.id} className="pq-navigation-row"
             data-pdf-go={annotation.pageIndex + 1} title={annotation.quote || annotation.note}

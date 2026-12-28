@@ -1,14 +1,9 @@
-import { pdfjs } from 'react-pdf';
+import { joinPdfLine } from '../utils/pdfTextLine';
 import { extractPdfIdentifiers, pdfPublication } from '../utils/pdfIdentifiers';
 import { readLocalBinaryFile } from './desktop';
 import type { LocalPdfMetadataPreview } from '../types/metadata';
 import { buildPdfJsDataDocumentInit } from '../utils/pdfJsCompatibility';
 import { getFileNameFromPath } from '../utils/text';
-
-pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url,
-).toString();
 
 interface TextLine {
   text: string;
@@ -244,7 +239,7 @@ function splitVisualRowByColumns(row: PdfTextItem[]): PdfTextItem[][] {
 
 function lineFromItems(items: PdfTextItem[]): TextLine {
   const sorted = [...items].sort((left, right) => left.x - right.x);
-  const text = normalizeWhitespace(sorted.map((item) => item.text).join(' '));
+  const text = joinPdfLine(sorted);
   const x = sorted.reduce((min, item) => Math.min(min, item.x), Number.POSITIVE_INFINITY);
   const right = sorted.reduce(
     (max, item) => Math.max(max, estimatedItemRight(item)),
@@ -659,15 +654,32 @@ function pickPdfTitleFromLines(lines: TextLine[], path: string): string | null {
   return candidates[0].title;
 }
 
-export async function extractLocalPdfMetadataPreview(
-  path: string,
-): Promise<LocalPdfMetadataPreview> {
-  const pdfData = await readLocalBinaryFile(path);
-  const safePdfData = new Uint8Array(pdfData);
-  const loadingTask = pdfjs.getDocument(buildPdfJsDataDocumentInit(safePdfData) as any);
-  const pdfDocument = await loadingTask.promise;
+export interface PdfAttachmentPreview extends LocalPdfMetadataPreview {
+  pageCount: number;
+  thumbnail: string;
+  contentHash: string;
+}
 
+export function extractLocalPdfMetadataPreview(path: string): Promise<LocalPdfMetadataPreview> {
+  return inspectPdf(path, false);
+}
+
+export function previewPdfAttachment(path: string): Promise<PdfAttachmentPreview> {
+  return inspectPdf(path, true);
+}
+
+function inspectPdf(path: string, preview: true): Promise<PdfAttachmentPreview>;
+function inspectPdf(path: string, preview: false): Promise<LocalPdfMetadataPreview>;
+async function inspectPdf(path: string, preview: boolean): Promise<LocalPdfMetadataPreview | PdfAttachmentPreview> {
+  const pdfData = new Uint8Array(await readLocalBinaryFile(path));
+  // PDF.js transfers the buffer to its worker. Only the attachment dialog
+  // needs a content check and thumbnail, never the ordinary import queue.
+  const contentHash = preview ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pdfData)),
+    byte => byte.toString(16).padStart(2, '0')).join('') : '';
+  const { getDocument } = await import('./pdfEngine');
+  const loadingTask = getDocument(buildPdfJsDataDocumentInit(pdfData) as any);
   try {
+    const pdfDocument = await loadingTask.promise;
     const metadata = await pdfDocument.getMetadata().catch(() => null);
     const info = (metadata?.info ?? {}) as Record<string, unknown>;
     const rawTitle = decodePdfMetadataValue(info.Title);
@@ -694,9 +706,7 @@ export async function extractLocalPdfMetadataPreview(
     const publication = pdfPublication(xmp('prism:publicationname'), rawSubject);
     const year = parsePdfMetadataDate(dateYear);
 
-    firstPage.cleanup();
-
-    return {
+    const details = {
       title,
       authors,
       doi,
@@ -705,7 +715,20 @@ export async function extractLocalPdfMetadataPreview(
       year,
       firstPageText,
     };
+    if (!preview) return details;
+
+    const size = firstPage.getViewport({ scale: 1 });
+    const viewport = firstPage.getViewport({ scale: 768 / Math.max(1, size.width, size.height) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    const canvasContext = canvas.getContext('2d');
+    if (!canvasContext) throw new Error('PDF preview unavailable');
+    await firstPage.render({ canvasContext, viewport }).promise;
+    const thumbnail = canvas.toDataURL();
+    canvas.width = canvas.height = 0;
+    return { ...details, pageCount: pdfDocument.numPages, thumbnail, contentHash };
   } finally {
-    await pdfDocument.destroy();
+    await loadingTask.destroy();
   }
 }

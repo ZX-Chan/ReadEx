@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractPdfIdentifiers, pdfPublication } from '../src/utils/pdfIdentifiers.ts';
+import { extractPdfIdentifiers, pdfPublication, attachmentTitleDiffers } from '../src/utils/pdfIdentifiers.ts';
 
 test('front matter keeps labelled DOI lines, URLs and balanced suffixes even after 32 lines', () => {
   for (const line of [
@@ -63,4 +63,12 @@ test('ACL Anthology links are catalog hints only, never unregistered DOIs or ref
   assert.deepEqual(extractPdfIdentifiers([url,'https://aclanthology.org/2026.acl-short.4/']),{doi:null,url:null});
   assert.deepEqual(extractPdfIdentifiers(['DOI: 10.1000/unrelated',url]),{doi:'10.1000/unrelated',url:null});
   assert.deepEqual(extractPdfIdentifiers(['References',url]),{doi:null,url:null});
+});
+
+test('attachment preview compares titles without treating a file name as evidence', () => {
+  assert.equal(attachmentTitleDiffers('词语 1', '词语 １。', 'demo.pdf'), false);
+  assert.equal(attachmentTitleDiffers('Word-level Retrieval', 'word level retrieval', 'sample.pdf'), false);
+  assert.equal(attachmentTitleDiffers('Word-level Retrieval', 'Some Result', 'Some_Result.PDF'), false);
+  assert.equal(attachmentTitleDiffers('Word-level Retrieval', null, 'Other.pdf'), false);
+  assert.equal(attachmentTitleDiffers('Context-aware Retrieval', 'Word-level retrieval', 'demo.pdf'), true);
 });

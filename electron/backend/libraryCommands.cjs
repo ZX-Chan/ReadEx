@@ -4,13 +4,15 @@ const {
   attachCategoryCounts,
   normalizeAuthor,
   normalizeTag,
-  paperMatches,
+  createPaperMatcher,
   sortPapers,
 } = require('./libraryStore.cjs');
 const { recordLocalTombstones } = require('./syncTombstones.cjs');
 const { appFetch } = require('./networkFetch.cjs');
 const { anthologyDoiHint, proceedings } = require('./proceedings.mjs');
 const { citationIdentity } = require('./publicationIdentifiers.mjs');
+const { matchesPublication, publicationSearch } = require('./publicationSearch.mjs');
+const { attachLibraryPdf } = require('./libraryAttachment.cjs');
 const { createMetadataResolver } = require('./metadataResolver.cjs');
 const {
   normalizeDoi, extractArxivId, decodeHtmlEntities, normalizeTitleForMatching, authorsOverlap,
@@ -461,22 +463,23 @@ function createLibraryCommands(context) {
     },
 
     async library_list_papers({ request = {} }) {
-      const library = store.load();
       const limit = Math.max(1, Math.min(1000, request.limit ?? 300));
-      const searchText = cleanString(request.search);
-      const fulltextIds =
-        searchText.length >= 2 && typeof store.searchPaperFulltext === 'function'
-          ? new Set(store.searchPaperFulltext(searchText, limit).map((item) => item.paperId))
-          : null;
-      return sortPapers(
-        library.papers.filter((paper) => {
-          if (paperMatches(paper, request, library)) return true;
-          if (!fulltextIds || !fulltextIds.has(paper.id)) return false;
-          // Preserve category/tag/favorite scoping when matching via PDF body fulltext.
-          return paperMatches(paper, { ...request, search: '' }, library);
-        }),
-        request,
-      ).slice(0, limit);
+      const lookup = request.identifierMode && publicationSearch(request.search);
+      const exact = lookup && request.identifierMode === 'record';
+      const mentions = lookup && request.identifierMode === 'body';
+      const searchText = mentions ? lookup.needle : cleanString(request.search);
+      let fulltextIds;
+      if (!exact && searchText.length >= 2) {
+        const ids = store.matchPaperText ? await store.matchPaperText(searchText)
+          : store.searchPaperFulltextIds?.(searchText) ?? store.searchPaperFulltext?.(searchText, limit).map(hit => hit.paperId);
+        if (ids) fulltextIds = new Set(ids);
+      }
+      const library = store.readCatalog?.() ?? store.load();
+      const inScope = createPaperMatcher(exact || mentions ? { ...request, search: '' } : request, library, fulltextIds);
+      const matches = exact ? paper => inScope(paper) && matchesPublication(paper, lookup)
+        : mentions ? paper => inScope(paper) && fulltextIds?.has(paper.id) : inScope;
+      const matched = sortPapers(library.papers.filter(matches), request);
+      return request.allMatches === true ? matched : matched.slice(0, limit);
     },
 
     async library_index_paper_text({ paperId, text }) {
@@ -488,7 +491,8 @@ function createLibraryCommands(context) {
       return store.listIndexedPaperIds();
     },
 
-    async library_search_fulltext({ query, limit = 80 }) {
+    async library_search_fulltext({ query, limit = 80, paperIds }) {
+      if (store.previewPaperText) return store.previewPaperText(cleanString(query), limit, paperIds);
       return store.searchPaperFulltext(cleanString(query), limit);
     },
 
@@ -507,10 +511,16 @@ function createLibraryCommands(context) {
 
     async library_reorder_papers({ request }) {
       const library = store.load();
-      const order = new Map((request.paperIds ?? []).map((paperId, index) => [paperId, index]));
-      for (const paper of library.papers) {
-        if (order.has(paper.id)) paper.sortOrder = order.get(paper.id);
-      }
+      // A filtered view owns only its existing slots in the manual order.
+      const papers = sortPapers(library.papers, { sortBy: 'manual' });
+      const byId = new Map(papers.map(paper => [paper.id, paper]));
+      const requested = new Set((request.paperIds ?? []).filter(id => byId.has(id)));
+      if (requested.size < 2) return;
+      const next = requested.values();
+      papers.forEach((paper, index) => {
+        const item = requested.has(paper.id) ? byId.get(next.next().value) : paper;
+        item.sortOrder = index;
+      });
       await store.save(library);
     },
 
@@ -671,6 +681,10 @@ function createLibraryCommands(context) {
       const deletedAt = now();
       await store.save(library);
       recordLocalTombstones(context.appPaths, 'papers', [request.paperId], deletedAt);
+    },
+
+    async library_attach_pdf({ request }) {
+      return attachLibraryPdf(store, request);
     },
 
     async library_relocate_attachment({ request }) {
@@ -867,6 +881,11 @@ function createLibraryCommands(context) {
       if (!arxivId && !doiId) {
         throw new Error('Could not recognize a DOI, arXiv ID or ACL Anthology link.');
       }
+
+      // Already filed identifiers work offline and need no metadata call.
+      const lookup = publicationSearch(rawInput);
+      const filed = lookup && library.papers.find(paper => matchesPublication(paper, lookup));
+      if (filed) return { duplicated: true, paper: filed, downloadedPdf: false };
 
       let openAccessPdf = '';
       const merged = await metadata.lookup({

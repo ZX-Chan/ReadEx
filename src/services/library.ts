@@ -245,6 +245,16 @@ export async function deleteLibraryPaper(
   }
 }
 
+type AttachPdfResult =
+  | { status: 'saved' | 'present' | 'duplicate' | 'occupied'; paper: LiteraturePaper }
+  | { status: 'missing' | 'invalid' | 'edited' | 'changed' | 'moved' };
+
+export function attachLibraryPdf(paper: LiteraturePaper, sourcePath: string, contentHash: string) {
+  return invoke<AttachPdfResult>('library_attach_pdf', {
+    request: { paperId: paper.id, title: paper.title, doi: paper.doi, sourcePath, contentHash },
+  });
+}
+
 export async function relocateLibraryAttachment(
   request: RelocateAttachmentRequest,
 ): Promise<LiteratureAttachment> {
@@ -318,11 +328,13 @@ export async function getIndexedLibraryPaperIds(): Promise<string[]> {
 export async function searchLibraryFulltext(
   query: string,
   limit = 80,
+  paperIds?: string[],
 ): Promise<Array<{ paperId: string; snippet: string }>> {
   try {
     return (await invoke<Array<{ paperId: string; snippet: string }>>('library_search_fulltext', {
       query,
       limit,
+      paperIds,
     })) ?? [];
   } catch {
     return [];

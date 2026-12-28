@@ -130,6 +130,12 @@ export interface LibrarySnapshot {
 }
 
 export interface ListPapersRequest {
+  /** Full local catalog for filtering or searching. Bypasses the default result cap. */
+  allMatches?: boolean;
+  /** Distinguish an exact local identifier from a mention in indexed PDF text. */
+  identifierMode?: 'record' | 'body';
+  /** Optional intersection with an explicit selection, before filtering and limiting. */
+  paperIds?: string[];
   categoryId?: string | null;
   tagId?: string | null;
   search?: string | null;

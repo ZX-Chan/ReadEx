@@ -1,4 +1,3 @@
-import { pdfjs } from 'react-pdf';
 import type {
   PositionedMineruBlock,
   ReaderSettings,
@@ -9,19 +8,10 @@ import {
   extractTextFromMineruBlock,
 } from './mineru';
 import { buildPdfJsDataDocumentInit } from '../utils/pdfJsCompatibility';
-import { pdfTextWithLayout } from '../utils/pdfTextLayout';
+import { pdfDocumentText } from './pdfDocumentText';
 export { resolveSummaryOutputLanguage } from './summaryLanguage';
 
-pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url,
-).toString();
-
 export const SUMMARY_PROMPT_VERSION = 'summary-prompt-v4';
-
-function normalizePdfPageText(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
-}
 
 export function buildSummaryBlockInputs(
   blocks: PositionedMineruBlock[],
@@ -52,27 +42,12 @@ export async function extractPdfTextByPdfJs(
 ): Promise<string> {
   // pdf.js 可能会转移传入的 ArrayBuffer，这里始终复制一份，避免后续再次问答或摘要时原始数据被 detached。
   const safePdfData = new Uint8Array(pdfData);
-  const loadingTask = pdfjs.getDocument(buildPdfJsDataDocumentInit(safePdfData) as any);
+  const { getDocument } = await import('./pdfEngine');
+  const loadingTask = getDocument(buildPdfJsDataDocumentInit(safePdfData) as any);
   const pdfDocument = await loadingTask.promise;
-  const pages: string[] = [];
-
   try {
-    for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber += 1) {
-      const page = await pdfDocument.getPage(pageNumber);
-      const textContent = await page.getTextContent();
-      const pageText = options.preserveLines
-        ? pdfTextWithLayout(textContent.items)
-        : normalizePdfPageText(textContent.items.map(item => 'str' in item ? item.str : '').join(' '));
-
-      if (pageText) {
-        pages.push(`# Page ${pageNumber}\n${pageText}`);
-      }
-
-      page.cleanup();
-    }
+    return await pdfDocumentText(pdfDocument, { ...options, cleanupPages: true });
   } finally {
     await pdfDocument.destroy();
   }
-
-  return pages.join('\n\n');
 }

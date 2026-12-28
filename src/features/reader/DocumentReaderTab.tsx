@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReaderWorkspace from './ReaderWorkspace';
+import type { ImmersiveControls } from './useReaderPanels';
+import { AnnotationUndo } from './AnnotationUndo';
+import { recolorMark, rememberRemoval, restoreAnnotation, type AnnotationRemoval } from './annotationEdits';
+import { highlightClips, savedHighlight } from './highlightClips';
+import { HighlightPicker, type PickerView } from './HighlightPicker';
 import {
   captureSystemScreenshot,
   downloadRemoteFileToPath,
@@ -46,6 +51,7 @@ import {
   resolveReaderLensPrompt,
   type ReaderLensKey,
 } from './readerBuddyTools';
+import { useRecall } from '../desk/useRecall';
 import type { DiscussionLink } from '../literature/readingResume';
 import { useBuddyDraft } from './useBuddyDraft';
 import { readerPrompt } from './buddyPrompts';
@@ -68,6 +74,7 @@ import {
   resolveSummaryOutputLanguage,
   SUMMARY_PROMPT_VERSION,
 } from '../../services/summarySource';
+import { createReaderTextSource } from '../../services/pdfDocumentText';
 import {
   buildZoteroAttachmentPdfUrl,
   listLocalZoteroRelatedNotes,
@@ -91,6 +98,7 @@ import type {
   BuddyScope,
   BuddySectionRange,
   DocumentChatAttachment,
+  PdfCropTarget,
   DocumentChatCitation,
   DocumentChatMessage,
   DocumentChatRenderMode,
@@ -246,10 +254,14 @@ function requestDeferredReaderStartupWork(callback: () => void) {
 }
 
 interface DocumentReaderTabProps {
+  room?: ImmersiveControls;
+  onEnterImmersive: () => void;
   tabId: string;
   document: WorkspaceItem;
   isActive: boolean;
   isVisible: boolean;
+  targetPage?: number;
+  onTargetPageOpened: () => void;
   discussionLink: DiscussionLink | null;
   onDiscussionOpened: () => void;
   settings: ReaderSettings;
@@ -293,10 +305,14 @@ interface DocumentReaderTabProps {
 
 
 function DocumentReaderTab({
+  room,
+  onEnterImmersive,
   tabId,
   document,
   isActive,
   isVisible,
+  targetPage,
+  onTargetPageOpened,
   discussionLink,
   onDiscussionOpened,
   settings,
@@ -341,6 +357,13 @@ function DocumentReaderTab({
   const l = useLocaleText();
   const readerNoteEditorSourceId = GLOBAL_READER_NOTE_EDITOR_SOURCE_ID;
   const layoutRef = useRef<HTMLDivElement>(null);
+  const tabRootRef = useRef<HTMLDivElement | null>(null);
+  const releasePdfSelection = useCallback(() => {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return;
+    const root = tabRootRef.current?.querySelector('.pdf-annotation-scroll');
+    if (root?.contains(selection.getRangeAt(0).commonAncestorContainer)) selection.removeAllRanges();
+  }, []);
   const summaryRequestIdRef = useRef(0);
   const openDocumentRequestIdRef = useRef(0);
   const lastDocumentSignatureRef = useRef('');
@@ -448,6 +471,18 @@ function DocumentReaderTab({
     [],
   );
   const [annotations, setAnnotations] = useState<PaperAnnotation[]>([]);
+  const [removal, setRemoval] = useState<AnnotationRemoval | undefined>();
+  const clips = useMemo(() => highlightClips(annotations), [annotations]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const inspectedClips = useRef<PickerView>();
+  const openPicker = useCallback(() => {
+    setActivePdfHighlight(mark => mark?.blockId.startsWith('quote:inspect-') ? null : mark);
+    setPickerOpen(true);
+  }, []);
+  const dismissPicker = useCallback(() => {
+    inspectedClips.current = undefined;
+    setPickerOpen(false);
+  }, []);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [zoteroRelatedNotes, setZoteroRelatedNotes] = useState<ZoteroRelatedNote[]>([]);
   const [zoteroRelatedNotesLoading, setZoteroRelatedNotesLoading] = useState(false);
@@ -1049,6 +1084,7 @@ function DocumentReaderTab({
 
       return {
         blockId: excerpt.blockId || `selection:${excerpt.createdAt}`,
+        lineBboxes: excerpt.lineBboxes,
         pageIndex: Math.max(0, location.pageNumber - 1),
         bbox: location.bbox,
         bboxCoordinateSystem: location.bboxCoordinateSystem,
@@ -1704,37 +1740,33 @@ function DocumentReaderTab({
   ]);
 
   const pdfTextKey = pdfScrollSourceKey ? currentDocument.workspaceId + '::' + pdfScrollSourceKey : '';
-  const loadCachedPdfDocumentText = useMemo(() => {
-    // A different PDF gets its own promise. A slow extraction from the previous
-    // file must never populate the new document's context.
-    let pending: Promise<string> | undefined;
-    return () => {
-      if (!pdfSource) return Promise.resolve('');
-      if (!pending) {
-        pending = loadPdfBinary(pdfSource)
-          .then(bytes => bytes ? extractPdfTextByPdfJs(bytes, { preserveLines: true }) : '')
-          .then(text => {
-            const prefix = 'native-library:';
-            if (text.trim() && currentDocument.workspaceId.startsWith(prefix)) {
-              void indexLibraryPaperText(currentDocument.workspaceId.slice(prefix.length), text).catch(() => {});
-            }
-            return text;
-          })
-          .catch(error => {
-            pending = undefined;
-            throw error;
-          });
-      }
-      return pending;
-    };
-  }, [currentDocument.workspaceId, pdfTextKey, pdfSource]);
+  const { read: loadCachedPdfDocumentText, attach: attachTextDocument } = useMemo(() =>
+    createReaderTextSource(
+      async () => {
+        const bytes = pdfSource && await loadPdfBinary(pdfSource);
+        return bytes ? extractPdfTextByPdfJs(bytes, { preserveLines: true }) : '';
+      },
+      text => {
+        const prefix = 'native-library:';
+        if (currentDocument.workspaceId.startsWith(prefix)) {
+          void indexLibraryPaperText(currentDocument.workspaceId.slice(prefix.length), text).catch(() => {});
+        }
+      },
+    ), [currentDocument.workspaceId, pdfTextKey, pdfSource]);
 
-  const [cropRequested, setCropRequested] = useState(false);
-  const requestCrop = useCallback(() => {
-    if (overlayAssistant) setAssistantActivePanel(null);
-    setWorkspaceStage('reading');
-    setCropRequested(true);
+  useEffect(() => {
+    dismissPicker();
+  }, [currentDocument.workspaceId, selectedQaSessionId, dismissPicker]);
+
+  const [cropRequested, setCropRequested] = useState<PdfCropTarget>(false);
+  const changeCropTarget = useCallback((target: PdfCropTarget) => {
+    if (target) {
+      if (overlayAssistant) setAssistantActivePanel(null);
+      setWorkspaceStage('reading');
+    }
+    setCropRequested(target);
   }, [overlayAssistant, setAssistantActivePanel]);
+  const requestCrop = useCallback(() => changeCropTarget('draft'), [changeCropTarget]);
   const chooseSections = useCallback((ranges: BuddySectionRange[]) => {
     setSections(ranges);
     setScope(ranges.length ? 'sections' : 'auto');
@@ -1748,7 +1780,7 @@ function DocumentReaderTab({
     setWorkspaceStage('reading');
     setJumpToPageSignal({ pageIndex: page - 1, nonce: Date.now() + Math.random(), reference: { kind, number } });
   }, []);
-  const { controls: buddyControls, prepare: prepareBuddy, index: buddyIndex, setViewport } = useBuddyReading({
+  const { controls, prepare: prepareBuddy, index: buddyIndex, trackViewport } = useBuddyReading({
     sourceKey: pdfTextKey,
     currentPage: currentPdfPage,
     active: isActive,
@@ -1766,12 +1798,15 @@ function DocumentReaderTab({
     onCrop: requestCrop, inspectReference,
   });
 
+  const buddyControls = useMemo(() => ({
+    ...controls, pickHighlights: clips.length ? openPicker : undefined,
+  }), [controls, clips.length, openPicker]);
+
   const handleReadingPosition = useCallback((position: ReadingPosition) => {
     currentPdfPageRef.current = position.page;
     setCurrentPdfPage(position.page);
-    setViewport(prev => prev?.page === position.page && prev.needle === position.needle &&
-      Math.abs((prev.ratio ?? 0) - (position.ratio ?? 0)) < .002 ? prev : position);
-  }, [setViewport]);
+    trackViewport(position);
+  }, [trackViewport]);
 
   const resolveSummaryRequest = useCallback(async () => {
     if (!pdfSource) {
@@ -1987,6 +2022,7 @@ function DocumentReaderTab({
 
     setSelectedExcerpt({
       text: normalizedText,
+      lineBboxes: selection.lineBboxes,
       source,
       blockId: selection.blockId,
       createdAt: Date.now(),
@@ -2037,6 +2073,7 @@ function DocumentReaderTab({
     };
 
     setQaAttachments((current) => appendUniqueChatAttachments(current, [attachment]));
+    releasePdfSelection();
     lastCapturedSelectionRef.current = null;
     autoTranslatedSelectionKeyRef.current = '';
     setSelectedExcerpt(null);
@@ -2048,9 +2085,10 @@ function DocumentReaderTab({
     resetSelectedExcerptTranslationState();
     setAssistantActivePanel('chat');
     setStatusMessage(lRef.current('已作为引用加入 Buddy', 'Attached quote to Buddy'));
-  }, [resetSelectedExcerptTranslationState, selectedExcerpt, setAssistantActivePanel, setQaAttachments]);
+  }, [releasePdfSelection, resetSelectedExcerptTranslationState, selectedExcerpt, setAssistantActivePanel, setQaAttachments]);
 
   const handleClearSelectedExcerpt = useCallback(() => {
+    releasePdfSelection();
     lastCapturedSelectionRef.current = null;
     autoTranslatedSelectionKeyRef.current = '';
     setSelectedExcerpt(null);
@@ -2059,7 +2097,7 @@ function DocumentReaderTab({
     );
     resetSelectedExcerptTranslationState();
     setStatusMessage(lRef.current('已清除划词内容', 'Cleared the selected excerpt'));
-  }, [resetSelectedExcerptTranslationState]);
+  }, [releasePdfSelection, resetSelectedExcerptTranslationState]);
 
   const handleReadingViewModeChange = useCallback(
     (mode: ReaderViewMode) => {
@@ -2286,10 +2324,11 @@ function DocumentReaderTab({
         current === sessionId ? nextSelection.selectedSessionId : current,
       );
 
+      useRecall.getState().forget([currentDocument.workspaceId], sessionId);
       discardDraft(sessionId);
       setStatusMessage(lRef.current('已删除会话', 'Deleted the chat session'));
     },
-    [discardDraft, qaRunningSessionIds, qaSessions],
+    [currentDocument.workspaceId, discardDraft, qaRunningSessionIds, qaSessions],
   );
 
   const handleQaPresetChange = useCallback(
@@ -2722,11 +2761,13 @@ function DocumentReaderTab({
     [setQaAttachments],
   );
 
-  const handlePdfCrop = useCallback((attachment: DocumentChatAttachment, origin?: 'reference') => {
+  const handlePdfCrop = useCallback((attachment: DocumentChatAttachment, origin?: 'reference' | 'pin') => {
     // An isolated caption or crop should not send the surrounding paper by
     // default. Keep explicit reading scopes and in-progress comparisons intact.
-    if (origin === 'reference' && scope === 'auto' && !buddyControls.pinned &&
-        !qaInput.trim() && !qaAttachmentsRef.current.length) setScope('attachments');
+    if (scope === 'auto' && !buddyControls.pinned &&
+        (origin === 'pin' || (origin === 'reference' && !qaInput.trim() && !qaAttachmentsRef.current.length))) {
+      setScope('attachments');
+    }
     handleAddCustomAttachment(attachment);
     setCropRequested(false);
     setAssistantActivePanel('chat');
@@ -2801,11 +2842,11 @@ function DocumentReaderTab({
     if (activeQaSession && !selectedQaSessionLoading) void saveReadingMaterial({ session: activeQaSession });
   }, [activeQaSession, saveReadingMaterial, selectedQaSessionLoading]);
 
-  const handleUpdateAnnotation = useCallback((annotationId: string, nextNote: string) => {
+  const handleUpdateAnnotation = useCallback((annotationId: string, nextNote: string, pen?: string) => {
     setAnnotations((current) =>
       current.map((annotation) =>
         annotation.id === annotationId
-          ? { ...annotation, note: nextNote, updatedAt: Date.now() }
+          ? { ...(pen ? recolorMark(annotation, pen) : annotation), note: nextNote, updatedAt: Date.now() }
           : annotation,
       ),
     );
@@ -2863,7 +2904,8 @@ function DocumentReaderTab({
         bboxCoordinateSystem: loc.bboxCoordinateSystem,
         bboxPageSize: loc.bboxPageSize,
         note: '',
-        quote: excerpt.text.trim().slice(0, 500),
+        ...savedHighlight(excerpt.text),
+        lineBboxes: excerpt.lineBboxes,
         createdAt: now,
         updatedAt: now,
       };
@@ -2877,8 +2919,6 @@ function DocumentReaderTab({
     },
     [handleClearSelectedExcerpt, selectedExcerpt],
   );
-
-  const tabRootRef = useRef<HTMLDivElement | null>(null);
 
   const handlePinAssistantMessageToPdf = useCallback(
     async (message: DocumentChatMessage, distill = false) => {
@@ -3218,11 +3258,17 @@ function DocumentReaderTab({
     [activeBlock, selectedExcerpt],
   );
 
-  const handleDeleteAnnotation = useCallback((annotationId: string) => {
-    setAnnotations((current) => current.filter((annotation) => annotation.id !== annotationId));
-    setSelectedAnnotationId((current) => (current === annotationId ? null : current));
+  const dismissRemoval = useCallback(() => setRemoval(undefined), []);
+  useEffect(dismissRemoval, [currentDocument.workspaceId, pdfScrollSourceKey, dismissRemoval]);
+
+  const handleDeleteAnnotation = useCallback((annotationId: string, note?: string) => {
+    const removed = rememberRemoval(annotations, annotationId, note);
+    if (!removed) return;
+    setRemoval(removed);
+    setAnnotations(current => current.filter(annotation => annotation.id !== annotationId));
+    setSelectedAnnotationId(current => current === annotationId ? null : current);
     setStatusMessage(lRef.current('已删除批注', 'Deleted the annotation'));
-  }, []);
+  }, [annotations]);
 
   const handleSelectAnnotation = useCallback(
     (annotationId: string) => {
@@ -3477,6 +3523,8 @@ function DocumentReaderTab({
       if (attachment.pdfLocation?.bbox) {
         setActivePdfHighlight({
           blockId: `quote:${attachment.id}`,
+          lineBboxes: attachment.id.startsWith('clip-')
+            ? annotations.find(item => 'clip-' + item.id === attachment.id)?.lineBboxes : undefined,
           pageIndex: Math.max(0, pageNumber - 1),
           bbox: attachment.pdfLocation.bbox,
           bboxCoordinateSystem: attachment.pdfLocation.bboxCoordinateSystem,
@@ -3488,7 +3536,7 @@ function DocumentReaderTab({
       handleJumpToPdfPage(pageNumber);
       setAiLinkedJumpSignal((current) => current + 1);
     },
-    [handleJumpToPdfPage],
+    [annotations, handleJumpToPdfPage],
   );
 
   const handleLocateBuddyMessage = useCallback(
@@ -4154,6 +4202,14 @@ function DocumentReaderTab({
     pdfSource,
   ]);
 
+  // Explicit page links win over the last open stage and saved scroll position.
+  // Only the matching foreground tab consumes the request. Normal opens do not jump.
+  useEffect(() => {
+    if (!isActive || !pdfSource || !targetPage) return;
+    handleJumpToPdfPage(targetPage);
+    onTargetPageOpened();
+  }, [isActive, pdfSource, targetPage, handleJumpToPdfPage, onTargetPageOpened]);
+
   useEffect(() => {
     if (currentDocument.source !== 'zotero-local' || !currentDocument.itemKey.trim()) {
       setZoteroRelatedNotes([]);
@@ -4752,6 +4808,8 @@ function DocumentReaderTab({
   return (
     <div ref={tabRootRef} className="relative h-full min-h-0" hidden={!isVisible}>
       <ReaderWorkspace
+        room={room}
+        onEnterImmersive={onEnterImmersive}
         active={isActive}
         visible={isVisible}
         currentDocument={currentDocument}
@@ -4811,13 +4869,15 @@ function DocumentReaderTab({
         currentPdfPage={currentPdfPage}
         buddyControls={buddyControls}
         onReadingPosition={handleReadingPosition}
+        onRevealPdf={overlayAssistant ? () => setAssistantActivePanel(null) : undefined}
         cropRequested={cropRequested}
-        onCropRequestedChange={setCropRequested}
+        onCropRequestedChange={changeCropTarget}
         onPdfCrop={handlePdfCrop}
         buddyIndex={buddyIndex}
         readerLens={readerLens}
         onReaderLensChange={assistantSidebarProps.onReaderLensChange}
         onLoadPdfText={loadCachedPdfDocumentText}
+        attachTextDocument={attachTextDocument}
         onPinAssistantMessageToPdf={assistantSidebarProps.onPinAssistantMessageToPdf}
         pinningMessageId={pinningMessageId}
         activePinnedAnchorKey={aiPinnedTarget?.anchorKey ?? null}
@@ -4931,6 +4991,46 @@ function DocumentReaderTab({
         onAttachAssistant={handleAttachAssistant}
         showLibraryToggle={false}
       />
+      {isActive && removal && (
+        <AnnotationUndo key={removal.mark.id} page={removal.mark.pageIndex + 1}
+          onDismiss={dismissRemoval}
+          onUndo={() => {
+            setAnnotations(current => restoreAnnotation(current, removal));
+            dismissRemoval();
+            setStatusMessage(l('已恢复批注', 'Annotation restored'));
+          }} />
+      )}
+      {isActive && pickerOpen && (
+        <HighlightPicker
+          title={currentDocument.title} clips={clips} draft={qaAttachments}
+          busy={loadingAttachments || selectedQaSessionLoading}
+          initial={inspectedClips.current}
+          onClose={dismissPicker}
+          onInspect={(clip, selection) => {
+            inspectedClips.current = selection;
+            setPickerOpen(false);
+            const mark = annotations.find(item => item.id === clip.id);
+            if (!mark) return;
+            handleClearAiPinnedTarget();
+            handleJumpToPdfPage(clip.page);
+            setSelectedAnnotationId(mark.id);
+            setActivePdfHighlight({ ...mark, blockId: 'quote:inspect-' + clip.id });
+            setPdfHighlightSignal(signal => signal + 1);
+            setStatusMessage(l('打开「挑选高亮」继续选择', 'Open Pick highlights to continue'));
+          }}
+          onApply={quotes => {
+            dismissPicker();
+            const next = appendUniqueChatAttachments(qaAttachmentsRef.current, quotes);
+            qaAttachmentsRef.current = next;
+            setQaAttachments(next);
+            setScope('attachments');
+            setQaError('');
+            handleClearSelectedExcerpt();
+            setAssistantActivePanel('chat');
+            setStatusMessage(l('已加入草稿，可预览原句后再发送', 'Quotes added. Preview your draft before sending.'));
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,0 +1,131 @@
+.rx-album {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-size: clamp(13px, .87rem, 17px);
+}
+.rx-album :is(button, footer), .rx-album-tools, .rx-album-status, .rx-album-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rx-album button {
+  color: var(--pq-accent);
+  padding: 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.rx-album button:hover:enabled { background: var(--pq-hover); }
+.rx-album button:disabled { opacity: .45; cursor: default; }
+.rx-album-tools { padding: 13px 18px 5px; gap: 12px; }
+.rx-album-tools .rx-list-search { flex: 1; margin: 0; min-width: 0; }
+.rx-album-tools .rx-list-search input { font-size: 1em; }
+.rx-album-tools .rx-list-search button { padding: 1px; }
+.rx-album-grid {
+  display: grid;
+  grid-auto-rows: max-content;
+  align-content: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr));
+  gap: 14px;
+  padding: 8px 18px 18px;
+  overflow-y: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.rx-album-grid article {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  max-width: 376px;
+  background: var(--rx-paper);
+  color: var(--rx-ink);
+  border: 1px solid var(--pq-border);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.rx-album-grid:has(article:only-child) { justify-items: center; }
+.rx-album-grid article:focus-within, .rx-album-grid article:hover { border-color: var(--pq-accent-border-strong); }
+.rx-album .rx-album-page {
+  padding: 0;
+  flex: 1 0 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  color: var(--rx-ink);
+  white-space: normal;
+  text-align: left;
+  border-radius: 0;
+}
+.rx-album .rx-album-page:hover:enabled { background: color-mix(in srgb, var(--rx-ink) 4%, transparent); }
+.rx-album-page:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: -3px; }
+.rx-album-print { display: block; aspect-ratio: 3; overflow: hidden; }
+.rx-album-quote, .rx-album-thought, .rx-album-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin-inline: 13px;
+}
+.rx-album-quote {
+  font-family: Georgia, "Songti SC", SimSun, serif;
+  font-size: 1.17em;
+  line-height: 1.42;
+  margin-top: 3px;
+}
+.rx-album-thought {
+  -webkit-line-clamp: 2;
+  line-height: 1.5;
+  color: var(--rx-detail);
+  border-left: 2px solid var(--rx-detail);
+  padding-left: 8px;
+}
+.rx-album-title {
+  margin-top: auto;
+  color: var(--rx-ink);
+  font-size: .9em;
+  -webkit-line-clamp: 2;
+  font-weight: 550;
+  line-height: 1.4;
+}
+.rx-album footer {
+  border-top: 1px solid color-mix(in srgb, var(--rx-ink) 14%, transparent);
+  margin: 9px 8px 0;
+  padding-block: 4px;
+  gap: 2px;
+}
+.rx-album footer button { color: var(--rx-accent); font-size: .92em; gap: 1px; }
+.rx-album footer button:focus-visible { outline-color: var(--rx-accent); }
+.rx-album footer button:hover:enabled { background: color-mix(in srgb, var(--rx-ink) 9%, transparent); }
+.rx-album footer span {
+  color: color-mix(in srgb, var(--rx-ink) 76%, var(--rx-paper));
+  font-size: .86em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  margin-right: auto;
+}
+.rx-album footer button[data-album-delete] { color: var(--rx-ink); }
+.rx-album footer button[data-album-delete]:hover { color: light-dark(#a82836, #ffb7ba); }
+.rx-album-grid [data-album-more] { grid-column: 1 / -1; justify-self: center; }
+.rx-album-empty {
+  padding: 32px 16px 43px;
+  flex-direction: column;
+  text-align: center;
+  gap: 12px;
+  color: var(--pq-text-muted);
+}
+.rx-album-empty svg { color: var(--pq-accent); }
+.rx-album-status {
+  padding: 7px 18px;
+  border-top: 1px solid var(--pq-border-subtle);
+  background: var(--pq-surface-2);
+  line-height: 1.42;
+}
+.rx-album-status[role=alert] { color: var(--pq-danger); }
+.rx-album-status button:first-of-type { margin-left: auto; }
+@media (max-width: 650px), (max-height: 560px) {
+  .rx-album-grid { gap: 10px; padding: 6px 12px 14px; }
+  .rx-album-tools { padding: 8px 12px 4px; }
+}

@@ -36,6 +36,7 @@ if (!process.versions.electron) {
   app.setPath('userData', profile);
   app.setPath('sessionData', profile);
   app.commandLine.appendSwitch('disable-background-networking');
+  app.commandLine.appendSwitch('mute-audio');
   app.commandLine.appendSwitch('lang', 'zh-CN');
   app.on('window-all-closed', () => {});
   protocol.registerLocalPdfProtocolScheme();
@@ -75,6 +76,11 @@ if (!process.versions.electron) {
       const [sampleImport] = await backend.invoke('library_import_pdfs', {request: {
         paths:[sample], importMode:'keep', metadata:{[sample]:{title,publication}},
       }});
+      if (title === 'Conference sample B') {
+        await backend.invoke('library_index_paper_text', {
+          paperId: sampleImport.paper.id, text: 'References [17] doi:10.1145/1234567.',
+        });
+      }
       // Simulate a legacy record without starting automatic reference fetching.
       if (doi) await backend.invoke('library_update_paper', {request:{paperId:sampleImport.paper.id,doi}});
     }
@@ -82,7 +88,43 @@ if (!process.versions.electron) {
       paths: [file], importMode: 'keep', metadata: { [file]: { title: 'Offline reading study', publication:'Example Symposium' } },
     } });
     assert.ok(result.paper, result.message);
+    // A catalog-only record and a different DOI in a real local PDF.
+    const upload = path.join(profile, 'manuscript.pdf');
+    await printSample(BrowserWindow, upload, '10.5555/first-page.73');
+    const { createLibraryStore, createAppPaths } = require('../electron/backend/libraryStore.cjs');
+    const seed = createLibraryStore(createAppPaths(app));
+    try {
+      const data = seed.load();
+      data.papers.push({ ...result.paper, id: 'needs-file', title: 'Supplementary paper', sortOrder: 1000,
+        attachments: [], doi: '10.5555/entry.80', publication: 'ICML', userNote: 'Existing notes' });
+      await seed.save(data);
+    } finally {
+      seed.close();
+    }
+    let largeLibrary = false;
+    let failSearchOnce = true;
+    let binaryReads = 0;
+    const textIndexes = [];
     ipcMain.handle('paperquay:invoke', (event, command, args) => {
+      if (command === 'select_pdf_file') return upload;
+      if (command === 'read_binary_file_base64' && args.path === file) binaryReads++;
+      if (command === 'library_index_paper_text' && args.paperId === result.paper.id) textIndexes.push(args.text);
+      if (command === 'library_list_papers' && failSearchOnce && args.request?.identifierMode === 'record') {
+        failSearchOnce = false;
+        throw new Error('Simulated catalog read failure');
+      }
+      if (command === 'library_list_papers' && args.request?.search === 'readex-large-fixture') largeLibrary = true;
+      if (command === 'library_list_papers' && largeLibrary) {
+        const ids = args.request?.paperIds;
+        if (!ids) assert.equal(args.request.allMatches, true);
+        return Array.from({ length: 1205 }, (_, i) => ({
+          ...result.paper, id: 'fixture-' + i, isFavorite: i === 1204, attachments: [],
+          doi: i === 1204 ? '10.5555/demo.1205' : null,
+          title: 'ReadEx-large-fixture ' + (i + 1) + ' · ' + (i % 3 === 0
+            ? 'A Study of Reliable Page Anchors in Scholarly Articles with Multi-Line Titles'
+            : 'Reading offline'),
+        })).filter(paper => !ids || ids.includes(paper.id));
+      }
       if (command === 'lookup_literature_metadata' && args.request.venueByDoiOnly) {
         assert.equal(args.request.doi,'10.1145/1234567');
         venueChecks++;
@@ -126,15 +168,29 @@ if (!process.versions.electron) {
         contextIsolation: true, sandbox: true, backgroundThrottling: false,
       },
     });
+    window.webContents.setAudioMuted(true);
     await window.loadFile(dist);
+    const themeScript = await window.webContents.executeJavaScript(`(() => {
+      const mark = performance.getEntriesByName('readex-theme-ready', 'mark')[0];
+      const navigation = performance.getEntriesByType('navigation')[0];
+      return !!mark && mark.startTime <= navigation.domInteractive;
+    })()`);
+    assert.ok(themeScript, 'Load the local theme before the app can flash its default colors');
     // Keep the hidden renderer painting. The last frame can race window shutdown.
-    const redraw = setInterval(() => void window.webContents.capturePage().catch(() => {}), 180);
+    let frame;
+    const redraw = setInterval(() => {
+      if (!frame) frame = window.webContents.capturePage().catch(() => {}).finally(() => { frame = undefined; });
+    }, 180);
     try {
       await exerciseLibrary(window.webContents);
       assert.equal(venueChecks, 1);
       const original = (await backend.invoke('library_list_papers',{request:{}})).find(p => p.title === 'Conference sample A');
       assert.equal(original.publication,'FSE', 'display confirmation must not silently rewrite a library record');
+      const previousReads = binaryReads;
       const { preview, comparison, focused, displacement } = await window.webContents.executeJavaScript('(' + exerciseReader.toString() + ')()', true);
+      assert.equal(binaryReads, previousReads, 'Buddy should reuse the viewer instead of rereading the entire file');
+      assert.equal(textIndexes.length, 1, 'Readers and questions should share one local index');
+      assert.deepEqual(textIndexes[0].match(/^# Page \d+/gm), ['# Page 1', '# Page 2', '# Page 3', '# Page 4']);
       const updated = (await backend.invoke('library_list_papers', {request:{}})).find((p) => p.id === result.paper.id);
       assert.equal(updated.doi, '10.48550/arxiv.2501.00001');
       assert.equal(updated.publication, 'Example Symposium');
@@ -162,27 +218,61 @@ if (!process.versions.electron) {
       assert.match(preview, /# Page 4\b/);
       assert.doesNotMatch(preview, /# Page [13]\b/);
       assert.ok(displacement < 4, 'Reading position changed by ' + displacement + 'px');
-      console.log('PASS: / + hey, separate FSE filters, ACL long/short grades and evidence, selective metadata save, local lookup, reference preview and crop, offline PDF, three matching previews, delayed usage, exact quotes, return, note append + anchors, outline, comparison, bookmarks and one-passage mode.');
+      const room = require('./readingRoom.smoke.cjs');
+      const { dialog } = require('electron');
+      const target = path.join(profile, 'study.marked.pdf');
+      const originalBytes = fs.readFileSync(file);
+      const choosePath = dialog.showSaveDialog;
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+      try {
+        await window.webContents.executeJavaScript('(' + room.toString() + ')()', true);
+      } finally {
+        dialog.showSaveDialog = choosePath;
+      }
+      const { PDFDocument, PDFName } = require('pdf-lib');
+      const copy = await PDFDocument.load(fs.readFileSync(target));
+      assert.deepEqual(copy.getPages().map(p => p.node.Annots()?.asArray()
+        .map(ref => copy.context.lookup(ref).get(PDFName.of('Subtype')).toString())
+        .filter(type => type === '/Highlight' || type === '/Underline') ?? []), [[], ['/Highlight'], [], ['/Underline']]);
+      assert.deepEqual(fs.readFileSync(file), originalBytes);
+      assert.equal(requests.length, 3, 'Themes, ruler, cards and reopening papers must never send a model request');
+      assert.deepEqual(unexpected, []);
+      const [linked] = await backend.invoke('library_list_papers', { request: { paperIds: ['needs-file'] } });
+      assert.equal(linked.attachments.length, 1);
+      assert.equal(linked.doi, '10.5555/entry.80');
+      assert.equal(linked.userNote, 'Existing notes');
+      assert.notEqual(linked.attachments[0].storedPath, upload);
+      assert.deepEqual(fs.readFileSync(linked.attachments[0].storedPath), fs.readFileSync(upload));
+      console.log('PASS: scenes, immersive reading, width, draft, layered Escape, window, clock, shelf, queue undo, DOI handoff, reminder, recall cards, ruler, original-page return, abbreviation lookup, multi-page highlights, PDF copy, local PNG preview, closed-tab recovery and paging across 1,205 papers.');
+      console.log('PASS: / + hey, local DOI, retry, mentions, PDF preview and attachment, separate FSE filters, ACL long/short grades and evidence, selective metadata save, local lookup, reference preview and crop, offline PDF, three matching previews, delayed usage, exact quotes, return, note append + anchors, outline, comparison, bookmarks and one-passage mode.');
     } finally {
       clearInterval(redraw);
+      await frame;
     }
   }).catch(error => {
     console.error(error);
     process.exitCode = 1;
-  }).finally(() => {
-    window?.destroy();
+  }).finally(async () => {
+    // Let the renderer finish its unload handlers and drain IPC before closing
+    // the backend. Abrupt app.exit() can race queued Windows I/O completions.
+    if (window && !window.isDestroyed()) {
+      await window.loadURL('about:blank').catch(() => {});
+      window.destroy();
+    }
     backend?.close();
-    app.exit(process.exitCode ?? 0);
+    if (process.exitCode) app.exit(process.exitCode);
+    else app.quit();
   });
 }
 
-async function printSample(BrowserWindow, file) {
+async function printSample(BrowserWindow, file, doi) {
   const pages = [
-    '1 Introduction\nThis study compares approaches to document search. See Figure 1.',
+    '1 Introduction\nThis study compares approaches to document search. See Figure 1. We measure mean reciprocal rank (MRR).',
     '2 Method\n2.1 Context\nThe score combines lexical relevance and a position prior.',
     '3 Training\nThe training split contains six collections.\nFigure 1. Trends across the training collections.',
     '4 Ablation\nRemoving the position prior decreases recall from 81 percent to 69 percent.',
   ];
+  if (doi) pages[0] = 'Supplementary paper\nDOI: ' + doi;
   const html = '<style>@page{size:A4} section{break-after:page;padding:70px;font:17px/1.7 serif}</style>' +
     pages.map(body => '<section>' + body.replaceAll('\n', '<br>') + '</section>').join('');
   const maker = new BrowserWindow({ show: false });
@@ -210,6 +300,21 @@ async function exerciseLibrary(contents) {
   };
   const input = 'document.querySelector(\'input[aria-keyshortcuts="/"]\')';
   await until('!!document.querySelector("[data-paper-row-id]")');
+  // Settings load on first use. Escape clears the search before closing.
+  const settings = 'document.querySelector(".paperquay-settings header input")';
+  const control = key => evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+    key: ${JSON.stringify(key)}, ctrlKey: true, bubbles: true, cancelable: true
+  }))`);
+  await control(',');
+  await until('!!' + settings);
+  await control('f');
+  await until('document.activeElement === ' + settings);
+  await press('Z', 'z');
+  await until(settings + '.value === "z"');
+  await press('Escape');
+  await until(settings + '?.value === ""');
+  await press('Escape');
+  await until('!' + settings);
   await press('/', '/');
   await until('document.activeElement === ' + input);
   assert.equal(await evaluate(input + '.value'), '');
@@ -230,6 +335,22 @@ async function exerciseLibrary(contents) {
   await until('document.querySelector("[data-hey-local]")?.getAttribute("aria-selected") === "false"');
   await press('Escape');
   await until('!document.querySelector("[data-library-hey]")');
+  const paste = async value => evaluate(`(() => {
+    const field = ${input};
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await paste('https://doi.org/10.1145/1234567');
+  await until('!!document.querySelector("[data-retry-search]")');
+  assert.equal(await evaluate('!!document.querySelector("[data-add-missing]")'), false);
+  await evaluate('document.querySelector("[data-retry-search]").click()');
+  const single = 'document.querySelectorAll("[data-paper-row-id]").length===1 && document.querySelector("[data-paper-row-id]").innerText.includes';
+  await until(single + '("Conference sample A")');
+  await evaluate('document.querySelector("[data-id-search=body]").click()');
+  await until(single + '("Conference sample B") && document.querySelector("[data-paper-row-id]").innerText.includes("References [17]")');
+  await paste('');
+  await until('document.querySelectorAll("[data-paper-row-id]").length===6');
   // Both conferences should be independently selectable even though each is
   // called FSE. Selection in the inspector follows the visible results.
   const choose = async (selector, label) => {
@@ -244,7 +365,7 @@ async function exerciseLibrary(contents) {
   await until('document.querySelectorAll("[data-paper-row-id]").length===2');
   await choose('.pq-model-menu button','重置');
   await press('Escape');
-  await until('document.querySelectorAll("[data-paper-row-id]").length===5 && !document.querySelector(".pq-model-menu")');
+  await until('document.querySelectorAll("[data-paper-row-id]").length===6 && !document.querySelector(".pq-model-menu")');
   await choose('[data-paper-row-id]','Anthology long paper');
   const inspector = 'document.querySelector(".pq-paper-inspector")';
   await until(inspector + '?.innerText.includes("Anthology long paper")');
@@ -291,10 +412,29 @@ async function exerciseReader() {
   const position = () => pageTwo()?.getBoundingClientRect().top;
   await until(() => el('[data-paper-row-id]'), 'library');
   const sample = [...document.querySelectorAll('[data-paper-row-id]')].find((item) => item.innerText.includes('Offline reading study'));
-  sample.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-  await until(() => el('.pq-reading-meter')?.textContent.includes('tokens'), 'local index');
-  await click('button[title="下一页"]');
-  await until(() => pageTwo() && el('.pq-scope-page')?.textContent.includes('2'), 'page 2 focus');
+  // Click on the first enabled frame, even if the local text index is still
+  // loading. Opening the same PDF again would discard this jump.
+  const next = 'button[title="下一页"]:enabled';
+  let firstTarget;
+  const earlyClick = new MutationObserver(() => {
+    const button = el(next);
+    if (!button) return;
+    earlyClick.disconnect();
+    firstTarget = pageTwo();
+    button.click();
+  });
+  earlyClick.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+  try {
+    sample.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await until(() => firstTarget !== undefined, 'first page navigation');
+    if (!firstTarget) throw Error('Next was enabled before the second page existed');
+    await until(() => el('.pq-reading-meter')?.textContent.includes('tokens'), 'local index');
+    if (el('.pq-note-editor-compact')) throw Error('Notes mounted before first use');
+    await until(() => pageTwo() && el('.pq-scope-page')?.textContent.includes('2'), 'page 2 focus');
+    if (firstTarget !== pageTwo()) throw Error('The initial page was replaced during navigation');
+  } finally {
+    earlyClick.disconnect();
+  }
   await wait(550);
   pageTwo().parentElement.parentElement.scrollBy({ top: 145, behavior: 'instant' });
   await wait(350);
@@ -366,8 +506,24 @@ async function exerciseReader() {
   }));
   escape('[data-ref-cancel]');
   await until(() => el('.pq-ref-dialog [data-ref-crop]'), 'cancel crop without closing preview');
-  escape('.pq-ref-dialog');
-  await until(() => !el('.pq-ref-dialog'), 'close preview');
+  const attached = () => document.querySelectorAll('.pq-attachment-preview').length;
+  const beforePin = attached();
+  await click('[data-ref-pin]');
+  await until(() => !el('.pq-ref-dialog') && el('[data-pin-page="3"] img')?.naturalWidth, 'pin figure beside page 4');
+  if (!onPage(4) || attached() !== beforePin) throw Error('Pinning changed the page or added an attachment');
+  await click('[data-pin-cover]');
+  await until(() => el('[data-cover-choice=figure][aria-pressed=true]') && el('.rx-jacket-preview img')?.naturalWidth, 'preview a jacket with a figure');
+  await click('[data-save-jacket]');
+  await until(() => !el('.rx-jacket-studio') && el('[data-pin-plus]'), 'save local jacket');
+  await click('[data-pin-plus]');
+  await until(() => el('[data-pin-fit]')?.innerText === '150%', 'zoom pinned crop');
+  await click('[data-pin-fold]');
+  await until(() => el('[data-pin-page="3"][data-folded]'), 'minimize pinned crop');
+  await click('[data-pin-fold]');
+  await until(() => el('[data-pin-page="3"] img')?.naturalWidth, 'restore pinned crop');
+  await click('[data-pin-close]');
+  await until(() => !el('[data-pin-page]'), 'close pinned crop');
+  if (!el('[data-pdf-panel=outline]')) await click('.pq-navigation-controls button:first-child');
   await click('[data-pdf-panel=outline]');
   await click('[data-pick-sections]');
   await click('[data-pdf-go="2"]');

@@ -39,6 +39,17 @@
   width: min(100%, 324px);
   text-align: left;
 }
+.rx-buddy-postcard {
+  width: 100%;
+  max-height: 115px;
+  aspect-ratio: 3;
+  border-radius: 9px;
+  overflow: hidden;
+  margin: 0 0 17px;
+}
+@media (max-height: 720px) {
+  .rx-buddy-postcard { display: none; }
+}
 .pq-reading-mark {
   display: inline-flex;
   padding: 8px;
@@ -177,6 +188,16 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.rx-guide-quote button {
+  flex-shrink: 0;
+  padding: 5px 7px;
+  border-radius: var(--pq-radius-sm);
+  color: var(--pq-accent);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.rx-guide-quote button:hover { background: var(--pq-accent-soft); }
+.rx-guide-quote .pq-fragment-text span { -webkit-line-clamp: 3; }
 .pq-fragment-steps { display: flex; align-items: center; gap: 1px; font-variant-numeric: tabular-nums; }
 .pq-fragment-steps button { width: 22px; height: 27px; border-radius: 4px; display: grid; place-items: center; }
 .pq-fragment-steps button:disabled { opacity: .35; }
@@ -309,7 +330,8 @@
 }
 .pq-term-sources {
   margin-top: 10px;
-  max-height: min(34vh, 230px);
+  max-height: min(37vh, 302px);
+  overscroll-behavior: contain;
   overflow-y: auto;
 }
 .pq-term-sources button {
@@ -375,16 +397,57 @@
   background: var(--pq-accent-soft);
   border-color: var(--pq-accent-border);
 }
-@container pdf-tools (max-width: 870px) {
+@container pdf-tools (max-width: 945px) {
   .pq-pdf-toolbar label > span:last-child,
   .pq-pdf-toolbar .pq-button span,
   .pq-crop-trigger span { display: none; }
 }
-@container pdf-tools (max-width: 735px) {
-  .pq-pdf-colors > div, .pq-pdf-colors > label { display: none; }
-  .pq-pdf-colors .pq-pdf-color-menu { display: inline-flex; }
-  .pq-pdf-colors { padding-left: 4px; }
-  .pq-pdf-toolbar > div:first-child > div:last-child { gap: 1px; }
+/* Keep a readable PDF viewport with large interface text, including split
+   panes. Toolbar icons retain a consistent target size at every text scale. */
+.paperquay-pdf-linked .pq-pdf-toolbar { padding: 6px 12px; }
+@container pdf-tools (max-width: max(792px, 48rem)) {
+  .pq-pdf-toolbar > div:first-child > div:first-child > button,
+  .pq-pdf-toolbar button:is(.pq-button, .pq-icon-button),
+  .pq-pdf-toolbar .pq-page-tools > button {
+    padding-inline: 0;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+  }
+  .pq-pdf-toolbar button svg { width: 16px; height: 16px; }
+  .pq-pdf-toolbar .pq-page-tools > button span,
+  .pq-pdf-toolbar button:is(.pq-button,.pq-crop-trigger) > span { display: none; }
+  .pq-pdf-toolbar .pq-pdf-colors > div,
+  .pq-pdf-toolbar .pq-pdf-colors > label { display: none; }
+  .pq-pdf-toolbar .pq-pdf-colors .pq-pdf-color-menu { display: inline-flex; }
+  .pq-pdf-toolbar .pq-pdf-color-menu span { width: 16px; height: 16px; }
+  .pq-pdf-toolbar .pq-pdf-colors { padding-left: 4px; }
+  .pq-pdf-toolbar > div:first-child > div:first-child,
+  .pq-pdf-toolbar > div:first-child > .pq-page-tools,
+  .pq-pdf-toolbar .pq-page-tools > div { gap: 1px; padding: 0; }
+  .pq-pdf-toolbar .pq-page-tools .pq-chip {
+    height: 28px;
+    min-height: 0;
+    padding-inline: 5px;
+    font-size: clamp(12px, .82rem, 16px);
+  }
+  .pq-pdf-toolbar form:has([name="pqPageJump"]) { gap: 1px; padding-inline: 2px; font-size: clamp(12px, .82rem, 16px); }
+  .pq-pdf-toolbar [name="pqPageJump"] { width: 32px; height: 26px; font-size: inherit; }
+}
+@container pdf-tools (max-width: 506px) {
+  .pq-pdf-toolbar > div:first-child { gap: 4px; }
+  .pq-pdf-toolbar .pq-pdf-colors { margin-right: 0; }
+  .pq-pdf-toolbar .pq-page-tools { justify-content: center; }
+}
+@media (max-height: 650px) {
+  :root .pq-reader-header-container { padding: 5px 10px; }
+  footer.rx-reader-status { font-size: clamp(12px, .75rem, 16px); padding: 5px 10px; }
+  .pq-reader-header-controls button { height: 28px; min-height: 28px; min-width: 28px; padding-inline: 5px; }
+  .pq-reader-header-controls button svg { width: 16px; height: 16px; }
+  .pq-reader-header-grid > div:first-child > div:first-child { font-size: clamp(14px, .92rem, 18px); }
+  .pq-reader-header-grid > div:first-child > div:last-child > div { font-size: clamp(12px, .82rem, 15px); }
+  .paperquay-pdf-linked .pq-pdf-toolbar { padding: 4px 6px; }
 }
 @container pq-chat-area (max-width: 330px) {
   .pq-buddy-starter { padding-inline: 0; }

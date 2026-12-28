@@ -1,0 +1,151 @@
+/* Keep the palette in the native top layer. The reader can stay mounted
+   behind it without receiving selection and navigation shortcuts. */
+.rx-palette {
+  width: min(40rem, 100vw - 32px);
+  max-height: 84vh;
+  margin: 10vh auto auto;
+  padding: 0;
+  color: var(--pq-text);
+  background: var(--pq-surface-1);
+  border: 1px solid var(--pq-border-strong);
+  border-radius: var(--pq-radius-lg);
+  box-shadow: var(--pq-shadow-dialog);
+  -webkit-app-region: no-drag;
+}
+.rx-palette::backdrop { background: rgb(9 18 25 / 28%); }
+.rx-palette > div { display: flex; flex-direction: column; max-height: calc(84vh - 2px); }
+.rx-palette footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem .9rem;
+  align-items: center;
+  padding: .5rem .85rem;
+  font-size: .8rem;
+  color: var(--pq-text-muted);
+  background: var(--pq-surface-2);
+  border-top: 1px solid var(--pq-border);
+}
+.rx-palette footer button { margin-left: auto; color: var(--pq-accent); }
+.rx-palette footer button:hover { text-decoration: underline; }
+.rx-palette kbd {
+  display: inline-block;
+  font-family: inherit;
+  background: var(--pq-surface-1);
+  padding: 0 .3rem;
+  border-radius: 4px;
+  border: 1px solid var(--pq-border);
+  margin-right: .15rem;
+}
+.rx-palette-input {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  padding: 12px 16px 7px;
+  color: var(--pq-text-muted);
+}
+.rx-palette-input input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  color: var(--pq-text);
+  font-size: 1rem;
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+.rx-palette-input input:focus-visible { outline: none; }
+.rx-palette-input:focus-within > svg { color: var(--pq-accent); }
+.rx-palette-input kbd, .rx-palette-scopes kbd { font-size: .74rem; line-height: 1.5; }
+.rx-palette-input button { padding: 4px; border-radius: var(--pq-radius-sm); }
+.rx-palette-input button:hover { background: var(--pq-hover); }
+.rx-palette-scopes {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--pq-border);
+}
+.rx-palette-scopes button {
+  display: inline-flex;
+  align-items: center;
+  gap: .5em;
+  padding: 7px clamp(6px, 1.5vw, 12px) 8px;
+  font-size: clamp(12px, .875rem, 18px);
+  color: var(--pq-text-muted);
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+}
+.rx-palette-scopes button:hover { color: var(--pq-text); }
+.rx-palette-scopes button[aria-pressed="true"] {
+  border-color: currentColor;
+  color: var(--pq-accent);
+  font-weight: 600;
+}
+.rx-palette-retry {
+  display: flex;
+  gap: .7rem;
+  justify-content: center;
+  padding: .6rem;
+  color: var(--pq-text-muted);
+  font-size: .875rem;
+}
+.rx-palette-retry button { display: flex; gap: .35rem; align-items: center; color: var(--pq-accent); }
+#rx-palette-results {
+  min-height: 0;
+  max-height: 54vh;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+#rx-palette-results > p {
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--pq-text-muted);
+  font-size: .9rem;
+}
+.rx-palette-group {
+  padding: 8px 10px 4px;
+  font-size: .8rem;
+  font-weight: 550;
+  color: var(--pq-text-muted);
+}
+.rx-palette [role="option"] {
+  display: flex;
+  gap: .76rem;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 10px;
+  white-space: nowrap;
+  text-align: left;
+  font-size: .91rem;
+  font-weight: 500;
+  line-height: 1.42;
+  border-radius: var(--pq-radius-sm);
+  scroll-margin-block: 6px;
+}
+.rx-palette [role="option"] small {
+  font-size: .83rem;
+  font-weight: 400;
+  color: var(--pq-text-muted);
+}
+.rx-palette [role="option"] > svg { flex: none; color: var(--pq-text-muted); }
+.rx-palette [role="option"][aria-selected="true"] { background: var(--pq-accent-soft); }
+.rx-palette [role="option"][aria-selected="true"] > svg,
+.rx-palette [role="option"] > svg:last-child { color: var(--pq-accent); }
+.rx-palette-scene {
+  flex: none;
+  position: relative;
+  width: clamp(90px, 7.2rem, 123px);
+  aspect-ratio: 3;
+  overflow: hidden;
+  border-radius: var(--pq-radius-sm);
+}
+@media (max-width: 720px), (max-height: 580px) {
+  .rx-palette-scopes kbd { display: none; }
+  .rx-palette-scopes button { padding: 5px 8px; }
+  .rx-palette-input { padding-block: 7px 2px; }
+  .rx-palette footer { gap: 5px 10px; padding-block: 6px; }
+}

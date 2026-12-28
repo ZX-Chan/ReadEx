@@ -1,116 +1,87 @@
 import { create } from 'zustand';
+import {
+  nextAppearanceChange,
+  updateAppearance,
+  type Appearance,
+  type ResolvedTheme,
+  type Scene,
+  type ThemeMode,
+} from '../features/appearance/appearance';
+import {
+  APPEARANCE_KEY, MODE_KEY, applyTheme, readAppearance, readMode, system,
+} from '../features/appearance/applyTheme';
 
-type ThemeMode = 'light' | 'dark' | 'system';
-type ResolvedTheme = 'light' | 'dark';
-
-const STORAGE_KEY = 'paperquay-theme-mode';
-const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)';
-
-let mediaQueryListenerBound = false;
-let mediaQueryList: MediaQueryList | null = null;
-let mediaQueryChangeHandler: (() => void) | null = null;
-
-function readStoredMode(): ThemeMode {
+function save(key: string, value: string) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === 'dark' || raw === 'light' || raw === 'system') {
-      return raw;
-    }
+    localStorage.setItem(key, value);
   } catch {
-    // ignore
+    // Appearance still works for this session if storage is unavailable.
   }
-
-  return 'system';
-}
-
-function resolveTheme(mode: ThemeMode): ResolvedTheme {
-  if (mode === 'system') {
-    return window.matchMedia(DARK_MEDIA_QUERY).matches ? 'dark' : 'light';
-  }
-
-  return mode;
-}
-
-function applyHtmlClass(resolved: ResolvedTheme) {
-  document.documentElement.classList.toggle('dark', resolved === 'dark');
-}
-
-function unbindSystemThemeListener() {
-  if (mediaQueryList && mediaQueryChangeHandler) {
-    mediaQueryList.removeEventListener('change', mediaQueryChangeHandler);
-  }
-
-  mediaQueryList = null;
-  mediaQueryChangeHandler = null;
-  mediaQueryListenerBound = false;
 }
 
 interface ThemeState {
   mode: ThemeMode;
   resolved: ResolvedTheme;
+  appearance: Appearance;
+  scene: Scene;
+  preview: Scene | null;
+  sceneryOpen: boolean;
+  showScenery: (open: boolean) => void;
   setMode: (mode: ThemeMode) => void;
+  setAppearance: (changes: Partial<Appearance>) => void;
+  previewScene: (preview: Scene | null) => void;
 }
 
-export const useThemeStore = create<ThemeState>()((set, get) => {
-  const initialMode = readStoredMode();
-  const initialResolved = resolveTheme(initialMode);
+let boundaryTimer: number | undefined;
+function syncTheme(mode: ThemeMode, appearance: Appearance, preview: Scene | null) {
+  const now = new Date();
+  const state = applyTheme(mode, appearance, preview, now);
+  window.clearTimeout(boundaryTimer);
+  const next = nextAppearanceChange(mode, appearance, now);
+  if (next != null) boundaryTimer = window.setTimeout(refresh, next - now.getTime() + 20);
+  return state;
+}
 
-  applyHtmlClass(initialResolved);
+export const useThemeStore = create<ThemeState>()((set, get) => ({
+  ...syncTheme(readMode(), readAppearance(), null),
+  sceneryOpen: false,
+  showScenery: sceneryOpen => set({ sceneryOpen }),
+  setMode: (mode) => {
+    save(MODE_KEY, mode);
+    set(syncTheme(mode, get().appearance, null));
+  },
+  setAppearance: (changes) => {
+    const appearance = updateAppearance(get().appearance, changes);
+    save(APPEARANCE_KEY, JSON.stringify(appearance));
+    set(syncTheme(get().mode, appearance, null));
+  },
+  previewScene: (preview) => {
+    const state = get();
+    if (preview !== state.preview) set(syncTheme(state.mode, state.appearance, preview));
+  },
+}));
 
-  if (typeof window !== 'undefined' && !mediaQueryListenerBound) {
-    mediaQueryList = window.matchMedia(DARK_MEDIA_QUERY);
-    mediaQueryChangeHandler = () => {
-      const current = get();
+function refresh() {
+  const { mode, appearance, preview } = useThemeStore.getState();
+  useThemeStore.setState(syncTheme(mode, appearance, document.hidden ? null : preview));
+}
 
-      if (current.mode !== 'system') {
-        return;
-      }
-
-      const next = resolveTheme('system');
-      applyHtmlClass(next);
-      set({ resolved: next });
-    };
-    mediaQueryList.addEventListener('change', mediaQueryChangeHandler);
-    mediaQueryListenerBound = true;
+function syncWindows(event: StorageEvent) {
+  if (event.key === MODE_KEY || event.key === APPEARANCE_KEY || event.key == null) {
+    useThemeStore.setState(syncTheme(readMode(), readAppearance(), null));
   }
+}
 
-  return {
-    mode: initialMode,
-    resolved: initialResolved,
-    setMode: (mode) => {
-      try {
-        localStorage.setItem(STORAGE_KEY, mode);
-      } catch {
-        // ignore
-      }
-
-      const prevResolved = get().resolved;
-      const resolved = resolveTheme(mode);
-      const applyTheme = () => {
-        applyHtmlClass(resolved);
-        set({ mode, resolved });
-      };
-
-      const animationsEnabled =
-        typeof document !== 'undefined' &&
-        document.documentElement.dataset.animations !== 'off' &&
-        !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const docWithTransition = document as Document & {
-        startViewTransition?: (cb: () => void) => unknown;
-      };
-
-      if (animationsEnabled && prevResolved !== resolved && typeof docWithTransition.startViewTransition === 'function') {
-        docWithTransition.startViewTransition(applyTheme);
-        return;
-      }
-
-      applyTheme();
-    },
-  };
-});
-
+system.addEventListener('change', refresh);
+window.addEventListener('focus', refresh);
+window.addEventListener('storage', syncWindows);
+document.addEventListener('visibilitychange', refresh);
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
-    unbindSystemThemeListener();
+    window.clearTimeout(boundaryTimer);
+    system.removeEventListener('change', refresh);
+    window.removeEventListener('focus', refresh);
+    window.removeEventListener('storage', syncWindows);
+    document.removeEventListener('visibilitychange', refresh);
   });
 }

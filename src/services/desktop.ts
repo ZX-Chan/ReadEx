@@ -168,6 +168,12 @@ export async function listLocalDirectoryFiles(
   }
 }
 
+export function saveMarkedPdfCopy(bytes: Uint8Array, suggestedFileName: string, initialDirectory?: string) {
+  return invoke<{ status: 'canceled' | 'extension' | 'exists' } | { status: 'saved'; path: string }>(
+    'save_marked_pdf_copy', { bytes, suggestedFileName, initialDirectory },
+  );
+}
+
 export async function selectSavePdfPath(options?: {
   suggestedFileName?: string;
   initialDirectory?: string;

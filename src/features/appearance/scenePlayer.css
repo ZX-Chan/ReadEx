@@ -1,0 +1,74 @@
+.rx-listening.pq-icon-button { color: var(--pq-accent); background: var(--pq-accent-soft); flex-shrink: 0; }
+.rx-listening:is(:focus-visible, :hover) svg:first-child,
+.rx-listening:not(:focus-visible, :hover) svg:last-child { display: none; }
+.rx-sound {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  font-size: .9em;
+  color: var(--rx-sound-ink);
+}
+.rx-sound [data-play-sound], .rx-sound-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rx-sound [data-play-sound] { color: var(--rx-sound-accent); border-radius: 6px; }
+.rx-sound-level input {
+  display: block;
+  min-width: 45px;
+  width: 86px;
+  cursor: pointer;
+  accent-color: var(--rx-sound-accent);
+  padding: 0;
+  height: 24px;
+}
+.rx-sound-level input:focus-visible { outline-color: var(--rx-sound-accent); }
+.rx-sound-window {
+  --rx-sound-accent: var(--rx-accent);
+  --rx-sound-ink: var(--rx-window-muted);
+  margin-left: 1.2cqw;
+}
+.rx-sound-window [data-play-sound] { font-size: 1em; padding: 0 8px; }
+.rx-sound-clock {
+  --rx-sound-accent: var(--pq-accent);
+  --rx-sound-ink: var(--pq-text-muted);
+  font-size: .8rem;
+  margin-top: 14px;
+  border-top: 1px solid var(--pq-border);
+  padding-top: 10px;
+}
+.rx-sound-clock [data-play-sound] {
+  justify-content: center;
+  height: 30px;
+  width: 30px;
+  flex-shrink: 0;
+  background: var(--pq-accent-soft);
+}
+.rx-sound-clock [data-play-sound]:hover { background: var(--pq-hover); }
+.rx-sound-clock select {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 0 auto;
+  color: var(--pq-text);
+  background: var(--pq-surface-1);
+  border-radius: 5px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.rx-sound-clock .rx-sound-level { margin-left: auto; }
+.rx-sound-clock .rx-sound-time { flex-basis: 100%; text-align: right; }
+@container panorama (max-width: 850px) {
+  .rx-sound-window .rx-sound-time { display: none; }
+  .rx-sound-window .rx-sound-level input { width: 64px; }
+  .rx-window-edition span { display: none; }
+}
+@container panorama (max-width: 660px) {
+  .rx-sound-window { gap: 3px; }
+  .rx-sound-window [data-play-sound] span, .rx-sound-window .rx-sound-level svg { display: none; }
+}
+@container panorama (max-width: 440px) {
+  .rx-window-sheet header { flex-wrap: wrap; }
+  .rx-sound-window { order: 2; }
+}

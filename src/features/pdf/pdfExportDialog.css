@@ -1,0 +1,30 @@
+.rx-paper-sheet.rx-pdf-export { width: min(465px, calc(100vw - 24px)); color: var(--pq-text); }
+.rx-export-options {
+  padding: 16px 20px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.rx-export-options p { font-size: 1.04em; font-weight: 560; margin-bottom: .65em; }
+.rx-export-options label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 10px;
+  cursor: pointer;
+  border-top: 1px solid var(--pq-border-subtle);
+}
+.rx-export-options label span { margin-left: auto; color: var(--pq-text-muted); }
+.rx-export-options input { accent-color: var(--pq-accent); width: 15px; height: 15px; }
+.rx-export-options small { display: block; margin-top: .65em; line-height: 1.65; }
+.rx-export-options [role=alert] { margin: 12px 0 0; color: var(--pq-error); font-weight: 450; }
+.rx-export-done { display: flex; gap: 10px; align-items: flex-start; padding: 20px; overflow: auto; overflow-wrap: anywhere; }
+.rx-export-done svg { flex: none; color: var(--pq-accent); }
+.rx-pdf-export footer { border-top: 1px solid var(--pq-border); }
+.rx-pdf-export footer button:first-child { color: var(--pq-text-muted); }
+.rx-pdf-export footer button:last-child {
+  margin-left: auto;
+  color: var(--pq-accent-button-text);
+  background: var(--pq-accent-button-bg);
+  padding-inline: 13px;
+}
+.rx-pdf-export footer button:last-child:hover:enabled { background: var(--pq-accent-button-bg-hover); }

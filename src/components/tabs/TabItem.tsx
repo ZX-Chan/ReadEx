@@ -72,11 +72,14 @@ function TabItem({
     <div className="relative flex h-[28px] shrink-0 items-center">
       <div
         role="button"
+        aria-current={active ? 'page' : undefined}
+        data-active-tab={active}
         tabIndex={0}
         draggable
         onClick={() => onSelect(tab.id)}
         onMouseDown={handleMouseDown}
         onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
             onSelect(tab.id);
@@ -139,7 +142,7 @@ function TabItem({
             onClick={handleClose}
             className={cn(
               'ml-0.5 inline-flex h-[18px] w-[18px] shrink-0 cursor-default items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition-colors hover:bg-[var(--pq-active)] hover:text-[var(--pq-text)]',
-              active ? 'opacity-75 hover:opacity-100' : 'opacity-0 group-hover:opacity-100',
+              active ? 'opacity-75 hover:opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
             )}
             aria-label={l(`关闭 ${tab.title}`, `Close ${tab.title}`)}
           >

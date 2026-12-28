@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
-import { Minimize2 } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
+import type { ImmersiveControls } from './useReaderPanels';
+import { BookA, Highlighter, Maximize2, Minimize2, ScanLine } from 'lucide-react';
+import { usePageCommands } from '../../components/pageCommands';
+import { AcronymSheet } from './AcronymSheet';
+import type { PaperAcronym } from './paperAcronyms';
+import { isEditableTarget } from '../pdf/pdfPageDomUtils';
+import { SlipButton } from '../desk/ReadingSlip';
 import BlockViewer from '../blocks/BlockViewer';
 import PdfViewer from '../pdf/PdfViewer';
+import type { AttachTextDocument } from '../../services/pdfDocumentText';
 import type { PdfPageJump } from '../pdf/pdfReferenceIndex';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { useLocaleText } from '../../i18n/uiLanguage';
@@ -18,6 +25,7 @@ import type { QaPassageHoverPayload, QaSourceHoverTarget } from './qaSourceLinka
 import type { Note } from '../../types/notes';
 import type {
   DocumentChatAttachment,
+  PdfCropTarget,
   DocumentChatCitation,
   DocumentChatMessage,
   DocumentChatRenderMode,
@@ -41,7 +49,13 @@ import type {
   WorkspaceStage,
 } from '../../types/reader';
 
+import type { PostcardSource } from '../appearance/paintPostcard';
+
+const ReadingPostcard = lazy(() => import('../appearance/ReadingPostcard'));
+
 interface ReaderWorkspaceProps {
+  room?: ImmersiveControls;
+  onEnterImmersive: () => void;
   active: boolean;
   visible: boolean;
   currentDocument: ReaderWorkspaceDocument;
@@ -75,6 +89,7 @@ interface ReaderWorkspaceProps {
   originalPdfPath: string;
   pdfSource: PdfSource;
   pdfData: Uint8Array | null;
+  attachTextDocument: AttachTextDocument;
   pdfScrollPosition: PdfScrollPosition | null;
   pdfReadingHeatmap: PdfReadingHeatmap | null;
   onPdfScrollPositionChange: (position: PdfScrollPosition) => void;
@@ -97,9 +112,10 @@ interface ReaderWorkspaceProps {
   buddyControls: import('./useBuddyReading').BuddyControls;
   buddyIndex?: import('./buddyIndex').BuddyIndex;
   onReadingPosition: (position: import('./buddyContext').ReadingPosition) => void;
-  cropRequested: boolean;
-  onCropRequestedChange: (enabled: boolean) => void;
-  onPdfCrop: (attachment: DocumentChatAttachment, origin?: 'reference') => void;
+  onRevealPdf?: () => void;
+  cropRequested: PdfCropTarget;
+  onCropRequestedChange: (target: PdfCropTarget) => void;
+  onPdfCrop: (attachment: DocumentChatAttachment, origin?: 'reference' | 'pin') => void;
   readerLens: string;
   onReaderLensChange?: (nextLens: string) => void;
   onLoadPdfText: () => Promise<string>;
@@ -145,8 +161,8 @@ interface ReaderWorkspaceProps {
   annotations: PaperAnnotation[];
   selectedAnnotationId: string | null;
   onSelectAnnotation: (annotationId: string) => void;
-  onUpdateAnnotation?: (annotationId: string, note: string) => void;
-  onDeleteAnnotation?: (annotationId: string) => void;
+  onUpdateAnnotation?: (annotationId: string, note: string, pen?: string) => void;
+  onDeleteAnnotation?: (annotationId: string, note?: string) => void;
   paperSummary: PaperSummary | null;
   paperSummaryLoading: boolean;
   paperSummaryError: string;
@@ -209,11 +225,12 @@ interface ReaderWorkspaceProps {
 }
 
 function ReadingStage(props: ReaderWorkspaceProps & {
-  immersiveReading: boolean;
+
   headerCollapsed: boolean;
   historyHost: HTMLDivElement | null;
 }) {
   const l = useLocaleText();
+  const [postcard, setPostcard] = useState<PostcardSource>();
   const {
     blocks,
     translations,
@@ -232,7 +249,7 @@ function ReadingStage(props: ReaderWorkspaceProps & {
     onLocateSelectionInBuddy,
     activePdfHighlight,
     pdfHighlightSignal,
-    immersiveReading,
+
     headerCollapsed,
     blockScrollSignal,
     smoothScroll,
@@ -321,6 +338,26 @@ function ReadingStage(props: ReaderWorkspaceProps & {
     onReadingViewModeChange,
     active,
   } = props;
+  const [showAcronyms, setShowAcronyms] = useState(false);
+  const openAcronyms = () => {
+    onClearSelectedExcerpt();
+    window.getSelection()?.removeAllRanges();
+    setShowAcronyms(true);
+  };
+  const inspectAcronym = (row: PaperAcronym) => {
+    setShowAcronyms(false);
+    onClearSelectedExcerpt();
+    window.getSelection()?.removeAllRanges();
+    props.onQuoteAttachmentClick?.({
+      id: 'abbr-' + row.short + '-' + row.page, kind: 'quote', name: row.short,
+      mimeType: 'text/plain', pdfLocation: { pageNumber: row.page },
+      textContent: row.quote, size: row.quote.length,
+    });
+  };
+  usePageCommands(active && !!props.buddyIndex && !!props.pdfSource, () => [{
+    id: 'acronyms', title: l('本文缩写', 'Paper abbreviations'), Icon: BookA,
+    keywords: '术语 全称 缩写 词表 溯源 本地 glossary acronym abbreviation terms', run: openAcronyms,
+  }]);
   const showDualPane = readingViewMode === 'dual-pane';
   const readingLayoutWidth = useContainerWidth(layoutRef, 1100);
   const stackDualPaneVertically = showDualPane && readingLayoutWidth < 680;
@@ -402,12 +439,15 @@ function ReadingStage(props: ReaderWorkspaceProps & {
               <PdfViewer
                 source={pdfSource}
                 pdfData={pdfData}
+                attachTextDocument={props.attachTextDocument}
                 scrollPosition={pdfScrollPosition}
                 historyHost={props.historyHost}
                 readingPage={props.currentPdfPage}
                 navigationPosition={props.buddyControls.viewport}
+                guideQuote={props.buddyControls.preview?.guideQuote}
                 navigationIndex={props.buddyIndex}
                 onChooseSections={props.buddyControls.chooseSections}
+                onPickHighlights={props.buddyControls.pickHighlights}
                 navigationId={currentDocument.workspaceId}
                 readingHeatmap={pdfReadingHeatmap}
                 currentPdfName={currentPdfName}
@@ -416,7 +456,12 @@ function ReadingStage(props: ReaderWorkspaceProps & {
                 translating={translating}
                 translationProgressCompleted={translationProgressCompleted}
                 translationProgressTotal={translationProgressTotal}
-                hideToolbar={immersiveReading || headerCollapsed}
+                hideToolbar={headerCollapsed}
+                room={props.room}
+                roomSlip={props.room && props.currentPdfPage && props.onJumpToPdfPage ? (
+                  <SlipButton workspaceId={currentDocument.workspaceId} page={props.currentPdfPage}
+                    title={currentDocument.title} onJump={props.onJumpToPdfPage} />
+                ) : null}
                 blocks={blocks}
                 activeBlockId={activeBlockId}
                 hoveredBlockId={hoveredBlockId}
@@ -449,6 +494,7 @@ function ReadingStage(props: ReaderWorkspaceProps & {
                 onTextSelect={handlePdfTextSelect}
                 onScrollPositionChange={onPdfScrollPositionChange}
                 onReadingPosition={props.onReadingPosition}
+                onRevealPdf={props.onRevealPdf}
                 cropRequested={props.cropRequested}
                 onCropRequestedChange={props.onCropRequestedChange}
                 onPdfCrop={props.onPdfCrop}
@@ -508,7 +554,29 @@ function ReadingStage(props: ReaderWorkspaceProps & {
         </div>
       </div>
 
+      {postcard && (
+        <Suspense fallback={null}>
+          <ReadingPostcard source={postcard} workspaceId={currentDocument.workspaceId} onClose={() => setPostcard(undefined)} />
+        </Suspense>
+      )}
+      {showAcronyms && props.buddyIndex && active && (
+        <AcronymSheet index={props.buddyIndex} title={currentDocument.title || currentPdfName}
+          onInspect={inspectAcronym} onClose={() => setShowAcronyms(false)} />
+      )}
       <SelectionQuickActions
+        onOpenAcronyms={openAcronyms}
+        onInspectAcronym={inspectAcronym}
+        onCreatePostcard={() => {
+          if (!selectedExcerpt) return;
+          setPostcard({
+            title: currentDocument.title || currentPdfName,
+            creators: currentDocument.creators,
+            year: currentDocument.year,
+            page: selectedExcerpt.pdfLocation?.pageNumber,
+            excerpt: selectedExcerpt.text,
+          });
+          onClearSelectedExcerpt();
+        }}
         selectedExcerpt={selectedExcerpt}
         selectedExcerptTranslation={selectedExcerptTranslation}
         selectedExcerptTranslating={selectedExcerptTranslating}
@@ -558,7 +626,21 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
   } = props;
   const sourceLabel =
     formatReaderDocumentSource(l, currentDocument, selectedSectionTitle);
-  const [immersiveReading, setImmersiveReading] = useState(false);
+  const { room, onEnterImmersive } = props;
+  const immersiveReading = Boolean(room);
+  usePageCommands(active && workspaceStage === 'reading' && !!props.pdfSource, () => [
+    { id: 'immersive', title: room ? l('退出沉浸阅读', 'Exit immersive reading') : l('进入沉浸阅读', 'Enter immersive reading'),
+      subtitle: 'Alt+I', keywords: '窗边 沉浸 居中 专注 阅读 immersion immersive focus center',
+      Icon: room ? Minimize2 : Maximize2, run: room ? room.exit : onEnterImmersive },
+    ...(props.buddyControls.pickHighlights ? [{
+      id: 'highlights', title: l('挑选高亮', 'Pick highlights'), Icon: Highlighter,
+      keywords: '高亮 摘录 对照 复制 下划线 引文 highlights quotes compare clips underline', run: props.buddyControls.pickHighlights,
+    }] : []),
+    ...(props.buddyControls.onCrop ? [{
+      id: 'crop', title: l('框选图表或公式', 'Select a figure or equation'), Icon: ScanLine,
+      subtitle: l('Alt + 拖动', 'Alt + drag'), keywords: '框选 图表 公式 原图 截图 figure crop equation', run: props.buddyControls.onCrop,
+    }] : []),
+  ]);
   const [historyHost, setHistoryHost] = useState<HTMLDivElement | null>(null);
   const [headerCollapsed, setHeaderCollapsed] = useState(() =>
     loadStoredBoolean(WORKSPACE_HEADER_COLLAPSED_STORAGE_KEY, false),
@@ -626,30 +708,31 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
   };
 
   useEffect(() => {
-    if (workspaceStage !== 'reading') {
-      setImmersiveReading(false);
-    }
-  }, [workspaceStage]);
+    if (workspaceStage !== 'reading' || !props.pdfSource) room?.exit();
+  }, [workspaceStage, props.pdfSource, room]);
 
   useEffect(() => {
-    if (!active || !immersiveReading) {
-      return undefined;
-    }
-
+    if (!active || workspaceStage !== 'reading' || !props.pdfSource) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setImmersiveReading(false);
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.shiftKey ||
+          event.metaKey || isEditableTarget(event.target) || document.querySelector('dialog[open]')) return;
+      if (event.altKey && event.code === 'KeyI') {
+        event.preventDefault();
+        if (room) room.exit();
+        else onEnterImmersive();
       }
     };
-
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [active, immersiveReading]);
+  }, [active, workspaceStage, props.pdfSource, room, onEnterImmersive]);
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--pq-bg-primary)]">
       {!immersiveReading ? (
         <ReaderWorkspaceHeader
+          workspaceId={currentDocument.workspaceId}
+          readingPage={props.currentPdfPage}
+          onJumpToPage={props.pdfSource ? props.onJumpToPdfPage : undefined}
           sourceLabel={sourceLabel}
           documentTitle={currentDocument.title}
           documentCreators={currentDocument.creators}
@@ -671,7 +754,7 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
           onTranslateDocument={onTranslateDocument}
           onCancelTranslateDocument={onCancelTranslateDocument}
           onOpenPreferences={onOpenPreferences}
-          onEnterImmersive={() => setImmersiveReading(true)}
+          onEnterImmersive={onEnterImmersive}
           headerCollapsed={headerCollapsed}
           onToggleHeaderCollapsed={() => setHeaderCollapsed((current) => !current)}
         />
@@ -709,24 +792,12 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
       ) : (
         <ReadingStage
           {...props}
-          immersiveReading={immersiveReading}
+
           headerCollapsed={headerCollapsed}
           historyHost={historyHost}
         />
       )}
 
-      {immersiveReading ? (
-        <button
-          type="button"
-          onClick={() => setImmersiveReading(false)}
-          className="pq-button fixed bottom-12 right-5 z-[120] h-9 px-3.5 text-xs shadow-[var(--pq-shadow-dialog)] sm:text-sm"
-          title={l('退出沉浸', 'Exit Immersive')}
-          aria-label={l('退出沉浸', 'Exit Immersive')}
-        >
-          <Minimize2 className="h-4 w-4" strokeWidth={1.8} />
-          {l('退出沉浸', 'Exit')}
-        </button>
-      ) : null}
 
       {assistantDetached ? (
         <FloatingAssistantPanel
@@ -737,7 +808,7 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
       ) : null}
 
       {!immersiveReading ? (
-        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-4 py-1.5 text-pq-xs text-[var(--pq-text-faint)] sm:px-5">
+        <footer className="rx-reader-status flex shrink-0 items-center justify-between gap-3 border-t border-[var(--pq-border-subtle)] bg-[var(--pq-surface-1)] px-4 py-1.5 text-pq-xs text-[var(--pq-text-faint)] sm:px-5">
           <div ref={setHistoryHost} className="-my-1 shrink-0 empty:hidden" />
           <div className="min-w-0 flex-1 truncate">
             {loading || translating ? statusMessage || l('正在处理中...', 'Processing...') :

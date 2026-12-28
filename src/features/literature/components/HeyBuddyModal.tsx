@@ -5,6 +5,7 @@ import { emitOpenPreferences } from '../../../app/appEvents';
 import { ModelPresetPicker } from '../../../components/ModelPresetPicker';
 import { useLocaleText } from '../../../i18n/uiLanguage';
 import { loadPdfBinary, prewarmReaderCli } from '../../../services/desktop';
+import { matchesPublication, publicationSearch } from '../../../../electron/backend/publicationSearch.mjs';
 import { listLibraryPapers, searchLibraryFulltext } from '../../../services/library';
 import { createHeyCatalog, heyPdfExcerpt } from '../heyCatalog';
 import { tokenPrefix } from '../../reader/buddyIndex';
@@ -231,8 +232,8 @@ export function HeyBuddyModal({
 }: HeyBuddyModalProps) {
   const l = useLocaleText();
   const locale = l('zh-CN', 'en-US') as 'zh-CN' | 'en-US';
-  const journalIndex = useJournalRanks(open);
   const [turns, setTurns] = useState<HeyTurn[]>([]);
+  const journalIndex = useJournalRanks(open && turns.some(turn => turn.matchedPaperIds?.length));
   const [input, setInput] = useState('');
   const [busyPhase, setBusyPhase] = useState<'idle' | 'scanning' | 'reading-pdf'>('idle');
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -256,7 +257,7 @@ export function HeyBuddyModal({
   }> | null>(null);
   const loadCatalog = useCallback(() => {
     if (catalogRef.current) return catalogRef.current;
-    const result = listLibraryPapers({ limit: 5000, sortBy: 'updatedAt', sortDirection: 'desc' })
+    const result = listLibraryPapers({ allMatches: true, sortBy: 'updatedAt', sortDirection: 'desc' })
       .then(rows => ({
         papers: new Map(rows.map(p => [p.id, p])),
         select: createHeyCatalog(buildCompactCatalog(rows, loadSettings().libraryCustomColumns)),
@@ -267,6 +268,8 @@ export function HeyBuddyModal({
   }, []);
   const matchLocal = useCallback(async (query: string) => {
     const { select, papers } = await loadCatalog();
+    const lookup = publicationSearch(query);
+    if (lookup) return [...papers.values()].filter(paper => matchesPublication(paper, lookup)).slice(0, 3);
     return select.quickMatch(query).map(id => papers.get(id)).filter((p): p is LiteraturePaper => !!p);
   }, [loadCatalog]);
   const sessionNonceRef = useRef(0);
@@ -400,6 +403,26 @@ export function HeyBuddyModal({
       setBusyPhase('scanning');
 
       try {
+        // A standalone DOI or paper link is a deterministic catalog lookup.
+        // It also works offline, with no model preset configured.
+        const lookup = publicationSearch(trimmed);
+        if (lookup) {
+          const { papers } = await loadCatalog();
+          if (sessionNonceRef.current !== nonce || controller.signal.aborted) return;
+          setPaperMap(papers);
+          const ids = [...papers.values()].filter(p => matchesPublication(p, lookup)).map(p => p.id);
+          const content = ids.length
+            ? l('按 ' + lookup.kind + ' 在本机找到 ' + ids.length + ' 篇。', ids.length === 1
+              ? 'One local match for this ' + lookup.kind + '.'
+              : ids.length + ' local matches for this ' + lookup.kind + '.')
+            : l('本机题录中没有这个编号。可以在文库搜索框粘贴它，查找正文提及或添加论文。',
+              'No local record matches. Paste the identifier into library search to find PDF mentions or add the paper.');
+          setTurns(current => [...current, {
+            id: 'local-' + userTurn.id, role: 'assistant', content, matchedPaperIds: ids,
+            candidateCount: 0, libraryCount: papers.size,
+          }]);
+          return;
+        }
         const { preset, presets, settings } = await resolveHeyModelPreset(selectedPresetIdRef.current || undefined);
         if (sessionNonceRef.current !== nonce) return;
         setAvailablePresets(presets);
@@ -768,7 +791,8 @@ export function HeyBuddyModal({
             <div key={turn.id} className="space-y-2 text-pq-base leading-[1.55] text-[var(--pq-text)]">
               {turn.candidateCount != null && turn.libraryCount != null && (
                 <div className="text-pq-xs text-[var(--pq-text-muted)]">
-                  {l('本机筛选 ' + turn.libraryCount + ' 篇 · 提交 ' + turn.candidateCount + ' 篇候选',
+                  {turn.candidateCount === 0 ? l('仅本机查找 · 未调用模型', 'Local lookup · no model request')
+                    : l('本机筛选 ' + turn.libraryCount + ' 篇 · 提交 ' + turn.candidateCount + ' 篇候选',
                     turn.libraryCount + ' screened locally · ' + turn.candidateCount + ' sent for review')}
                   {!!turn.checkedCount && l(' · 核查 ' + turn.checkedCount + ' 篇 PDF（共 2 次请求）',
                     ' · ' + turn.checkedCount + ' PDF(s) checked (2 requests)')}
@@ -814,7 +838,7 @@ export function HeyBuddyModal({
                             <LocateFixed className="h-3 w-3" />
                             {l('定位', 'Locate')}
                           </button>
-                          <button
+                          {paperPdfPath(paper, libraryStorageDir) && <button
                             type="button"
                             onClick={() => {
                               onOpenPaper(paper);
@@ -824,7 +848,7 @@ export function HeyBuddyModal({
                           >
                             <BookOpenText className="h-3 w-3" />
                             {l('打开阅读', 'Open')}
-                          </button>
+                          </button>}
                         </div>
                       </div>
                     );

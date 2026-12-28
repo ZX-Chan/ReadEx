@@ -59,3 +59,13 @@ export function pdfPublication(name: string, subject: string): string | null {
   return tidy(name) || /\b(?:journal|transactions|proceedings|conference|congress|symposium|workshop|letters)\b|学报|期刊|国际会议/i.test(title)
     ? title : null;
 }
+
+// An advisory for a human comparing a local file. Never use a title
+// extracted from a file name to contradict an existing record.
+export function attachmentTitleDiffers(saved: string, detected: string | null, fileName: string) {
+  const key = (title: string) => title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const original = key(saved);
+  const pdf = key(detected ?? '');
+  if (!original || !pdf || pdf === key(fileName.replace(/\.pdf$/i, ''))) return false;
+  return original !== pdf;
+}

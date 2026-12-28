@@ -3,7 +3,7 @@ import {
 } from 'react';
 import {
   ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, Copy, Expand, FileText,
-  Image as Picture, Maximize, Minus, Plus, Quote, Scan, Sigma, Table2, X,
+  Image as Picture, Maximize, Minus, Pin, Plus, Quote, Scan, Sigma, Table2, X,
 } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { DocumentChatAttachment } from '../../types/reader';
@@ -27,6 +27,7 @@ interface PreviewProps {
   onOpen: (item: PaperReference) => void;
   onLocate: (place: ReferencePlace, ratio?: number) => void;
   onAttach?: (attachment: DocumentChatAttachment) => void;
+  onPin: (shot: DocumentChatAttachment) => void;
 }
 
 const icons = { figure: Picture, table: Table2, equation: Sigma, citation: BookOpen };
@@ -70,7 +71,7 @@ interface Tools {
 }
 
 export function PdfReferencePreview(props: PreviewProps) {
-  const { pdf, item, anchor, group, onDismiss, onEnter, onLeave, onOpen, onLocate, onAttach } = props;
+  const { pdf, item, anchor, group, onDismiss, onEnter, onLeave, onOpen, onLocate, onAttach, onPin } = props;
   const l = useLocaleText();
   const { name, label, quote } = useLabels(item);
   const [crop, setCrop] = useState(false);
@@ -78,6 +79,13 @@ export function PdfReferencePreview(props: PreviewProps) {
   const bounds = useMemo(() => page ? referenceBounds(page.lines, item) : { preview: fullPage }, [item, page]);
   const message = page === null ? l('预览无法加载，可直接前往原文', 'Preview unavailable. Open the source instead.')
     : l('正在读取原页…', 'Loading page…');
+  const [failedPin, setFailedPin] = useState(false);
+  const pin = (rect: PdfArea) => {
+    if (!page) return;
+    const shot = pdfCanvasAttachment(page.canvas, rect, item.page, label + '.png');
+    if (shot) onPin(shot);
+    else setFailedPin(true);
+  };
   const onQuote = onAttach && (() => onAttach({
     id: crypto.randomUUID(), kind: 'quote', name: label, textContent: item.text, mimeType: 'text/plain',
     size: item.text.length, summary: item.text.replace(/\s+/g, ' ').slice(0, 86),
@@ -106,11 +114,18 @@ export function PdfReferencePreview(props: PreviewProps) {
           <button type="button" data-ref-expand onClick={() => onOpen(item)}>
             <Expand size={14} />{l('展开预览', 'Expand')}
           </button>
+          {page && item.kind !== 'citation' && (
+            <button type="button" data-ref-pin onClick={() => pin(bounds.preview)}
+              title={l('留在旁边对照，翻页后仍可查看', 'Keep this preview visible while scrolling')}>
+              <Pin size={14} />{l('钉在旁边', 'Pin')}
+            </button>
+          )}
           {onQuote && <button type="button" data-ref-quote onClick={onQuote}
             title={l('只把原文文字加到草稿', 'Add the original text to your draft')}>
             <Quote size={14} />{quote}
           </button>}
         </footer>
+        {failedPin && <p role="alert">{l('未能截取原图', 'Could not capture this image')}</p>}
       </div>
     );
   }
@@ -118,7 +133,7 @@ export function PdfReferencePreview(props: PreviewProps) {
   return (
     <ReferenceDialog {...{ item, group, onOpen, onDismiss, label, crop }} onCancelCrop={() => setCrop(false)}>
       <Inspector key={item.page + ':' + item.offset} {...{ item, bounds, message, onQuote, onJump, onAttach, onLocate, crop, setCrop }}
-        canvas={page?.canvas} />
+        canvas={page?.canvas} pin={pin} failedPin={failedPin} />
     </ReferenceDialog>
   );
 }
@@ -175,8 +190,11 @@ function ReferenceDialog({ item, group, onOpen, onDismiss, label, children, crop
   );
 }
 
-function Inspector({ item, canvas, bounds, message, onQuote, onJump, onAttach, onLocate, crop, setCrop }:
-  Tools & Pick<PreviewProps, 'onAttach' | 'onLocate'> & { crop: boolean; setCrop: (value: boolean) => void }) {
+function Inspector({ item, canvas, bounds, message, onQuote, onJump, onAttach, onLocate, crop, setCrop, pin, failedPin }:
+  Tools & Pick<PreviewProps, 'onAttach' | 'onLocate'> & {
+    crop: boolean; setCrop: (value: boolean) => void;
+    pin: (rect: PdfArea) => void; failedPin: boolean;
+  }) {
   const l = useLocaleText();
   const { label, quote } = useLabels(item);
   const [copied, setCopied] = useState(false);
@@ -211,6 +229,12 @@ function Inspector({ item, canvas, bounds, message, onQuote, onJump, onAttach, o
             {whole ? l('返回局部', 'Detail') : l('查看整页', 'Full page')}
           </button>}
           {canvas && !bounds.caption && <span>{l('原始页面', 'Original page')}</span>}
+          <button type="button" data-ref-pin disabled={!canvas || (crop && !ready)}
+            onClick={() => pin(crop && selection ? selection : area)}
+            title={l('钉在旁边，不会加入提问草稿', 'Pin for comparison without adding it to your draft')}>
+            <Pin size={14} />
+            {crop ? l('钉住选区', 'Pin crop') : area === fullPage ? l('钉住整页', 'Pin page') : l('钉在旁边', 'Pin')}
+          </button>
           <div className="pq-ref-zoom">
             <button type="button" data-ref-minus disabled={!canvas || zoom <= 1}
               title={l('缩小', 'Zoom out')} onClick={() => setZoom(n => n - .25)}><Minus size={14} /></button>
@@ -248,7 +272,7 @@ function Inspector({ item, canvas, bounds, message, onQuote, onJump, onAttach, o
           )}
         </div>
         <div className="pq-ref-actions">
-          {error && <div role="alert">{error}</div>}
+          {(error || failedPin) && <div role="alert">{error || l('未能截取原图，请重新框选。', 'Could not capture this image. Try a new crop.')}</div>}
           {crop ? (
             <>
               <small role="status">{ready

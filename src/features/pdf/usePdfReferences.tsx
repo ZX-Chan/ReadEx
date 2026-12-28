@@ -24,9 +24,10 @@ interface Options {
   pdf: PDFDocumentProxy | null;
   onLocate: (place: ReferencePlace, ratio?: number) => void;
   onAttach?: (attachment: DocumentChatAttachment) => void;
+  onPin: (shot: DocumentChatAttachment) => void;
 }
 
-export function usePdfReferences({ active, hoverEnabled, containerRef, index, pdf, onLocate, onAttach }: Options) {
+export function usePdfReferences({ active, hoverEnabled, containerRef, index, pdf, onLocate, onAttach, onPin }: Options) {
   const [preview, setPreview] = useState<Preview>();
   const showTimer = useRef<number>();
   const closeTimer = useRef<number>();
@@ -124,6 +125,7 @@ export function usePdfReferences({ active, hoverEnabled, containerRef, index, pd
       onOpen={item => open(item, preview.group ?? referenceIndex(index).entries.filter(ref => ref.kind === item.kind))}
       onLocate={(place, ratio) => { dismiss(); onLocate(place, ratio); }}
       onAttach={onAttach && (attachment => { dismiss(); onAttach(attachment); })}
+      onPin={shot => { dismiss(); onPin(shot); }}
     />,
     document.body,
   );

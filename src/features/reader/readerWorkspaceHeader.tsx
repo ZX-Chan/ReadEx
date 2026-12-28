@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, BookOpen, Maximize2, Sparkles } from 'lucide-re
 import { useLocaleText } from '../../i18n/uiLanguage';
 import type { ReaderViewMode, WorkspaceStage } from '../../types/reader';
 import { cn } from '../../utils/cn';
+import { SlipButton } from '../desk/ReadingSlip';
 
 interface PdfOption {
   path: string;
@@ -10,6 +11,9 @@ interface PdfOption {
 
 export interface ReaderWorkspaceHeaderProps {
   sourceLabel: string;
+  workspaceId: string;
+  readingPage?: number;
+  onJumpToPage?: (page: number) => void;
   documentTitle: string;
   documentCreators: string;
   documentYear: string;
@@ -123,6 +127,9 @@ function HeaderPdfVersionControl({
 }
 
 export function ReaderWorkspaceHeader({
+  workspaceId,
+  readingPage,
+  onJumpToPage,
   documentTitle,
   documentCreators,
   documentYear,
@@ -188,12 +195,17 @@ export function ReaderWorkspaceHeader({
               />
             ) : null}
 
+            {workspaceStage === 'reading' && onJumpToPage && readingPage && (
+              <SlipButton key={workspaceId} workspaceId={workspaceId} page={readingPage} title={documentTitle} onJump={onJumpToPage} />
+            )}
+
             {workspaceStage === 'reading' ? (
               <button
                 type="button"
                 onClick={onEnterImmersive}
                 className="pq-button h-7 min-w-7 px-2 text-pq-sm"
-                title={l('沉浸阅读', 'Immersive Reading')}
+                title={l('沉浸阅读', 'Immersive Reading') + ' · Alt+I'}
+                aria-keyshortcuts="Alt+I"
                 aria-label={l('沉浸阅读', 'Immersive Reading')}
               >
                 <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.8} />

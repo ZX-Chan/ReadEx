@@ -38,7 +38,7 @@ export type PdfNavigationTarget =
   | { kind: 'bookmark'; bookmark: PdfBookmark }
   | { kind: 'annotation'; annotation: PaperAnnotation }
   | { kind: 'reference'; place: import('./pdfReferenceIndex').ReferencePlace; ratio?: number }
-  | { kind: 'page'; page: number };
+  | { kind: 'page'; page: number; ratio?: number };
 
 const OUTLINE_LIMIT = 900;
 const nativeOutlines = new WeakMap<OutlineDocument, Promise<PdfSection[]>>();

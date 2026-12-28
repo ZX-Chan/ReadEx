@@ -6,13 +6,10 @@ import {
   GitBranch,
   Library,
   Minus,
-  Monitor,
-  Moon,
   NotebookText,
   Search,
   Settings2,
   Square,
-  Sun,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -37,11 +34,16 @@ import {
 
 const AgentWorkspace = lazy(() => import('../features/agent/AgentWorkspace'));
 const NotesWorkspace = lazy(() => import('../features/notes/NotesWorkspace'));
+const SceneryWindow = lazy(() => import('../features/appearance/SceneryWindow'));
+const JacketStudio = lazy(() => import('../features/literature/components/JacketStudio'));
 const KnowledgeGraphWorkspace = lazy(() => import('../features/graph/KnowledgeGraphWorkspace'));
 import { PAPERQUAY_ICON_URL } from './appIcon';
 import { AppLocaleProvider } from '../i18n/uiLanguage';
 import { getCurrentWindow } from '../platform/electron/window';
 import { useThemeStore } from '../stores/useThemeStore';
+import { AppearanceButton, AppearanceDialog } from '../features/appearance/AppearancePanel';
+import { useJacketEditor } from '../features/literature/useBookJacket';
+import { FocusClockButton } from '../features/desk/FocusClock';
 import { HOME_TAB_ID, useTabsStore } from '../stores/useTabsStore';
 import { loadSettings, SETTINGS_UPDATED_EVENT } from '../features/reader/readerShared';
 import {
@@ -179,10 +181,13 @@ function App() {
     sidebarOpen: true,
     inspectorOpen: true,
   });
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [palette, setPalette] = useState<'all' | 'actions' | null>(null);
   const [availableUpdateVersion, setAvailableUpdateVersion] = useState('');
   const [syncLiveState, setSyncLiveState] = useState<GithubSyncLiveState | null>(null);
-  const { mode: themeMode, setMode: setThemeMode } = useThemeStore();
+  const setThemeMode = useThemeStore(state => state.setMode);
+  const sceneryOpen = useThemeStore(state => state.sceneryOpen);
+  const jacket = useJacketEditor(state => state.request);
+  const [galleryOpen, setGalleryOpen] = useState(false);
   const isEnglish = uiLanguage === 'en-US';
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabId) ?? tabs[0],
@@ -314,19 +319,32 @@ function App() {
   useEffect(() => {
     const handleGlobalKeyDown = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey;
-      if (!mod || event.altKey) return;
+      if (event.altKey || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+      if (!mod && event.key === 'F1' && !event.shiftKey) {
+        event.preventDefault();
+        if (!event.repeat) setPalette('actions');
+        return;
+      }
+      if (!mod) return;
 
       const key = event.key.toLowerCase();
 
       if (key === 'k' && !event.shiftKey) {
         event.preventDefault();
-        setCommandPaletteOpen((open) => !open);
+        if (!event.repeat) setPalette('all');
         return;
       }
 
       if (event.key === ',' && !event.shiftKey) {
         event.preventDefault();
         emitOpenPreferences();
+        return;
+      }
+
+      if (key === 't' && event.shiftKey) {
+        if (palette || (event.target as HTMLElement | null)?.closest?.('[role="dialog"]')) return;
+        event.preventDefault();
+        if (!event.repeat) useTabsStore.getState().reopenPaper();
         return;
       }
 
@@ -351,7 +369,7 @@ function App() {
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [activeTab, activeTabId, closeTab, setActiveTab, visibleTopTabs]);
+  }, [activeTab, activeTabId, closeTab, palette, setActiveTab, visibleTopTabs]);
 
   useEffect(() => startSqliteUiMetaSync(), []);
 
@@ -492,8 +510,7 @@ function App() {
   };
 
   const handleCycleThemeMode = () => {
-    const nextMode = themeMode === 'light' ? 'dark' : themeMode === 'dark' ? 'system' : 'light';
-    setThemeMode(nextMode);
+    setThemeMode(useThemeStore.getState().resolved === 'light' ? 'dark' : 'light');
   };
 
   const handleWindowMinimize = () => {
@@ -508,18 +525,6 @@ function App() {
     void appWindow.close().catch(console.error);
   };
 
-  const themeTitle =
-    themeMode === 'light'
-      ? isEnglish
-        ? 'Light mode'
-        : '浅色模式'
-      : themeMode === 'dark'
-        ? isEnglish
-          ? 'Dark mode'
-          : '深色模式'
-        : isEnglish
-          ? 'System theme'
-          : '跟随系统';
   const openPdfLabel = isEnglish ? 'Open PDF' : '打开 PDF';
   const settingsLabel = isEnglish ? 'Settings' : '设置';
   const sidebarLabel = isEnglish ? 'Toggle sidebar ([)' : '切换侧栏 ([)';
@@ -619,7 +624,7 @@ function App() {
             <div className="min-w-4 flex-1 self-stretch" data-window-drag-region />
           </div>
 
-          <div className="flex h-full shrink-0 items-center gap-1 pr-1 sm:pr-0">
+          <div className="pq-titlebar-actions flex h-full shrink-0 items-center gap-1 pr-1 sm:pr-0">
             {isLibraryHome ? (
               <>
                 <button
@@ -689,29 +694,17 @@ function App() {
 
             <button
               type="button"
-              onClick={() => setCommandPaletteOpen(true)}
+              onClick={() => setPalette('all')}
               className="pq-icon-button h-7 w-7 cursor-default"
-              title={isEnglish ? 'Command Palette (Ctrl+K)' : '命令面板 (Ctrl+K)'}
+              title={isEnglish ? 'Quick search (Ctrl+K) · Commands (F1)' : '快捷搜索 (Ctrl+K) · 快捷操作 (F1)'}
+              aria-keyshortcuts="Control+K Meta+K F1"
               aria-label={isEnglish ? 'Command Palette' : '命令面板'}
             >
               <Search className="h-[15px] w-[15px]" strokeWidth={1.8} />
             </button>
 
-            <button
-              type="button"
-              onClick={handleCycleThemeMode}
-              className="pq-icon-button h-7 w-7 cursor-default"
-              title={themeTitle}
-              aria-label={themeTitle}
-            >
-              {themeMode === 'system' ? (
-                <Monitor className="h-[15px] w-[15px]" strokeWidth={1.8} />
-              ) : themeMode === 'dark' ? (
-                <Moon className="h-[15px] w-[15px]" strokeWidth={1.8} />
-              ) : (
-                <Sun className="h-[15px] w-[15px]" strokeWidth={1.8} />
-              )}
-            </button>
+            <FocusClockButton />
+            <AppearanceButton onOpen={() => setGalleryOpen(true)} />
 
             <button
               type="button"
@@ -728,7 +721,7 @@ function App() {
               <button
                 type="button"
                 onClick={() => emitOpenPreferences('sync')}
-                className="hidden h-6 items-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-accent)] hover:text-[var(--pq-text)] sm:inline-flex"
+                className="pq-background-status hidden h-6 items-center gap-1.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-accent)] hover:text-[var(--pq-text)] sm:inline-flex"
                 title={syncLiveState.progress?.message || (isEnglish ? 'GitHub Sync in progress' : 'GitHub 云同步正在后台运行')}
               >
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--pq-accent)]" />
@@ -746,7 +739,7 @@ function App() {
               <button
                 type="button"
                 onClick={() => emitOpenPreferences('updates')}
-                className="hidden h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-2 text-pq-xs font-medium text-[var(--pq-accent)] transition-colors hover:bg-[var(--pq-accent-bg-hover)] sm:inline-flex"
+                className="pq-background-status hidden h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-2 text-pq-xs font-medium text-[var(--pq-accent)] transition-colors hover:bg-[var(--pq-accent-bg-hover)] sm:inline-flex"
                 title={isEnglish ? `New version v${availableUpdateVersion} available` : `发现新版本 v${availableUpdateVersion}，点击查看更新`}
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--pq-accent)]" />
@@ -769,7 +762,7 @@ function App() {
             </button>
 
             {!isMac ? (
-              <div className="ml-1 flex h-full items-center">
+              <div className="pq-window-actions ml-1 flex h-full items-center">
                 <button
                   type="button"
                   onClick={handleWindowMinimize}
@@ -894,20 +887,23 @@ function App() {
           </main>
         </div>
 
-        <CommandPaletteModal
-          open={commandPaletteOpen}
+        {jacket && <Suspense fallback={null}><JacketStudio key={jacket.id} request={jacket} /></Suspense>}
+        {galleryOpen && <AppearanceDialog onClose={() => setGalleryOpen(false)} />}
+        {sceneryOpen && <Suspense fallback={null}><SceneryWindow /></Suspense>}
+        {palette && <CommandPaletteModal
+          initialScope={palette}
           isEnglish={isEnglish}
           tabs={tabs}
-          themeMode={themeMode}
-          onClose={() => setCommandPaletteOpen(false)}
+          onClose={() => setPalette(null)}
           onSelectTab={(tabId) => setActiveTab(tabId)}
-          onOpenPaper={(paperId) => emitOpenLibraryPaper(paperId)}
+          onOpenPaper={(paperId, locate) => emitOpenLibraryPaper(paperId, { locate })}
           onOpenNote={(noteId) => emitOpenNote(noteId)}
           onOpenWorkspace={(workspace) => handleOpenWorkspace(workspace)}
           onOpenPreferences={handleOpenPreferences}
           onOpenStandalonePdf={handleOpenStandalonePdf}
           onToggleTheme={handleCycleThemeMode}
-        />
+          onOpenGallery={() => setGalleryOpen(true)}
+        />}
       </div>
     </AppLocaleProvider>
   );

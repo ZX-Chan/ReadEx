@@ -1032,7 +1032,7 @@ export function NotesWorkspace() {
   useEffect(() => {
     void loadNotes();
     void refreshTags();
-    void listLibraryPapers({ limit: 1000, sortBy: 'updatedAt', sortDirection: 'desc' })
+    void listLibraryPapers({ allMatches: true, sortBy: 'updatedAt', sortDirection: 'desc' })
       .then(setPapers)
       .catch(() => setPapers([]));
   }, [loadNotes, refreshTags]);

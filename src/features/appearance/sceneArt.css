@@ -1,0 +1,104 @@
+/* Static by default, including previews, background tabs and reduced motion. */
+.rx-scene-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.rx-meteor { opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ambient="on"]:not([data-animations="off"]) .rx-scene-art[data-visible="true"] {
+    .rx-twinkle { animation: rx-soft-light 5s ease-in-out infinite alternate; }
+    .rx-reflections { animation: rx-glimmer 5s ease-in-out infinite alternate; }
+    .rx-smoke { animation: rx-chimney 7s ease-in-out infinite; }
+    .rx-fireflies { animation: rx-sparks 6s ease-in-out infinite alternate; }
+    .rx-bob { animation: rx-boat 4s ease-in-out infinite alternate; }
+    .rx-beacon { transform-origin: 615px 54px; animation: rx-lighthouse 12s ease-in-out infinite alternate; }
+    .rx-cloud-drift { animation: rx-breeze 38s linear infinite alternate; }
+    .rx-petals { animation: rx-petals-fall 9s ease-in-out infinite; }
+    .rx-train { animation: rx-crossing 44s ease-in-out infinite; }
+    .rx-meteor { animation: rx-shooting-star 16s ease-out 2s infinite; }
+    .rx-rain { animation: rx-drizzle 1.5s linear infinite; }
+    .rx-aurora { animation: rx-soft-light 10s ease-in-out infinite alternate; }
+    .rx-flakes { animation: rx-snow-fall 9s linear infinite; }
+    .rx-gondola { animation: rx-cable 32s ease-in-out infinite alternate; }
+    .rx-sea-light { animation: rx-breeze 16s ease-in-out infinite alternate; }
+    .rx-whale-glide { animation: rx-tide 23s ease-in-out infinite alternate; }
+    .rx-whale-flipper { transform-origin: 375px 137px; animation: rx-fin 6s ease-in-out infinite alternate; }
+    .rx-whale-flukes { transform-origin: 652px 66px; animation: rx-fin 5.5s ease-in-out infinite alternate-reverse; }
+    .rx-sea-bubbles { animation: rx-rise 8.7s linear infinite; }
+    .rx-shoal { animation: rx-tide 13s ease-in-out infinite alternate; }
+    .rx-airship { animation: rx-float 16s ease-in-out infinite alternate; }
+    .rx-propeller { transform-origin: 391px 136px; animation: rx-prop 1.2s ease-in-out infinite alternate; }
+    .rx-post-flag { transform-origin: 659px 23px; animation: rx-flag 2.4s ease-in-out infinite alternate; }
+  }
+}
+@keyframes rx-soft-light { to { opacity: .42; } }
+@keyframes rx-glimmer { to { transform: translateX(8px); opacity: .55; } }
+@keyframes rx-chimney {
+  0% { transform: translate(-2px, 3px); opacity: 0; }
+  30%, 52% { opacity: .72; }
+  100% { transform: translate(8px, -19px); opacity: 0; }
+}
+@keyframes rx-sparks {
+  from { transform: translate(2px, 5px); opacity: .15; }
+  to { transform: translate(-5px, -9px); opacity: 1; }
+}
+@keyframes rx-boat { from { transform: translateY(-1px); } to { transform: translate(4px, 2px); } }
+@keyframes rx-lighthouse {
+  0%, 100% { opacity: .25; transform: rotate(-8deg); }
+  45% { opacity: .86; transform: rotate(4deg); }
+}
+@keyframes rx-breeze { from { transform: translateX(-18px); } to { transform: translateX(26px); } }
+@keyframes rx-petals-fall {
+  0% { transform: translate(12px, -48px); opacity: 0; }
+  25%, 76% { opacity: 1; }
+  66% { transform: translate(-25px, 38px); }
+  100% { transform: translate(-54px, 103px); opacity: 0; }
+}
+@keyframes rx-crossing {
+  0%, 48%, 100% { transform: translateX(0); }
+  70% { transform: translateX(820px); }
+  70.01% { transform: translateX(-670px); }
+}
+@keyframes rx-shooting-star {
+  0% { transform: translate(168px, -104px); opacity: 0; }
+  2% { opacity: .95; }
+  8%, 100% { transform: translate(-127px, 77px); opacity: 0; }
+}
+@keyframes rx-drizzle {
+  0% { transform: translate(8px, -28px); opacity: 0; }
+  23%, 76% { opacity: .5; }
+  100% { transform: translate(-10px, 35px); opacity: 0; }
+}
+@keyframes rx-snow-fall {
+  0% { transform: translate(5px, -20px); opacity: 0; }
+  18%, 82% { opacity: .84; }
+  100% { transform: translate(-22px, 78px); opacity: 0; }
+}
+@keyframes rx-cable {
+  from { transform: translate(-33px, 6px); }
+  to { transform: translate(86px, -16px); }
+}
+
+@keyframes rx-tide {
+  from { transform: translate(12px, -4px); }
+  52% { transform: translate(-3px, 6px); }
+  to { transform: translate(-22px, 1px); }
+}
+@keyframes rx-fin { from { transform: rotate(-3deg); } to { transform: rotate(4deg); } }
+@keyframes rx-rise {
+  from { transform: translate(-2px, 24px); opacity: 0; }
+  26%, 62% { opacity: .78; }
+  to { transform: translate(8px, -57px); opacity: 0; }
+}
+@keyframes rx-float {
+  from { transform: translate(7px, 4px); }
+  50% { transform: translate(-8px, -7px); }
+  to { transform: translate(-21px, 5px); }
+}
+@keyframes rx-prop { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
+@keyframes rx-flag { from { transform: skewY(-4deg); } to { transform: skewY(5deg) scaleX(.92); } }

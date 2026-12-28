@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState, type SetStateAction } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import type { BuddyScope, BuddySectionRange, DocumentChatAttachment, DocumentChatMessage } from '../../types/reader';
 import { buildBuddyIndex, type BuddyIndex, type ReadingFragment } from './buddyIndex';
 import type { PaperReference } from '../pdf/pdfReferenceIndex';
@@ -21,6 +21,7 @@ export interface BuddyControls {
   visibleLine?: string;
   viewport?: ReadingPosition;
   onCrop?: () => void;
+  pickHighlights?: () => void;
   inspectReference: (item: PaperReference) => void;
 }
 
@@ -99,19 +100,39 @@ export function useBuddyReading({
     };
   }, [loadText]);
 
+  const scheduleEarlyIndex = useRef<() => void>();
+  const trackViewport = useCallback((next: ReadingPosition) => {
+    if (next.needle) scheduleEarlyIndex.current?.();
+    setViewport(prev => prev?.page === next.page && prev.needle === next.needle && prev.guided === next.guided &&
+      prev.lineChar === next.lineChar &&
+      Math.abs((prev.ratio ?? 0) - (next.ratio ?? 0)) < .002 ? prev : next);
+  }, []);
+
   useEffect(() => {
     if (!active || !sourceKey || index) return;
     let disposed = false;
-    const timer = window.setTimeout(() => {
+    let started = false;
+    let idle: number | undefined;
+    const start = () => {
+      if (started || disposed) return;
+      started = true;
       void getIndex().then(value => {
         if (!disposed) setLoaded({ key: sourceKey, index: value });
       }).catch(() => {
         // A new attempt is made on explicit submission.
         if (!disposed) setLoaded({ key: sourceKey, index: buildBuddyIndex('') });
       });
-    }, 650);
+    };
+    // The first measured line means the PDF has already painted. Start in
+    // idle time, keeping the old deadline for scans and continuous scrolling.
+    scheduleEarlyIndex.current = () => {
+      if (!started && idle === undefined) idle = window.requestIdleCallback(start);
+    };
+    const timer = window.setTimeout(start, 650);
     return () => {
       disposed = true;
+      scheduleEarlyIndex.current = undefined;
+      if (idle !== undefined) window.cancelIdleCallback(idle);
       window.clearTimeout(timer);
     };
   }, [active, sourceKey, getIndex, index]);
@@ -158,8 +179,8 @@ export function useBuddyReading({
 
   const controls = useMemo<BuddyControls>(() => ({
     scope, setScope, sections, chooseSections, pinned: Boolean(pinned), togglePin, pinFragment, preview, index, fullTokens: index?.fullTokens,
-    currentPage, viewport: position, visibleLine: (pinned ?? position).needle, ready: Boolean(index), onCrop, inspectReference, loadingAttachments,
+    currentPage, viewport: position, visibleLine: preview?.guideQuote?.text || (pinned ?? position).needle, ready: Boolean(index), onCrop, inspectReference, loadingAttachments,
   }), [scope, setScope, sections, chooseSections, pinned, togglePin, pinFragment, preview, index, currentPage, position, onCrop, inspectReference, loadingAttachments]);
 
-  return { controls, prepare, index, setViewport };
+  return { controls, prepare, index, trackViewport };
 }

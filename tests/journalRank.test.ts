@@ -1,11 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createJournalIndex, lookupJournalRank} from '../src/utils/journalRank.ts';
+import {canHaveJournalRank, createJournalIndex, lookupJournalRank} from '../src/utils/journalRank.ts';
 import {lookupVenueRankings} from '../src/utils/venueRankings.ts';
 
 const index = createJournalIndex(readFileSync(new URL('../src/utils/norwegianJournals2026.tsv',import.meta.url),'utf8'));
 const find = (v:string) => lookupJournalRank(index,v,lookupVenueRankings(v));
+
+test('the journal directory is deferred for known conferences, preprints and unverified venue conflicts', () => {
+  for (const title of ['ICSE','ACL','EMNLP','arXiv','']) {
+    assert.equal(canHaveJournalRank(title,lookupVenueRankings(title)),false,title);
+  }
+  for (const title of ['TSE','IEEE Access','Nature']) {
+    const ranks = lookupVenueRankings(title);
+    assert.equal(canHaveJournalRank(title,ranks),true,title);
+    assert.equal(canHaveJournalRank(title,{...ranks,reason:'conflict'}),false);
+  }
+});
 
 test('HK-dir 2026 matches journal titles and CCF journal aliases, including non-CCF titles', () => {
   assert.ok(index.size >= 24000);

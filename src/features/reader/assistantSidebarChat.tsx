@@ -15,6 +15,7 @@ import {
   Download,
   ExternalLink,
   FilePlus2,
+  Highlighter,
   ImagePlus,
   Loader2,
   MessageSquare,
@@ -34,7 +35,7 @@ import {
 } from 'lucide-react';
 import { previousPageAnswer, searchBuddyChats } from './buddyHistory';
 import { BuddyAttachments } from './BuddyAttachments';
-import { BuddyReadingBar, BuddyReferenceLinks, BuddySectionChips, BuddyFragmentPicker, BuddyAnswerSource, BuddyStarter, BuddyPinAction } from './BuddyReadingBar';
+import { BuddyReadingBar, BuddyReferenceLinks, BuddySectionChips, BuddyFragmentPicker, BuddyGuideChip, BuddyAnswerSource, BuddyStarter, BuddyPinAction } from './BuddyReadingBar';
 import { BuddyEvidencePanel } from './BuddyEvidencePanel';
 import { inspectBuddyEvidence } from './buddyEvidence';
 import type { BuddyIndex } from './buddyIndex';
@@ -64,6 +65,7 @@ import type {
 } from '../../types/reader';
 import { cn } from '../../utils/cn';
 import { formatFileSize } from '../../utils/files';
+import { RecallButton } from '../desk/RecallButton';
 import { cleanQaAssistantOutput } from '../../utils/qaOutput';
 import { MarkdownPreview, SectionCard } from './assistantSidebarPrimitives';
 import {
@@ -874,6 +876,8 @@ export function ChatWorkspacePanel({
   const shouldStickToBottomRef = useRef(true);
   const previousLastMessageIdRef = useRef<string | null>(null);
   const composerInput = useImeSafeTextareaValue(input, onInputChange);
+  const lastSuggestion = useRef<{ original: string; result: string }>();
+  useEffect(() => { lastSuggestion.current = undefined; }, [selectedSessionId, documentWorkspaceId]);
   const handleHistoryWheelCapture = useWheelScrollDelegate({ rootRef: historyRootRef });
   const handleChatWheelCapture = useWheelScrollDelegate({ rootRef: chatRootRef });
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -1271,6 +1275,13 @@ export function ChatWorkspacePanel({
       onClick: onCaptureScreenshot,
       disabled: screenshotLoading,
     },
+    ...(buddyControls?.pickHighlights ? [{
+      key: 'highlights',
+      icon: Highlighter,
+      label: l('挑选高亮', 'Pick highlights'),
+      onClick: buddyControls.pickHighlights,
+      disabled: false,
+    }] : []),
     {
       key: 'quote',
       icon: Quote,
@@ -1683,7 +1694,14 @@ export function ChatWorkspacePanel({
             buddyControls ? (
               <BuddyStarter controls={buddyControls} sessions={orderedSessions} onResume={resumeAnswer}
                 onFill={question => {
-                  onInputChange(question);
+                  // Switching suggestions replaces just our addition. Keep any
+                  // original or subsequently edited question in the draft.
+                  const last = lastSuggestion.current;
+                  const original = last?.result === composerInput.value ? last.original : composerInput.value;
+                  const result = original.trim() && !original.endsWith(question)
+                    ? original.trimEnd() + '\n' + question : original.endsWith(question) ? original : question;
+                  lastSuggestion.current = { original, result };
+                  onInputChange(result);
                   window.requestAnimationFrame(() => textareaRef.current?.focus());
                 }}
               />
@@ -1693,7 +1711,7 @@ export function ChatWorkspacePanel({
               className="mx-auto max-w-3xl space-y-2.5"
               onMouseLeave={() => scheduleClearQaHover(120)}
             >
-              {messages.map((message) => {
+              {messages.map((message, messageIndex) => {
                 const assistantMessage = message.role === 'assistant';
                 const isInNote = savedAnswerIds.has(message.id);
                 const { rawMessageContent, htmlAnswer, renderHtmlPreview, checks, renderedMessageContent } =
@@ -2238,6 +2256,10 @@ export function ChatWorkspacePanel({
                                   <Quote className="h-3.5 w-3.5" strokeWidth={1.8} />
                                 </button>
                               ) : null}
+                              {documentWorkspaceId && !htmlAnswer && messages[messageIndex - 1]?.role === 'user' &&
+                                messages[messageIndex - 1]?.content.trim() && !(streamingAssistantMessage && messageIndex === messages.length - 1) && (
+                                  <RecallButton source={{ workspaceId: documentWorkspaceId, sessionId: selectedSessionId, messageId: message.id }} />
+                                )}
                               {onRegenerateAssistantMessage ? (
                                 <button
                                   type="button"
@@ -2527,6 +2549,18 @@ export function ChatWorkspacePanel({
             className="pq-chat-composer pq-assistant-composer px-2.5 pb-2 pt-2"
           >
             {buddyControls && hasBlocks && <BuddyReadingBar controls={buddyControls} hasAttachments={attachments.length > 0} />}
+            {buddyControls && !selectedSessionRunning && !attachments.length && !buddyControls.loadingAttachments && onAddAttachment && (
+              <BuddyGuideChip controls={buddyControls} onUse={({ page, text }) => {
+                onAddAttachment({
+                  id: 'guide-' + Date.now(), kind: 'quote', name: l('原句 · 第 ' + page + ' 页', 'Sentence · p. ' + page),
+                  mimeType: 'text/plain', textContent: text, size: text.length, summary: text.slice(0, 72),
+                  pdfLocation: { pageNumber: page },
+                });
+                buddyControls.setScope('attachments');
+                if (!composerInput.value.trim()) onInputChange(l('请用白话解释这句话，保留原文的限定条件。', 'Explain this sentence in plain terms, keeping its qualifications.'));
+                window.requestAnimationFrame(() => textareaRef.current?.focus());
+              }} />
+            )}
             {buddyControls && <BuddyReferenceLinks controls={buddyControls} />}
             {buddyControls && <BuddySectionChips controls={buddyControls} onJump={onJumpToPdfPage} />}
             {buddyControls && <BuddyFragmentPicker controls={buddyControls} onJump={onQaPassagePin ?? onQaPassageDoubleClick} />}
@@ -2583,6 +2617,7 @@ export function ChatWorkspacePanel({
                       key={action.key}
                       type="button"
                       onClick={action.onClick}
+                      data-composer-action={action.key}
                       disabled={action.disabled}
                       title={action.label}
                       aria-label={action.label}
@@ -2642,6 +2677,7 @@ export function ChatWorkspacePanel({
                                 setCompactActionsOpen(false);
                                 action.onClick();
                               }}
+                              data-composer-action={action.key}
                               disabled={'disabled' in action ? action.disabled : false}
                               className={cn(
                                 'flex w-full items-center gap-3 rounded-[var(--pq-radius-md)] px-3 py-2 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-50',

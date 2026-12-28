@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react';
+import { useThemeStore } from '../../stores/useThemeStore';
+import { SceneArt } from '../appearance/SceneArt';
 import {
   ArrowUpRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Compass, FileText, Gauge, ListTree, Pilcrow,
   MessageCircle, Paperclip, Pin, PinOff, ScanLine, Sparkles, TextSearch, Waypoints, X,
@@ -87,7 +89,9 @@ export function BuddyReadingBar({ controls, hasAttachments }: {
   ];
   const active = options.find(o => o.id === (info?.scope ?? scope)) ?? options[0];
   const position = (info?.source === 'previous' ? l('沿用 ', 'Follow-up ') :
-    info?.source === 'attachment' ? l('选区 ', 'Selection ') : '') + l('第 ' + page + ' 页', 'p.' + page);
+    info?.source === 'attachment' ? l('选区 ', 'Selection ') :
+    info?.source === 'viewport' && controls.viewport?.guided && !pinned ? l('尺内 ', 'Guide ') : '') +
+    l('第 ' + page + ' 页', 'p.' + page);
   const showPage = active.id !== 'attachments' && active.id !== 'sections';
   const textShare = fullTokens && info && info.paperTokens
     ? Math.ceil(100 * info.paperTokens / fullTokens) : 0;
@@ -266,6 +270,24 @@ export function BuddyFragmentPicker({ controls, onJump }: {
   );
 }
 
+export function BuddyGuideChip({ controls, onUse }: {
+  controls: BuddyControls;
+  onUse: (item: ReadingFragment) => void;
+}) {
+  const l = useLocaleText();
+  const quote = controls.preview?.guideQuote;
+  if (controls.scope !== 'auto' || !quote) return null;
+  const title = l('仅附上这一句，不带其他段落和对话历史。发送前可以预览。', 'Use just this sentence without other passages or chat history. Preview before sending.');
+  return (
+    <div className="pq-fragment rx-guide-quote">
+      <span className="pq-fragment-text" title={quote.text}><span data-guide-line>{quote.text}</span></span>
+      <button type="button" title={title} data-guide-only onClick={() => onUse(quote)}>
+        {l('只问这句', 'Just this sentence')}
+      </button>
+    </div>
+  );
+}
+
 export function BuddyStarter({ controls, sessions, onFill, onResume }: {
   controls: BuddyControls;
   sessions: DocumentChatSession[];
@@ -273,6 +295,8 @@ export function BuddyStarter({ controls, sessions, onFill, onResume }: {
   onResume: (id: string, messageId: string) => void;
 }) {
   const l = useLocaleText();
+  const scene = useThemeStore(state => state.scene);
+  const night = useThemeStore(state => state.resolved === 'dark');
   const info = controls.preview?.reading;
   const page = controls.pinned ? info?.page ?? controls.currentPage : controls.currentPage;
   const selected = controls.scope === 'sections' && controls.sections.length > 0;
@@ -327,25 +351,62 @@ export function BuddyStarter({ controls, sessions, onFill, onResume }: {
     prompts[2] = { icon: MessageCircle, name: l('找出隐含假设', 'Identify assumptions'),
       question: l('这一节依赖哪些没有直接写明的假设？请区分作者原话与推断。', 'What assumptions does this section rely on? Distinguish the text from inferences.') };
   }
-  const scanned = controls.ready && controls.fullTokens === 0;
+  const attachmentsOnly = controls.scope === 'attachments';
+  const quotes = controls.preview?.attachments ?? [];
+  const comparingQuotes = attachmentsOnly && quotes.length > 1 &&
+    quotes.every(item => item.kind === 'quote' && item.pdfLocation?.pageNumber);
+  if (comparingQuotes) {
+    prompts[0] = { icon: TextSearch, name: l('核对说法是否一致', 'Check for contradictions'),
+      question: l('逐条引用这些原文和页码。它们的说法一致吗？哪些差异只是表述不同，哪些会改变结论？',
+        'Compare the claims, citing each quote and page. Which differences are just wording, and which affect the conclusion?') };
+    prompts[1] = { icon: Waypoints, name: l('比较适用条件', 'Compare conditions'),
+      question: l('逐条列出原句中的对象、条件和范围。哪些可以直接比较？哪些还缺上下文？请标页码。',
+        'List each passage’s subject, conditions and scope with page numbers. Which are comparable, and what context is missing?') };
+    prompts[2] = { icon: MessageCircle, name: l('区分证据和推断', 'Separate evidence from inference'),
+      question: l('这些原句之间有哪些证据联系？带页码列出原文明确支持的判断，再单独列出仍需验证的推断。',
+        'Explain how the passages relate. Cite the pages for supported claims and list unverified inferences separately.') };
+  } else if (attachmentsOnly) {
+    prompts[0] = { icon: TextSearch, name: l('用白话解释', 'Explain in plain terms'),
+      question: l('只根据附件，用简短的话解释它的含义。指出需要补充哪些上下文。', 'Explain the attached material briefly in plain terms. Point out any missing context.') };
+    prompts[1] = { icon: Waypoints, name: l('解释术语和符号', 'Unpack terms and symbols'),
+      question: l('解释附件中的关键术语和符号，标出材料没有给出定义的地方。', 'Explain key terms and symbols in the attachment, flagging missing definitions.') };
+    prompts[2] = { icon: MessageCircle, name: l('哪些结论有依据', 'Which claims are supported?'),
+      question: l('哪些结论能直接从附件得出？哪些还需要更多证据？', 'What follows directly from the attachment, and what needs more evidence?') };
+  }
+  const scanned = !attachmentsOnly && controls.ready && controls.fullTokens === 0;
+  const guidedLine = !scanned && !controls.pinned && controls.viewport?.guided &&
+    (controls.scope === 'auto' || short) && (!info || info.source === 'viewport') && controls.visibleLine;
+  const showQuoteBelow = controls.scope === 'auto' && controls.preview?.guideQuote;
+  if (guidedLine && !equation) {
+    prompts[0] = { icon: TextSearch, name: l('解释尺内这句话', 'Explain the line under the guide'),
+      question: l('结合上下文，解释这里的含义和它在论证中的作用。', 'In context, explain the meaning of this passage and its role in the argument.') };
+  }
   return (
     <div className="pq-buddy-starter">
       <div className="pq-buddy-starter-inner">
-        <div className="pq-reading-mark" aria-hidden="true">
-          <BookOpen size={24} strokeWidth={1.6} />
-        </div>
-        <h2>{scanned ? l('从框选原文开始', 'Start with a region') :
+        {scene === 'classic' ? (
+          <div className="pq-reading-mark" aria-hidden="true">
+            <BookOpen size={24} strokeWidth={1.6} />
+          </div>
+        ) : (
+          <div className="rx-buddy-postcard"><SceneArt scene={scene} night={night} /></div>
+        )}
+        <h2>{comparingQuotes ? l('对照 ' + quotes.length + ' 处引文', 'Compare ' + quotes.length + ' quotes') :
+          attachmentsOnly ? l('只看这次的附件', 'Focus on the attachments') :
+          scanned ? l('从框选原文开始', 'Start with a region') :
           equation ? l('读懂这条公式', 'Read the equation') :
           short ? l('精读当前段', 'Read one passage') :
           comparing ? l('对照两节', 'Compare sections') :
           selected ? l('精读选中章节', 'Read selected section') :
           controls.pinned ? l('已固定第 ' + page + ' 页', 'Pinned to page ' + page) :
           l('正在读第 ' + page + ' 页', 'Reading page ' + page)}</h2>
-        {scanned ? <p>{l('这篇 PDF 没有可读文本。框选后可用支持图片的模型提问。', 'This PDF has no readable text. Select a region to ask a vision model.')}</p>
+        {attachmentsOnly ? <p>{l('本轮不带其他段落和对话历史。点击附件可预览。', 'No other passages or chat history. Click an attachment to preview it.')}</p>
+          : scanned ? <p>{l('这篇 PDF 没有可读文本。框选后可用支持图片的模型提问。', 'This PDF has no readable text. Select a region to ask a vision model.')}</p>
           : <p className="pq-starter-focus" title={selected ? heading : controls.visibleLine || heading}>
-              {equation ? l('先核对下方公式。上下标有误时，框选原图提问。', 'Check the expression below. If indices are lost, select the equation as an image.')
+              {guidedLine && !equation && !showQuoteBelow ? <span data-guide-line>{guidedLine}</span>
+                : equation ? l('先核对下方公式。上下标有误时，框选原图提问。', 'Check the expression below. If indices are lost, select the equation as an image.')
                 : short ? l('按版面估算段落。可在下方换段，不带对话历史。', 'Passages are inferred from layout. Step through them below. No chat history is sent.')
-                : heading || l('可直接问“这里是什么意思？”', 'Try asking “What does this mean?”')}
+                : heading || (showQuoteBelow ? l('看看输入框上方，确认尺内的句子。', 'Check the sentence above the composer.') : l('可直接问“这里是什么意思？”', 'Try asking “What does this mean?”'))}
             </p>}
         <div className="pq-buddy-prompts">
           {!scanned && prompts.map(item => (
@@ -358,7 +419,7 @@ export function BuddyStarter({ controls, sessions, onFill, onResume }: {
             <ScanLine size={16} strokeWidth={1.7} />
             <span>{l('框选图表或公式', 'Select a figure or equation')}</span><small>{l('Alt 拖动', 'Alt drag')}</small>
           </button>
-          {previous && <button type="button" onClick={() => onResume(previous.session, previous.message)} title={previous.title}>
+          {previous && !attachmentsOnly && <button type="button" onClick={() => onResume(previous.session, previous.message)} title={previous.title}>
             <MessageCircle size={16} /><span>{short ? l('回看这一段的回答', 'Last answer on this passage')
               : l('继续本页上次的对话', 'Resume the last chat on this page')}</span>
             <ArrowUpRight size={14} />

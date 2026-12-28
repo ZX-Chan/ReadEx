@@ -12,6 +12,7 @@ const {
 } = require('./utils.cjs');
 const { appFetch, applyAppProxySettings } = require('./networkFetch.cjs');
 const { disposeStandbyWorkers } = require('./localCliRunner.cjs');
+const { savePdfCopy } = require('./pdfCopy.cjs');
 
 const MINERU_CACHE_MARKER_FILE = '.paperquay-mineru-cache.json';
 const MINERU_OUTPUT_FILE_NAMES = new Set([
@@ -211,6 +212,11 @@ function createFileCommands(context) {
   if (configuredMineruCacheDir) {
     approvedWritePaths.add(path.resolve(configuredMineruCacheDir));
   }
+
+  // During a reload, the new renderer may read preferences while the old
+  // one is still flushing. Keep only these small configuration writes ordered.
+  let configWrite = Promise.resolve();
+  const isReaderConfig = (filePath) => appPaths.configPath && isSamePath(filePath, appPaths.configPath);
 
   async function writeTextFileAtomically(filePath, content) {
     await fsp.mkdir(path.dirname(filePath), { recursive: true });
@@ -435,6 +441,17 @@ function createFileCommands(context) {
       }
     },
 
+    async save_marked_pdf_copy({ bytes, suggestedFileName, initialDirectory }, event) {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const suggested = path.join(initialDirectory || appPaths.remotePdfDownloadDir, safeFileName(suggestedFileName));
+      return savePdfCopy(bytes, suggested, async defaultPath => {
+        const result = await dialog.showSaveDialog(win, {
+          defaultPath, filters: [{ name: 'PDF', extensions: ['pdf'] }],
+        });
+        return result.canceled ? null : result.filePath;
+      });
+    },
+
     async select_save_pdf_path({ suggestedFileName, initialDirectory }, event) {
       const win = BrowserWindow.fromWebContents(event.sender);
       const result = await dialog.showSaveDialog(win, {
@@ -466,6 +483,7 @@ function createFileCommands(context) {
     },
 
     async read_text_file_if_exists({ path: filePath }) {
+      if (isReaderConfig(filePath)) await configWrite;
       try {
         const stat = await fsp.stat(filePath);
         if (!stat.isFile()) return null;
@@ -484,6 +502,12 @@ function createFileCommands(context) {
 
     async write_text_file({ path: filePath, content }) {
       assertWriteAllowed(filePath);
+      if (isReaderConfig(filePath)) {
+        const write = configWrite.then(() => writeTextFileAtomically(filePath, content));
+        // A failed write should reject its caller, but not later saves.
+        configWrite = write.catch(() => undefined);
+        return write;
+      }
       await writeTextFileAtomically(filePath, content);
     },
 

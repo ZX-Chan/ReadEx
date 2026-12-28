@@ -2,6 +2,7 @@ import {
   memo, useCallback, useEffect, useMemo, useRef, useState,
 } from 'react';
 import { Bookmark, ListTree, PanelLeftClose } from 'lucide-react';
+import { usePageCommands } from '../../components/pageCommands';
 import type { BuddySectionRange, PaperAnnotation } from '../../types/reader';
 import type { BuddyIndex } from '../reader/buddyIndex';
 import type { ReadingPosition } from '../reader/buddyContext';
@@ -41,13 +42,14 @@ interface SidebarProps {
   onThumbnailFocus: (page: number) => void;
   onNavigate: (target: PdfNavigationTarget) => void;
   onPreview: ReferenceListProps['onPreview'];
+  onPickHighlights?: () => void;
   onChooseSections?: (sections: BuddySectionRange[]) => void;
 
 }
 
 export const PdfThumbnailSidebar = memo(function PdfThumbnailSidebar({
   active, collapsed, setCollapsed, documentId, pdf, index, position, mode, onModeChange, annotations, pageCount,
-  currentPage, pageThumbnails, onThumbnailFocus, onNavigate, onChooseSections, onPreview,
+  currentPage, pageThumbnails, onThumbnailFocus, onNavigate, onChooseSections, onPickHighlights, onPreview,
 }: SidebarProps) {
   const l = useLocaleText();
   const [width, setWidth] = useState(readWidth);
@@ -77,6 +79,17 @@ export const PdfThumbnailSidebar = memo(function PdfThumbnailSidebar({
     setCollapsed(true);
     window.requestAnimationFrame(() => toggle.current?.focus({ preventScroll: true }));
   }, [setCollapsed]);
+  usePageCommands(active && !!pageCount, () => [
+    { id: 'outline', title: collapsed || mode !== 'outline' ? l('展开论文目录', 'Show PDF outline') : l('收起论文目录', 'Hide PDF outline'),
+      keywords: '目录 章节 对照 选节 outline compare sections', Icon: ListTree, subtitle: 'Ctrl+Shift+O',
+      run: () => {
+        if (!collapsed && mode === 'outline') close();
+        else { onModeChange('outline'); setCollapsed(false); }
+      } },
+    { id: 'bookmarks', title: l('打开书签与批注', 'Show bookmarks and marks'),
+      keywords: '书签 批注 高亮 标注 bookmarks notes highlights', Icon: Bookmark,
+      run: () => { onModeChange('bookmarks'); setCollapsed(false); } },
+  ]);
   const docked = () => panel.current != null && getComputedStyle(panel.current).position === 'relative';
   const navigate = (target: PdfNavigationTarget) => {
     if (!docked()) close();
@@ -89,7 +102,7 @@ export const PdfThumbnailSidebar = memo(function PdfThumbnailSidebar({
   useEffect(() => {
     if (!active || !pageCount) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      if (event.defaultPrevented || event.isComposing || event.repeat || document.querySelector('dialog[open]')) return;
       if (event.key === 'Escape' && !collapsed && !document.querySelector('[data-ref-preview]')) {
         event.preventDefault();
         close();
@@ -174,6 +187,10 @@ export const PdfThumbnailSidebar = memo(function PdfThumbnailSidebar({
           ) : (
             <PdfNavigationList key={mode} page={currentPage} annotations={notes}
               {...{ mode, position, sections, inferred, loading, index, bookmarks, update }}
+              onPickHighlights={onPickHighlights && (() => {
+                if (!docked()) setCollapsed(true);
+                onPickHighlights();
+              })}
               onChooseSections={onChooseSections && (ranges => {
                 if (!docked()) setCollapsed(true);
                 onChooseSections(ranges);

@@ -33,6 +33,32 @@ Suppose a paper claims that a position prior improves retrieval. You want to see
 
 Detection depends on the PDF text layer. Scans, columns and tables split across pages can confuse it. Check the preview, select the exact text or attach a crop. **A figure number includes text only. You decide when to send an image.**
 
+## Pick up where you left off
+
+![Morning at Cape Light. The library is in Shelf view. The cat at the bottom left opens the focus timer.](./docs/assets/readex-shelf-en.png)
+
+*ReadEx v1.4.0 shelf view with sample records.*
+
+Click the miniature landscape in the top bar to open **Theme gallery**. Pair Pine Lake by day with Rainy Books at night. Or turn on **New scene daily** and choose the scenes to rotate. Click the header illustration to wake the jellyfish in Whale Room or fly a paper plane from Cloud Post. Choose **Use classic** in the gallery for a plain background. Click the same button again to restore your scene, pair or rotation. In the library, you can switch from **Shelf** back to **List** at any time.
+
+Choose a tabby, a bunny, a red panda or a penguin under **Reading companion**. Give it a name and click it in the library to start the focus timer.
+
+Play a sound from the scenery window or focus timer. All eight soundscapes are synthesized locally and start only on a click. They fade out when the timer ends or after 30 minutes without a timer. Use the waveform in the top bar to stop early.
+
+Press `F1` to see commands for the current page. Try “lamp” in a PDF or “shelf” in the library. Under **Scenes**, preview with the arrow keys. Press Enter to apply or Esc to go back. Press `Ctrl+K` to search papers, note contents and open tabs.
+
+- **Find a paper by its figure.** Use the book icon on a pinned crop to preview and save a thumbnail on the cover. Click the page number beside the authors to return to the figure. The brush on a cover lets you choose a landscape or restore the automatic design.
+- **Keep a figure in view.** Press `Alt+P` and drag over the figure, or choose **Pin** in its preview. Move, zoom or minimize it while reading another page. Only **Add to draft** puts this image into your question.
+- **Settle in for a few pages.** Press `Alt+I` for immersive reading. On a wide screen the landscape frames the paper. You can even scroll over the scenery. Click **Ask Buddy** in the bottom bar to bring back your draft. Press `Alt+I` again to restore the previous layout.
+- **Follow one column.** Press `Alt+R` in the PDF, point at a sentence and press `Alt+L` to lock the guide. Check the temporary underline. Choose **Just this sentence** to draft a question without sending previous messages or surrounding paragraphs. Hold `Alt+O` to see the original page colors.
+- **Check an abbreviation.** Select it and click **Trace**, or press `F1` and select **Paper abbreviations**. Search or copy the names with page numbers. When a short form has multiple meanings, click the relevant row to verify it in the PDF.
+- **Compare quotes.** Highlight or underline passages using the text selection toolbar. Click the colored tab beside a highlight or the underline itself to change pens or leave a note. In Buddy, open **Pick highlights**, name the pens, filter by color and click **Add to draft**. The scope switches to attachments only. Choose **Copy with pages** to take the quotes elsewhere.
+- **Take your marks with you.** In **Export PDF**, choose highlights or underlines, then **Save a copy**. The copy keeps existing PDF content and toolbar annotations. ReadEx notes and Buddy conversations stay local.
+- **Leave yourself a question.** Click **Reminder** to mark a page. Open the **Reading list** to jump back to it or find papers you set aside with **Read later**.
+- **Test your recall.** Save a Buddy answer to **Recall cards**. Try answering the original question before you turn the card over. Turn a passage into a postcard with your own note and a page stamp. Choose **Add to album**. In **Reading list → Album**, search your notes, draw a card or click a page number to reopen the paper.
+
+Covers use local bibliographic data. Making postcards and reviewing saved answers on this device require no model calls.
+
 ## Find the right publication
 
 ![ReadEx library showing both FSE conferences, independent conference grades and journal levels.](./docs/assets/readex-library-en.png)
@@ -43,6 +69,8 @@ Import PDFs or Zotero records, or add a paper by DOI, arXiv ID or ACL Anthology 
 
 - **Refresh** checks incomplete records, preprints and selected legacy abbreviations. For conflicts, choose **Filter → To review**, select the paper and open **Review metadata**. Compare the sources and choose which fields to apply.
 - **ACL is a CCF A conference.** ReadEx uses proceedings titles and ACL Anthology identifiers to distinguish long papers, short papers and Findings. Expand **Venue evidence** to open the original paper record.
+- **Attach the PDF later.** Choose **Attach PDF** in the record, enlarge the first page to check the title and identifier, then save a copy. Your original file, notes and metadata stay intact.
+- **Paste an identifier into search.** Use **Exact record** to match a DOI, arXiv ID or ACL Anthology link. Switch to **PDF mentions** to search the indexed text, including references. A standalone identifier sent to `hey` also runs locally.
 - **Full names come first.** Foundations of Software Engineering appears as **FSE · SE** and Fast Software Encryption as **FSE · Crypto**. For an older record with only an acronym, ReadEx checks the DOI and leaves the grade blank if it cannot verify the venue.
 - **Rankings stay separate.** ReadEx shows CCF and ICORE for conferences and supports CCF and the Norwegian Register for journals. Missing matches are left ungraded. See [matching rules, editions and attribution](./docs/metadata.md#english).
 
@@ -51,7 +79,7 @@ Import PDFs or Zotero records, or add a paper by DOI, arXiv ID or ACL Anthology 
 | Action | Data and usage |
 | --- | --- |
 | Reading, selecting passages, previewing references, checking quotes, ordinary notes and matching rankings | Runs locally without model calls. |
-| Sending a question, regenerating, generating an overview, refining annotations with AI, submitting a `hey` query or testing a connection | Uses the configured service. Requests can include the question, excerpts, recent conversation or attachments. Full-text mode provides the entire extractable text for that turn. |
+| Sending a question, regenerating, generating an overview, refining annotations with AI, asking a natural-language question in `hey` or testing a connection | Uses the configured service. Requests can include the question, excerpts, recent conversation or attachments. Full-text mode provides the entire extractable text for that turn. |
 | Displaying a venue with an ambiguous name | ReadEx can send its DOI to Crossref and, if enabled, OpenAlex. Title and author checks run locally. The result is cached on this device. |
 | Looking up metadata, citation counts or translations | The relevant service may receive titles, DOIs or text for translation. Metadata lookup uses public catalogs. Automatic title translation on import can use model credits if configured to use AI. |
 | Cloud sync | Optional. Syncs library records, notes, graph data and PDFs to your own private GitHub repository according to your settings. |

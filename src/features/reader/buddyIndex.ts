@@ -329,33 +329,135 @@ export function fragmentAt(index: BuddyIndex, page: number, offset: number, exac
   return { current: fragments[i], previous: fragments[i - 1], next: fragments[i + 1], number: i + 1, count: fragments.length };
 }
 
+// Printed Chinese can be split into single-character runs, with ordinary
+// glyphs encoded as Kangxi radicals. Keep a reversible map to the original
+// PDF text so passage offsets, citations and numbers stay unchanged.
+function compactHan(source: string) {
+  const offsets: number[] = [];
+  const text = source.replace(/[\u2f00-\u2fd5]/g, char => char.normalize('NFKC'));
+  let result = '';
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === ' ' && (
+      /[，。！？；：、）】」』]/.test(text[i + 1] ?? '') ||
+      (/[\u3400-\u9fff，。！？；：、（【「『]/.test(text[i - 1] ?? '') && /[\u3400-\u9fff]/.test(text[i + 1] ?? ''))
+    )) continue;
+    offsets.push(i);
+    result += text[i];
+  }
+  return { text: result, offsets };
+}
+
+const guidePages = new WeakMap<BuddyPage, ReturnType<typeof compactHan>>();
+
+function pointedOffset(page: BuddyPage, line: string, lineChar: number) {
+  const han = /[\u2f00-\u2fd5\u3400-\u9fff]/.test(line);
+  const needle = han ? compactHan(line) : undefined;
+  const key = needle?.text ?? line;
+  if (key.length < 3) return;
+  let source = han ? guidePages.get(page) : undefined;
+  if (han && !source) {
+    source = compactHan(page.text);
+    guidePages.set(page, source);
+  }
+  const text = source?.text ?? page.text;
+  const at = text.indexOf(key);
+  if (at < 0 || text.indexOf(key, at + 1) >= 0) return;
+  const point = Math.max(0, Math.min(line.length - 1, lineChar));
+  const hit = needle ? needle.offsets.findIndex(i => i >= point) : point;
+  if (hit < 0) return;
+  return source ? source.offsets[at + hit] : at + hit;
+}
+
+/** A guide quote must be grounded in the pointed line, never the page-ratio
+ * fallback. Stay within the paragraph and token bound already used by Buddy. */
+export function guidedSentence(index: BuddyIndex, page: number, line: string, lineChar: number) {
+  const source = index.pages.get(page);
+  if (!source) return;
+  const focus = pointedOffset(source, line, lineChar);
+  if (focus === undefined) return;
+  const fragment = fragmentAt(index, page, focus)?.current;
+  if (!fragment || focus >= fragment.start + fragment.text.length) return;
+  const text = fragment.text;
+  const at = focus - fragment.start;
+  let start = 0;
+  for (const row of text.matchAll(/^.+$/gm)) {
+    if (row.index! > at) break;
+    if (readHeading(row[0]) || /[=≈∝∑∫].*\(\d+[a-z]?\)$/i.test(row[0])) {
+      start = row.index! + row[0].length;
+    }
+  }
+  if (start > at) return;
+  for (const mark of text.matchAll(/[.?!。！？]+[”’"')\]）】」』]*/gu)) {
+    const end = mark.index! + mark[0].length;
+    if (end <= start) continue;
+    if (mark[0] === '.' && (
+      /[\w]/.test(text[end] ?? '') ||
+      /(?:\b(?:figs?|eqs?|refs?|sec|pp?|dr|prof|mr|mrs|ms|vs|e\.g|i\.e|et al)|\b[A-Z])\.$/i.test(text.slice(start, end))
+    )) continue;
+    if (end <= at) {
+      start = end;
+      continue;
+    }
+    // A passage can start halfway through a sentence at the token limit.
+    if (!start && fragment.start > 0) {
+      const before = source.text.slice(0, fragment.start);
+      if (!/(?:[.!?。！？][”’"')\]）】」』]*\s*|\n\s*\n\s*)$/u.test(before)) return;
+    }
+    const raw = text.slice(start, end);
+    const flat = raw.trim().replace(/\s+/g, ' ');
+    const quote = /[\u2f00-\u2fd5\u3400-\u9fff]/.test(flat) ? compactHan(flat).text : flat;
+    if (quote.length < 3 || !/[\p{L}]/u.test(quote)) return;
+    return { page, start: fragment.start + start + raw.length - raw.trimStart().length, text: quote };
+  }
+}
+
 export interface TermOccurrence {
   page: number;
+  match: string;
+  matchOffset: number;
   quote: string;
   definition: boolean;
 }
 
 /** First use and likely definitions, without asking a model to infer a meaning. */
 export function findTermOccurrences(index: BuddyIndex, term: string): TermOccurrence[] {
-  const key = term.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  const normalize = (value: string) => {
+    // Keep a line marker for printed headings. In the searchable string it
+    // occupies exactly the same space as a regular word separator.
+    const flat = value.normalize('NFKC').replace(/\s+/g, s => s.includes('\n') ? '\n' : ' ');
+    return /[\u3400-\u9fff]/.test(flat) ? compactHan(flat).text : flat;
+  };
+  const key = normalize(term).replace(/\n/g, ' ').trim();
   if (!key || key.length > 100) return [];
   const escaped = key.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
   const pattern = new RegExp(
     (/^\w/.test(key) ? '(?<![a-zA-Z0-9_])' : '') + escaped + (/\w$/.test(key) ? '(?![a-zA-Z0-9_])' : ''),
-    key.length > 3 ? 'gi' : 'g',
+    key.length > 3 && /[a-z]/.test(key) ? 'gi' : 'g',
   );
   const found: TermOccurrence[] = [];
   for (const page of index.pages.values()) {
-    const text = page.text.normalize('NFKC').replace(/\s+/g, ' ');
+    const lines = normalize(page.text);
+    const text = lines.replace(/\n/g, ' ');
     for (const hit of text.matchAll(pattern)) {
       const start = hit.index!;
-      const left = text.slice(Math.max(0, start - 65), start);
-      const right = text.slice(start + key.length, start + key.length + 90);
+      const end = start + hit[0].length;
+      const from = Math.max(0, start - 65);
+      const to = Math.min(text.length, end + 90);
+      let left = text.slice(from, start);
+      let right = text.slice(end, to);
+      if (from && /[\w-]/.test(text[from - 1])) left = left.replace(/^[\w-]+/, '');
+      if (to < text.length && /[\w-]/.test(text[to])) right = right.replace(/[\w-]+$/, '');
+      const boundary = from + lines.slice(from, start).lastIndexOf('\n');
+      if (boundary >= start - left.length && /(?:abstract|introduction|keywords|摘要|引言)\s*$/i.test(lines.slice(Math.max(0, boundary - 20), boundary))) {
+        left = text.slice(boundary + 1, start);
+      }
+      left = left.replace(/^.*(?:[。！？]|[.!?](?=\s))/, '');
+      right = right.replace(/([。！？]|[.!?](?=\s)).*$/, '$1');
       const quote = (left + hit[0] + right).trim();
       const definition = /(?:\b(?:let|define|where|denote|introduce|call|propose|defined as)\b|设|定义|称为|引入)[^.!?。]{0,28}$/i.test(left) ||
         /^\s*(?:is (?:the|a|an|defined)|denotes?|refers to|represents?|stands for|[=:：]|表示|为|是|指)/i.test(right);
       if (!found.length || definition || found[found.length - 1]?.page !== page.number) {
-        found.push({ page: page.number, quote, definition });
+        found.push({ page: page.number, quote, definition, match: hit[0], matchOffset: left.trimStart().length });
       }
       if (definition) break;
     }

@@ -30,14 +30,23 @@ export function createJournalIndex(data: string): JournalIndex {
   return result;
 }
 
+// Reuse the lookup guard before loading the local journal directory. A
+// library of known conferences does not need the full journal title table.
+export function canHaveJournalRank(
+  venue: string | null | undefined,
+  { ccf, icore, reason }: VenueRankings,
+): venue is string {
+  return Boolean(venue?.trim()) && ccf?.kind !== 'c' && !icore
+    && (reason === null || reason === 'unmatched');
+}
+
 export function lookupJournalRank(
   index: JournalIndex | null,
   venue: string | null | undefined,
-  {ccf, icore, reason}: VenueRankings,
+  ranks: VenueRankings,
 ): JournalRank | null {
-  if (!index || !venue || ccf?.kind === 'c' || icore || reason === 'track' || reason === 'preprint' || reason === 'ambiguous' || reason === 'conflict' || reason === 'checking') {
-    return null;
-  }
+  if (!index || !canHaveJournalRank(venue, ranks)) return null;
+  const { ccf } = ranks;
   const token = key(venue);
   if (index.has(token)) return index.get(token) ?? null;
   return ccf?.kind === 'j' ? index.get(key(ccf.fullName)) ?? null : null;

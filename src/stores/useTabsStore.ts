@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { resolveFallbackTabIdAfterClose } from './tabStateHelpers';
+import { resolveFallbackTabIdAfterClose } from './tabStateHelpers.ts';
 
 export type AppTabType = 'library' | 'reader' | 'agent' | 'notes' | 'note' | 'review' | 'graph';
 
@@ -17,6 +17,7 @@ export interface LibraryTab extends BaseAppTab {
 export interface ReaderTab extends BaseAppTab {
   type: 'reader';
   documentId: string;
+  removed?: boolean;
 }
 
 export interface AgentTab extends BaseAppTab {
@@ -49,6 +50,10 @@ export type AppTab = LibraryTab | ReaderTab | AgentTab | NotesTab | NoteTab | Re
 
 interface TabsState {
   tabs: AppTab[];
+  // Kept only in this renderer, never store paths or PDF data for tab undo.
+  closedPapers: { tab: ReaderTab; position: number }[];
+  reopenPaper: () => void;
+  forgetPapers: (documentIds: string[]) => void;
   activeTabId: string;
   splitTabId: string | null;
   openTab: (documentId: string, title: string) => string;
@@ -128,6 +133,23 @@ function createGraphTab(): GraphTab {
 
 export const useTabsStore = create<TabsState>()((set, get) => ({
   tabs: [createHomeTab()],
+  closedPapers: [],
+  reopenPaper: () => {
+    const [last, ...rest] = get().closedPapers;
+    if (!last) return;
+    const tabs = get().tabs.slice();
+    tabs.splice(Math.min(last.position, tabs.length), 0, last.tab);
+    set({ tabs, activeTabId: last.tab.id, closedPapers: rest });
+  },
+  forgetPapers: documentIds => {
+    const removed = new Set(documentIds);
+    set(state => ({
+      closedPapers: state.closedPapers.filter(({ tab }) => !removed.has(tab.documentId)),
+      // Do not interrupt a reading session when a library record is removed.
+      tabs: state.tabs.map(tab => tab.type === 'reader' && removed.has(tab.documentId)
+        ? { ...tab, removed: true } : tab),
+    }));
+  },
   activeTabId: HOME_TAB_ID,
   splitTabId: null,
   openTab: (documentId, title) => {
@@ -148,6 +170,7 @@ export const useTabsStore = create<TabsState>()((set, get) => ({
 
     set((state) => ({
       tabs: [...state.tabs, nextTab],
+      closedPapers: state.closedPapers.filter(({ tab }) => tab.id !== nextTabId),
       activeTabId: nextTab.id,
     }));
 
@@ -325,7 +348,11 @@ export const useTabsStore = create<TabsState>()((set, get) => ({
         ? null
         : currentSplitTabId;
 
+    const closing = tabs[closingIndex];
+    const previous = get().closedPapers;
     set({
+      closedPapers: closing.type === 'reader' && !closing.removed
+        ? [{ tab: closing, position: closingIndex }, ...previous].slice(0, 12) : previous,
       tabs: nextTabs.length > 0 ? nextTabs : [createHomeTab()],
       activeTabId: nextActiveTabId,
       splitTabId: nextSplitTabId,

@@ -163,3 +163,62 @@
   .pq-inspector-actions { flex-wrap: wrap; }
   .pq-inspector-actions .pq-hero-cta { min-width: 110px; }
 }
+
+.rx-inspector-keys {
+  max-width: 390px;
+  margin: 0 auto;
+  padding: 26px 20px;
+  color: var(--pq-text-muted);
+  font-size: .81rem;
+}
+.rx-inspector-keys h3, .rx-inspector-keys dl div, .rx-inspector-keys dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rx-inspector-keys h3 { font-weight: 600; color: var(--pq-text); margin-bottom: 14px; }
+.rx-inspector-keys dl div { justify-content: space-between; padding-block: 9px; border-top: 1px solid var(--pq-border-subtle); }
+.rx-inspector-keys dd { gap: 4px; flex-shrink: 0; }
+.rx-inspector-keys kbd {
+  border-radius: 4px;
+  border: 1px solid var(--pq-border);
+  background: var(--pq-surface-2);
+  padding: 2px 6px;
+  font: inherit;
+  font-size: .94em;
+  line-height: 1.45;
+}
+
+/* Let the default table move metadata below the title when there is no
+   space. A user-defined grid or an explicitly scrollable table stays intact. */
+@container pq-paper-list (max-width: 37rem) {
+  [data-reflow] [data-col-header-row] {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding-inline: 5px;
+  }
+  [data-reflow] [data-col-key] { flex: none; padding-inline: 8px; height: 2rem; }
+  [data-reflow] [data-col-key] .cursor-col-resize, [data-reflow] [data-col-key="tags"] { display: none; }
+  [data-reflow] .pq-reading-list-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px .9rem;
+    padding: .55rem 14px .6rem 2.125rem;
+  }
+  [data-reflow] .pq-reading-list-row > :first-child {
+    flex: 0 0 calc(100% + 2.125rem);
+    margin-left: -2.125rem;
+  }
+  [data-reflow] [data-cell] { padding: 0; max-width: 100%; font-size: .77rem; }
+  [data-reflow] [data-cell="authors"] { max-width: min(100%, 18em); }
+  [data-reflow] [data-cell="year"] { order: 1; padding-right: .9rem; }
+  [data-reflow] [data-cell="tags"] { order: 2; }
+  [data-reflow] [data-cell="venue"] > div { flex-direction: row; align-items: center; gap: 6px; }
+  [data-reflow] [data-cell="citations"]::before { content: attr(data-label); margin-right: 4px; }
+  [data-reflow] [data-cell][data-empty="true"] { display: none; }
+  [data-reflow] [data-paper-row-id] { scroll-margin-top: 2.4rem; }
+  .rx-library-search { min-width: 12rem; }
+  .pq-collection-stats { flex-wrap: wrap; }
+}

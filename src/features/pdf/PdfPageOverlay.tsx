@@ -1,4 +1,6 @@
 import { Bookmark } from 'lucide-react';
+import { markSegments } from './selectionLines';
+import { markColor } from './pdfMarkGeometry';
 import type {
   PaperAnnotation,
   PdfHighlightTarget,
@@ -9,6 +11,20 @@ import { cn } from '../../utils/cn';
 import { resolveBBoxBaseSize } from './pdfViewerUtils';
 
 type LocaleText = (zh: string, en: string) => string;
+
+// The small tab beside a highlight is just a handle. Use all of its lines
+// when anchoring the popover, even when an underline was clicked mid-quote.
+function quoteBounds(button: HTMLButtonElement, id: string) {
+  const layer = button.parentElement?.parentElement;
+  const rects = Array.from(layer?.querySelectorAll<HTMLElement>('[data-mark-segment]') ?? [])
+    .filter(item => item.dataset.markSegment === id)
+    .map(item => item.getBoundingClientRect());
+  if (!rects.length) return button.getBoundingClientRect();
+  const left = Math.min(...rects.map(box => box.left));
+  const top = Math.min(...rects.map(box => box.top));
+  return new DOMRect(left, top, Math.max(...rects.map(box => box.right)) - left,
+    Math.max(...rects.map(box => box.bottom)) - top);
+}
 
 interface PdfPageOverlayProps {
   pageIndex: number;
@@ -108,65 +124,43 @@ export function PdfPageOverlay({
 
         if (isUserHighlight || isUserUnderline) {
           const isSelected = selectedAnnotationId === annotation.id;
-          const colorMatch = annotation.blockId.match(/^user-(?:hl|ul):(#[0-9a-f]{6}):/i);
-          const hexColor = colorMatch ? colorMatch[1] : '#eab308';
-          return (
-            <div
-              key={annotation.id}
+          const hexColor = markColor(annotation);
+          const base = resolveBBoxBaseSize(annotation, originalPage);
+          return markSegments(annotation).map((part, i) => (
+            <div key={annotation.id + '-' + i}
+              data-mark-segment={annotation.id}
               className="pointer-events-none absolute"
-              style={annotationStyle}
-            >
-              <div
-                className={cn(
-                  'pointer-events-none h-full w-full',
-                  isUserHighlight ? 'rounded-[var(--pq-radius-sm)]' : 'bg-transparent',
-                )}
-                style={{
-                  backgroundColor: isUserHighlight
-                    ? `color-mix(in srgb, ${hexColor} ${isSelected ? 36 : 24}%, transparent)`
-                    : 'transparent',
-                  borderBottom: isUserUnderline
-                    ? `${isSelected ? 2.5 : 2}px solid ${hexColor}`
-                    : undefined,
+              style={bboxToCssStyle(part, base, renderedPage)}>
+              <div className="pointer-events-none h-full w-full rounded-[2px]"
+                style={isUserHighlight ? {
+                  backgroundColor: `color-mix(in srgb, ${hexColor} ${isSelected ? 36 : 24}%, transparent)`,
+                } : {
+                  borderBottom: `${isSelected ? 2.5 : 2}px solid ${hexColor}`,
                 }}
               />
-              {isUserUnderline ? (
+              {(isUserUnderline || !i) && (
                 <button
                   type="button"
                   data-annotation-ui="true"
-                  onPointerDown={(event) => {
+                  tabIndex={i === 0 ? 0 : -1}
+                  onPointerDown={event => event.stopPropagation()}
+                  onClick={event => {
                     event.stopPropagation();
-                  }}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onAnnotationSelect?.(annotation.id, event.currentTarget.getBoundingClientRect());
-                  }}
-                  title={annotationTitle}
-                  aria-label={l('下划线标记', 'Underline annotation')}
-                  className="pointer-events-auto absolute inset-x-0 -bottom-[4px] h-[8px] cursor-pointer bg-transparent"
-                />
-              ) : (
-                <button
-                  type="button"
-                  data-annotation-ui="true"
-                  onPointerDown={(event) => {
-                    event.stopPropagation();
-                  }}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onAnnotationSelect?.(annotation.id, event.currentTarget.getBoundingClientRect());
+                    onAnnotationSelect?.(annotation.id, quoteBounds(event.currentTarget, annotation.id));
                   }}
                   title={annotationTitle}
-                  aria-label={l('高亮标记', 'Highlight annotation')}
-                  className={cn(
-                    'pointer-events-auto absolute -left-[7px] top-[1px] h-[12px] w-[7px] cursor-pointer rounded-[var(--pq-radius-sm)] transition-opacity',
-                    isSelected ? 'ring-1 ring-[var(--pq-accent)] opacity-100' : 'opacity-75 hover:opacity-100',
-                  )}
-                  style={{ backgroundColor: hexColor }}
+                  aria-label={isUserUnderline ? l('下划线标记', 'Underline annotation') : l('高亮标记', 'Highlight annotation')}
+                  className={isUserUnderline
+                    ? 'pointer-events-auto absolute inset-x-0 -bottom-[4px] h-[8px] cursor-pointer bg-transparent'
+                    : cn(
+                      'pointer-events-auto absolute -left-[7px] top-[1px] h-[12px] w-[7px] cursor-pointer rounded-[var(--pq-radius-sm)] transition-opacity',
+                      isSelected ? 'ring-1 ring-[var(--pq-accent)] opacity-100' : 'opacity-75 hover:opacity-100',
+                    )}
+                  style={isUserUnderline ? undefined : { backgroundColor: hexColor }}
                 />
               )}
             </div>
-          );
+          ));
         }
 
         const isSelected = selectedAnnotationId === annotation.id;
@@ -226,16 +220,13 @@ export function PdfPageOverlay({
         );
       })}
 
-      {activeHighlight && activeHighlight.pageIndex === pageIndex && activeHighlightSource ? (
-        <div
-          className="absolute z-[5] rounded-[var(--pq-radius-sm)] border border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]"
-          style={bboxToCssStyle(
-            activeHighlight.bbox,
-            resolveBBoxBaseSize(activeHighlightSource, originalPage),
-            renderedPage,
-          )}
-        />
-      ) : null}
+      {activeHighlight && activeHighlight.pageIndex === pageIndex && activeHighlightSource &&
+        markSegments(activeHighlight).map((part, i) => (
+          <div key={i}
+            className="pointer-events-none absolute z-[5] rounded-[var(--pq-radius-sm)] border border-[var(--pq-accent)] bg-[var(--pq-accent-soft)]"
+            style={bboxToCssStyle(part, resolveBBoxBaseSize(activeHighlightSource, originalPage), renderedPage)}
+          />
+        ))}
     </div>
   );
 }

@@ -1,6 +1,7 @@
-import { ArrowRightToLine, Columns2, MousePointer2, X, XCircle } from 'lucide-react';
+import { ArrowRightToLine, Columns2, MousePointer2, Undo2, X, XCircle } from 'lucide-react';
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,7 +10,7 @@ import {
 } from 'react';
 import { ContextMenu, type ContextMenuEntry } from '../ContextMenu';
 import { useLocaleText } from '../../i18n/uiLanguage';
-import type { AppTab } from '../../stores/useTabsStore';
+import { useTabsStore, type AppTab } from '../../stores/useTabsStore';
 import TabItem, { type TabDropPosition } from './TabItem';
 
 const TAB_DRAG_MIME = 'application/x-paperquay-tab-id';
@@ -32,9 +33,41 @@ function getDropPosition(event: ReactDragEvent<HTMLDivElement>): TabDropPosition
 function TabBar({ tabs, activeTabId, splitTabId = null, onSelect, onClose, onSplitTab, onReorder }: TabBarProps) {
   const l = useLocaleText();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const hasClosedPaper = useTabsStore(state => state.closedPapers.length > 0);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ tabId: string; position: TabDropPosition } | null>(null);
   const [contextMenu, setContextMenu] = useState<{ tab: AppTab; x: number; y: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    function reveal() {
+      const current = track?.querySelector<HTMLElement>('[data-active-tab="true"]');
+      if (!current || !track || !track.clientWidth) return;
+      const { left, right } = current.getBoundingClientRect();
+      const bounds = track.getBoundingClientRect();
+      if (right > bounds.right) track.scrollLeft += right - bounds.right;
+      else if (left < bounds.left) track.scrollLeft -= bounds.left - left;
+    }
+    reveal();
+    const resize = new ResizeObserver(reveal);
+    resize.observe(track);
+    return () => resize.disconnect();
+  }, [activeTabId, tabs]);
+
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const scroll = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.deltaX || track.scrollWidth <= track.clientWidth) return;
+      const unit = event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? track.clientWidth : 1;
+      track.scrollLeft += event.deltaY * unit;
+      event.preventDefault();
+    };
+    track.addEventListener('wheel', scroll, { passive: false });
+    return () => track.removeEventListener('wheel', scroll);
+  }, []);
 
   useEffect(() => {
     if (!draggingTabId) {
@@ -218,6 +251,13 @@ function TabBar({ tabs, activeTabId, splitTabId = null, onSelect, onClose, onSpl
       ...splitEntry,
       { type: 'separator', id: 'tab-close-separator' },
       {
+        id: 'reopen-reader',
+        label: l('恢复刚关闭的论文', 'Reopen closed paper'),
+        disabled: !hasClosedPaper,
+        icon: <Undo2 className="h-4 w-4" strokeWidth={1.9} />,
+        onSelect: () => useTabsStore.getState().reopenPaper(),
+      },
+      {
         id: 'close-tab',
         label: l('关闭标签', 'Close tab'),
         disabled: !closable,
@@ -250,7 +290,7 @@ function TabBar({ tabs, activeTabId, splitTabId = null, onSelect, onClose, onSpl
         },
       },
     ];
-  }, [activeTabId, contextMenu, l, onClose, onSelect, onSplitTab, splitTabId, tabs]);
+  }, [activeTabId, contextMenu, hasClosedPaper, l, onClose, onSelect, onSplitTab, splitTabId, tabs]);
 
   return (
     <div
@@ -258,6 +298,8 @@ function TabBar({ tabs, activeTabId, splitTabId = null, onSelect, onClose, onSpl
       className="flex h-full min-w-0 flex-1 items-center px-1.5"
     >
       <div
+        ref={trackRef}
+        data-tab-track
         className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onDragOver={handleBarDragOver}
       >

@@ -11,6 +11,7 @@ import {
   Moon,
   MousePointer2,
   PenTool,
+  Pin,
   ScanLine,
   Search,
   Sun,
@@ -47,8 +48,9 @@ interface ToolbarTool {
 }
 
 interface PdfViewerToolbarProps {
+  readingLight?: ReactNode;
   onToggleCrop?: () => void;
-  cropRequested?: boolean;
+  cropRequested?: import('../../types/reader').PdfCropTarget;
   activeColorTool: PdfAnnotationColorTool;
   annotationColors: PdfAnnotationToolColors;
   canShowReadingHeatmapBar: boolean;
@@ -87,7 +89,7 @@ interface PdfViewerToolbarProps {
   zoomLabel: string;
 }
 
-function PdfZoomControl({
+export function PdfZoomControl({
   zoomLabel,
   scaleMode,
   onSetZoomValue,
@@ -111,21 +113,24 @@ function PdfZoomControl({
       return;
     }
 
-    const menuWidth = 136;
-    const estimatedHeight = 276;
+    if (rect.width === 0 || rect.height === 0) {
+      setOpen(false);
+      return;
+    }
+
     const margin = 8;
     const gap = 6;
-    const left = Math.min(
-      Math.max(margin, rect.right - menuWidth),
-      Math.max(margin, window.innerWidth - menuWidth - margin),
-    );
-    const belowTop = rect.bottom + gap;
-    const top =
-      belowTop + estimatedHeight <= window.innerHeight - margin
-        ? belowTop
-        : Math.max(margin, rect.top - estimatedHeight - gap);
-
-    setMenuStyle({ left, top });
+    const below = window.innerHeight - rect.bottom - gap - margin;
+    const above = rect.top - gap - margin;
+    const aboveButton = above > below;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const width = Math.min(window.innerWidth - 2 * margin, Math.max(136, rem * 9));
+    setMenuStyle({
+      width,
+      left: Math.max(margin, Math.min(window.innerWidth - width - margin, rect.right - width)),
+      maxHeight: Math.max(above, below),
+      ...(aboveButton ? { bottom: window.innerHeight - rect.top + gap } : { top: rect.bottom + gap }),
+    });
   }, []);
 
   useEffect(() => {
@@ -153,27 +158,31 @@ function PdfZoomControl({
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing && !document.querySelector('dialog[open]')) {
+        event.preventDefault();
+        event.stopPropagation();
         setOpen(false);
+        buttonRef.current?.focus({ preventScroll: true });
       }
     };
 
     window.addEventListener('resize', updateMenuPosition);
     window.addEventListener('scroll', updateMenuPosition, true);
     window.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener('resize', updateMenuPosition);
       window.removeEventListener('scroll', updateMenuPosition, true);
       window.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [open, updateMenuPosition, zoomLabel]);
 
   const applyZoom = (value: string) => {
     onSetZoomValue?.(value);
     setOpen(false);
+    buttonRef.current?.focus({ preventScroll: true });
   };
 
   if (!onSetZoomValue) {
@@ -199,7 +208,10 @@ function PdfZoomControl({
     <div
       ref={menuRef}
       style={menuStyle}
-      className="pq-popover-in fixed z-[10000] w-[136px] rounded-[var(--pq-radius-md)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-1.5 shadow-[var(--pq-shadow-dialog)]"
+      data-pdf-zoom-menu
+      role="group"
+      aria-label={l('调整 PDF 缩放比例', 'Adjust PDF zoom')}
+      className="pq-popover-in fixed z-[10000] overflow-y-auto overscroll-contain rounded-[var(--pq-radius-md)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-1.5 shadow-[var(--pq-shadow-dialog)]"
     >
       <form
         onSubmit={(event) => {
@@ -217,6 +229,7 @@ function PdfZoomControl({
           value={draft}
           onChange={(event) => setDraft(event.target.value.replace(/[^\d]/g, '').slice(0, 3))}
           placeholder="25-400"
+          aria-label={l('自定义缩放百分比', 'Custom zoom percentage')}
           className="w-full min-w-0 bg-transparent text-pq-sm tabular-nums text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
         />
         <span className="shrink-0 text-pq-xs text-[var(--pq-text-faint)]">%</span>
@@ -233,6 +246,8 @@ function PdfZoomControl({
             <button
               key={preset.value}
               type="button"
+              data-zoom={preset.value}
+              aria-pressed={active}
               onClick={() => applyZoom(preset.value)}
               className={cn(
                 'flex h-7 w-full items-center justify-between rounded-[var(--pq-radius-sm)] bg-transparent px-2 text-left text-pq-sm tabular-nums transition-colors hover:bg-[var(--pq-hover)]',
@@ -265,7 +280,78 @@ function PdfZoomControl({
   );
 }
 
+export function PdfPageControl({
+  currentPage, pageCount, onScrollToPage, l,
+}: Pick<PdfViewerToolbarProps, 'currentPage' | 'pageCount' | 'onScrollToPage' | 'l'>) {
+  return (
+    <div className="inline-flex items-center gap-0.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0.5">
+      <button
+        type="button"
+        onClick={() => onScrollToPage(Math.max(0, currentPage - 2))}
+        disabled={!pageCount || currentPage <= 1}
+        className="pq-icon-button h-6 w-6 disabled:opacity-40"
+        title={l('上一页', 'Previous page')}
+        aria-label={l('上一页', 'Previous page')}
+      >
+        <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.9} />
+      </button>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!pageCount) return;
+          const input = event.currentTarget.elements.namedItem('pqPageJump') as HTMLInputElement | null;
+          const parsed = Number(input?.value ?? '');
+          if (Number.isFinite(parsed) && parsed >= 1) {
+            const clamped = Math.min(Math.max(pageCount, 1), Math.max(1, Math.round(parsed)));
+            onScrollToPage(clamped - 1);
+            if (input) input.value = String(clamped);
+          } else if (input) {
+            input.value = String(currentPage);
+          }
+          input?.blur();
+        }}
+        className="inline-flex items-center gap-1 px-1 text-pq-sm tabular-nums text-[var(--pq-text-muted)]"
+      >
+        <input
+          key={currentPage}
+          name="pqPageJump"
+          disabled={!pageCount}
+          type="text"
+          inputMode="numeric"
+          defaultValue={String(currentPage)}
+          aria-label={l('跳转页码', 'Jump to page')}
+          title={l('输入页码后按回车跳转', 'Type page number and press Enter')}
+          onFocus={(event) => event.currentTarget.select()}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.currentTarget.value = String(currentPage);
+              event.currentTarget.blur();
+            }
+          }}
+          onBlur={(event) => {
+            event.currentTarget.value = String(currentPage);
+          }}
+          className="h-6 w-9 rounded-[var(--pq-radius-sm)] bg-transparent text-center text-pq-sm font-medium text-[var(--pq-text)] outline-none focus:bg-[var(--pq-surface-2)] focus:ring-1 focus:ring-[var(--pq-accent)]"
+        />
+        <span className="select-none text-[var(--pq-text-faint)]">/ {pageCount || '–'}</span>
+      </form>
+      <button
+        type="button"
+        onClick={() => onScrollToPage(Math.min(Math.max(pageCount - 1, 0), currentPage))}
+        disabled={currentPage >= Math.max(pageCount, 1)}
+        className="pq-icon-button h-6 w-6 disabled:opacity-40"
+        title={l('下一页', 'Next page')}
+        aria-label={l('下一页', 'Next page')}
+      >
+        <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.9} />
+      </button>
+    </div>
+  );
+}
+
 export function PdfViewerToolbar({
+  readingLight,
   onToggleCrop,
   cropRequested,
   activeColorTool,
@@ -395,7 +481,7 @@ export function PdfViewerToolbar({
     <div
       className={cn(
         'grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
-        hideToolbar ? 'pointer-events-none grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100',
+        hideToolbar ? 'invisible pointer-events-none grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100',
       )}
       aria-hidden={hideToolbar}
     >
@@ -449,13 +535,14 @@ export function PdfViewerToolbar({
               type="button"
               onClick={onToggleCrop}
               disabled={loading || saving}
-              title={l('框选图表问 Buddy (Alt + 拖动)', 'Ask about a PDF region (Alt + drag)')}
-              aria-label={l('框选问 Buddy', 'Ask about a PDF region')}
+              title={cropRequested === 'pin' ? l('取消对照框选', 'Cancel pinning') + ' (Esc)' :
+                l('框选提问 (Alt + 拖动) 或钉在旁边 (Alt+P)', 'Ask Buddy (Alt + drag) or pin for comparison (Alt+P)')}
+              aria-label={cropRequested === 'pin' ? l('取消对照框选', 'Cancel pinning') : l('框选问 Buddy', 'Ask about a PDF region')}
               aria-pressed={Boolean(cropRequested)}
               className="pq-icon-button pq-crop-trigger h-7 gap-1.5 px-2 text-pq-sm"
             >
-              <ScanLine size={16} strokeWidth={1.8} />
-              <span>{l('框选提问', 'Ask Buddy')}</span>
+              {cropRequested === 'pin' ? <Pin size={16} strokeWidth={1.8} /> : <ScanLine size={16} strokeWidth={1.8} />}
+              <span>{cropRequested === 'pin' ? l('对照窗', 'Pin crop') : l('框选提问', 'Ask Buddy')}</span>
             </button>
           )}
         </div>
@@ -479,67 +566,8 @@ export function PdfViewerToolbar({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex items-center gap-0.5 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-0.5">
-            <button
-              type="button"
-              onClick={() => onScrollToPage(Math.max(0, currentPage - 2))}
-              disabled={currentPage <= 1}
-              className="pq-icon-button h-6 w-6 disabled:opacity-40"
-              title={l('上一页', 'Previous page')}
-              aria-label={l('上一页', 'Previous page')}
-            >
-              <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.9} />
-            </button>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                const input = event.currentTarget.elements.namedItem('pqPageJump') as HTMLInputElement | null;
-                const parsed = Number(input?.value ?? '');
-                if (Number.isFinite(parsed) && parsed >= 1) {
-                  const clamped = Math.min(Math.max(pageCount, 1), Math.max(1, Math.round(parsed)));
-                  onScrollToPage(clamped - 1);
-                  if (input) input.value = String(clamped);
-                } else if (input) {
-                  input.value = String(currentPage);
-                }
-                input?.blur();
-              }}
-              className="inline-flex items-center gap-1 px-1 text-pq-sm tabular-nums text-[var(--pq-text-muted)]"
-            >
-              <input
-                key={currentPage}
-                name="pqPageJump"
-                type="text"
-                inputMode="numeric"
-                defaultValue={String(currentPage)}
-                aria-label={l('跳转页码', 'Jump to page')}
-                title={l('输入页码后按回车跳转', 'Type page number and press Enter')}
-                onFocus={(event) => event.currentTarget.select()}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
-                    event.currentTarget.value = String(currentPage);
-                    event.currentTarget.blur();
-                  }
-                }}
-                onBlur={(event) => {
-                  event.currentTarget.value = String(currentPage);
-                }}
-                className="h-6 w-9 rounded-[var(--pq-radius-sm)] bg-transparent text-center text-pq-sm font-medium text-[var(--pq-text)] outline-none focus:bg-[var(--pq-surface-2)] focus:ring-1 focus:ring-[var(--pq-accent)]"
-              />
-              <span className="select-none text-[var(--pq-text-faint)]">/ {Math.max(pageCount, 1)}</span>
-            </form>
-            <button
-              type="button"
-              onClick={() => onScrollToPage(Math.min(Math.max(pageCount - 1, 0), currentPage))}
-              disabled={currentPage >= Math.max(pageCount, 1)}
-              className="pq-icon-button h-6 w-6 disabled:opacity-40"
-              title={l('下一页', 'Next page')}
-              aria-label={l('下一页', 'Next page')}
-            >
-              <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.9} />
-            </button>
-          </div>
+        <div className="pq-page-tools flex flex-wrap items-center gap-1.5">
+          <PdfPageControl currentPage={currentPage} pageCount={pageCount} onScrollToPage={onScrollToPage} l={l} />
           <div className="inline-flex items-center gap-0.5">
             <button
               type="button"
@@ -566,6 +594,7 @@ export function PdfViewerToolbar({
               <ZoomIn className="h-3.5 w-3.5" strokeWidth={1.8} />
             </button>
           </div>
+          {readingLight}
           {onOpenFind ? (
             <button
               type="button"
@@ -642,6 +671,7 @@ export function PdfViewerToolbar({
           </button>}
           <button
             type="button"
+            data-export-pdf
             onClick={() => void onSave()}
             disabled={saving || loading}
             className="pq-button h-7 gap-1.5 px-2.5 text-pq-sm disabled:opacity-55"

@@ -6,6 +6,7 @@ import {
   Highlighter,
   ListTree,
   MapPin,
+  MessageSquarePlus,
   PanelRightClose,
   Plus,
   Quote,
@@ -16,6 +17,7 @@ import type { Note, NoteAnchor, NoteAnchorInsertRequest, UpdateNoteRequest } fro
 import type { LiteraturePaper } from '../../types/library';
 import type { SelectedExcerpt } from '../../types/reader';
 import { cn } from '../../utils/cn';
+import { useLocaleText } from '../../i18n/uiLanguage';
 import { NoteEditor } from './NoteEditor';
 import {
   copyTextToClipboard,
@@ -49,6 +51,7 @@ interface NotesSidebarProps {
   noteEditorSourceId?: string;
   onExternalUpdateApply?: (note: Note) => void;
   onAddSelectionToNote: () => void;
+  onPickHighlights?: () => void;
   annotationCount?: number;
   onExportAnnotationsToNote?: () => void;
   onCreateStandaloneNote: () => void;
@@ -121,6 +124,7 @@ export function NotesSidebar({
   noteEditorSourceId,
   onExternalUpdateApply,
   onAddSelectionToNote,
+  onPickHighlights,
   annotationCount = 0,
   onExportAnnotationsToNote,
   onCreateStandaloneNote,
@@ -131,6 +135,7 @@ export function NotesSidebar({
   onPaperClick,
   onCollapse,
 }: NotesSidebarProps) {
+  const l = useLocaleText();
   const [filter, setFilter] = useState<NotesFilterKey>('all');
   const [search, setSearch] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -340,6 +345,13 @@ export function NotesSidebar({
         </button>
 
         <div className="flex items-center gap-1">
+          {onPickHighlights && (
+            <button type="button" onClick={onPickHighlights} className="pq-icon-button h-7 w-7"
+              data-pick-highlights aria-haspopup="dialog" title={l('挑选高亮', 'Pick highlights')}
+              aria-label={l('挑选高亮', 'Pick highlights')}>
+              <MessageSquarePlus size={15} />
+            </button>
+          )}
           {onExportAnnotationsToNote && annotationCount > 0 ? (
             <button
               type="button"

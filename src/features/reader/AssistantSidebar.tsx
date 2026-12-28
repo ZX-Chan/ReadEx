@@ -9,7 +9,7 @@
   Plus,
   Settings2,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, useEffect, useRef, useState } from 'react';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import type {
   Note,
@@ -30,7 +30,7 @@ import type {
   SelectedExcerpt,
 } from '../../types/reader';
 import { cn } from '../../utils/cn';
-import { NotesSidebar } from '../notes/NotesSidebar';
+import { OnFirstUse } from '../../components/OnFirstUse';
 import { ChatPanel, ChatWorkspacePanel } from './assistantSidebarChat';
 import type { QaPassageHoverPayload } from './qaSourceLinkage';
 import {
@@ -38,6 +38,8 @@ import {
   TranslateDrawerContent,
 } from './assistantSidebarDrawers';
 import { SectionCard, SelectionPanel, SummaryPanel } from './assistantSidebarPrimitives';
+
+const NotesSidebar = lazy(() => import('../notes/NotesSidebar').then(m => ({ default: m.NotesSidebar })));
 
 export interface AssistantSidebarCoreProps {
   activePanel: AssistantPanelKey;
@@ -462,31 +464,35 @@ function AssistantSidebar({
             ) : null}
 
             <div className="h-full min-h-0" hidden={activePanel !== 'notes'}>
-              <NotesSidebar
-                notes={notes}
-                activeNoteId={activeNoteId}
-                papers={notePaperCandidates}
-                documentTitle={documentTitle}
-                loading={notesLoading}
-                saving={notesSaving}
-                error={notesError}
-                selectedExcerpt={selectedExcerpt}
-                pendingAnchorInsert={pendingAnchorInsert}
-                onPendingAnchorInsertHandled={onPendingAnchorInsertHandled}
-                noteEditorSourceId={noteEditorSourceId}
-                externalUpdateNote={externalUpdateNote}
-                onExternalUpdateApply={onExternalUpdateApply}
-                onAddSelectionToNote={onAddSelectionToNote}
-                annotationCount={annotationCount}
-                onExportAnnotationsToNote={onExportAnnotationsToNote}
-                onCreateStandaloneNote={onCreateStandaloneNote}
-                onSelectNote={onSelectNote}
-                onUpdateNote={onUpdateNote}
-                onDeleteNote={onDeleteNote}
-                onJumpToNoteAnchor={onJumpToNoteAnchor}
-                onPaperClick={onNotePaperClick}
-                onCollapse={() => onActivePanelChange(null)}
-              />
+              <OnFirstUse active={activePanel === 'notes' || Boolean(pendingAnchorInsert)}
+                fallback={<div role="status" className="p-3 text-pq-sm text-[var(--pq-text-muted)]">{l('正在打开笔记…', 'Opening notes…')}</div>}>
+                <NotesSidebar
+                  notes={notes}
+                  activeNoteId={activeNoteId}
+                  papers={notePaperCandidates}
+                  documentTitle={documentTitle}
+                  loading={notesLoading}
+                  saving={notesSaving}
+                  error={notesError}
+                  selectedExcerpt={selectedExcerpt}
+                  pendingAnchorInsert={pendingAnchorInsert}
+                  onPendingAnchorInsertHandled={onPendingAnchorInsertHandled}
+                  noteEditorSourceId={noteEditorSourceId}
+                  externalUpdateNote={externalUpdateNote}
+                  onExternalUpdateApply={onExternalUpdateApply}
+                  onAddSelectionToNote={onAddSelectionToNote}
+                  onPickHighlights={buddyControls?.pickHighlights}
+                  annotationCount={annotationCount}
+                  onExportAnnotationsToNote={onExportAnnotationsToNote}
+                  onCreateStandaloneNote={onCreateStandaloneNote}
+                  onSelectNote={onSelectNote}
+                  onUpdateNote={onUpdateNote}
+                  onDeleteNote={onDeleteNote}
+                  onJumpToNoteAnchor={onJumpToNoteAnchor}
+                  onPaperClick={onNotePaperClick}
+                  onCollapse={() => onActivePanelChange(null)}
+                />
+              </OnFirstUse>
             </div>
 
           </div>
