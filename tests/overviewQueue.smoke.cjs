@@ -19,7 +19,7 @@ module.exports = function overviewQueue() {
     };
   }
 
-  async function exercise(window, dist) {
+  async function exercise(window, dist, draftTest) {
     const run = (fn, ...args) => window.webContents.executeJavaScript('(' + fn + ')(...' + JSON.stringify(args) + ')', true);
     const until = async (fn, label) => {
       const end = Date.now() + 8000;
@@ -63,8 +63,14 @@ module.exports = function overviewQueue() {
     assert.equal(ids.length, 2);
     for (const id of ids) {
       await open(id);
+      await draftTest.mark(window.webContents, id === ids[0] ? 'This study compares' : 'We measure');
       await library();
     }
+    await open(ids[1]);
+    await require('./readerDividers.smoke.cjs')(window.webContents);
+    await draftTest.exercise(window.webContents);
+    await library();
+    console.log('PASS: assistant and split drag alignment, limits, cancel, blur and right click.');
     assert.equal(calls.length, 0);
     await toggle();
     await until(() => calls.length > 0, 'pending first overview');

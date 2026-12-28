@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ExternalLink, Eye, GitCompare, Loader2, MessageCircleQuestion, Search, Tags, X } from 'lucide-react';
+import { BuddyComparisonPicker } from './BuddyComparisonPicker';
 import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import { lookupLiteratureMetadata } from '../../services/metadata';
@@ -9,9 +10,7 @@ import { cn } from '../../utils/cn';
 import { displayVenueName, lookupVenueRankings } from '../../utils/venueRankings';
 import { VenueBadges } from '../literature/components/VenueBadges';
 import {
-  buildPaperContextAttachment,
   extractPdfReferenceEntry,
-  findRelatedLibraryPapers,
   matchLocalLibraryPaper,
   READER_LENSES,
   type ParsedPdfReference,
@@ -26,7 +25,9 @@ interface ReaderBuddyToolsBarProps {
   readerLens: string;
   onReaderLensChange?: (lens: string) => void;
   onAddAttachment?: (attachment: DocumentChatAttachment) => void;
-  onSubmitPrompt: (prompt: string) => void;
+  onComposePrompt: (prompt: import('./buddyDrafts').DraftPrompt) => void;
+  clips?: import('./highlightClips').HighlightClip[];
+  currentPage?: number;
   onLoadPdfText?: () => Promise<string>;
   onOpenLibraryPaper?: (paperId: string) => void;
   hasPdf: boolean;
@@ -42,7 +43,9 @@ export function ReaderBuddyToolsBar({
   readerLens,
   onReaderLensChange,
   onAddAttachment,
-  onSubmitPrompt,
+  onComposePrompt,
+  clips,
+  currentPage,
   questions,
   onLoadPdfText,
   onOpenLibraryPaper,
@@ -64,6 +67,8 @@ export function ReaderBuddyToolsBar({
   } | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const refInputRef = useRef<HTMLInputElement | null>(null);
+  const lookupVersion = useRef(0);
+  useEffect(() => () => { lookupVersion.current++; }, []);
   const [panelAnchor, setPanelAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   useEffect(() => {
@@ -71,17 +76,6 @@ export function ReaderBuddyToolsBar({
       window.requestAnimationFrame(() => refInputRef.current?.focus());
     }
   }, [openPanel]);
-
-  const relatedPapers = useMemo(() => {
-    if (openPanel !== 'diff') {
-      return [];
-    }
-    return findRelatedLibraryPapers(
-      { workspaceId: documentWorkspaceId, title: documentTitle },
-      libraryPapers,
-      3,
-    );
-  }, [documentTitle, documentWorkspaceId, libraryPapers, openPanel]);
 
   const activeLens = READER_LENSES.find((item) => item.key === readerLens) ?? READER_LENSES[0];
   const lensLabel = locale === 'en-US' ? activeLens.labelEn : activeLens.labelZh;
@@ -92,12 +86,14 @@ export function ReaderBuddyToolsBar({
       return;
     }
 
+    const version = ++lookupVersion.current;
     setRefBusy(true);
     setRefError('');
     setRefResult(null);
 
     try {
       const pdfText = await onLoadPdfText();
+      if (version !== lookupVersion.current) return;
       const parsed = extractPdfReferenceEntry(pdfText, query);
       if (!parsed) {
         setRefError(
@@ -126,6 +122,7 @@ export function ReaderBuddyToolsBar({
         const candidate = await lookupLiteratureMetadata({
           title: parsed.searchTitle, year: parsed.year,
         });
+        if (version !== lookupVersion.current) return;
         const meta = candidate?.reviewReason ? null : candidate;
         setRefResult({
           parsed,
@@ -136,12 +133,12 @@ export function ReaderBuddyToolsBar({
           url: meta?.url || undefined,
         });
       } catch {
-        setRefResult({ parsed, localPaper: null, year: parsed.year });
+        if (version === lookupVersion.current) setRefResult({ parsed, localPaper: null, year: parsed.year });
       }
     } catch (error) {
-      setRefError(error instanceof Error ? error.message : l('解析参考文献失败', 'Failed to parse reference'));
+      if (version === lookupVersion.current) setRefError(error instanceof Error ? error.message : l('解析参考文献失败', 'Failed to parse reference'));
     } finally {
-      setRefBusy(false);
+      if (version === lookupVersion.current) setRefBusy(false);
     }
   };
 
@@ -180,12 +177,12 @@ export function ReaderBuddyToolsBar({
           setPanelAnchor({ x: rect.left, y: rect.top - 6 });
           setOpenPanel((current) => (current === 'diff' ? null : 'diff'));
         }}
-        disabled={libraryPapers.length <= 1}
+        disabled={!hasPdf}
         className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] bg-transparent px-1.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:opacity-40"
         title={l('从本地文库找相关论文对比', 'Compare with related library papers')}
       >
         <GitCompare className="h-3 w-3" strokeWidth={1.8} />
-        <span>{l('对比文库', 'Diff')}</span>
+        <span>{l('对比文库', 'Compare')}</span>
       </button>
 
       <button
@@ -258,82 +255,11 @@ export function ReaderBuddyToolsBar({
       ) : null}
 
       {openPanel === 'diff' ? (
-        <FloatingMenuSurface
-          x={panelAnchor.x}
-          y={panelAnchor.y}
-          placement="up"
-          onClose={() => setOpenPanel(null)}
-          className="pq-popover-in w-[min(320px,calc(100vw-24px))] rounded-[var(--pq-radius-md)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] p-2 shadow-[var(--pq-shadow-dialog)]"
-        >
-          <div className="mb-1.5 flex items-center justify-between px-1">
-            <span className="text-pq-sm font-medium text-[var(--pq-text)]">
-              {l('本地相关文献', 'Related in Library')}
-            </span>
-            <button
-              type="button"
-              onClick={() => setOpenPanel(null)}
-              className="inline-flex h-5 w-5 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </div>
-          {relatedPapers.length === 0 ? (
-            <div className="px-1 py-2 text-pq-sm text-[var(--pq-text-muted)]">
-              {l('暂无主题相近的已入库文献。', 'No similar papers found in library.')}
-            </div>
-          ) : (
-            <div className="space-y-1">
-              {relatedPapers.map(({ paper, score, sharedTerms }) => {
-                const ranks = lookupVenueRankings(paper.publication, paper);
-                return (
-                  <div
-                    key={paper.id}
-                    className="rounded-[var(--pq-radius-sm)] border border-[var(--pq-border-subtle)] bg-[var(--pq-surface-2)] p-2"
-                  >
-                    <div className="line-clamp-2 text-pq-sm font-medium leading-[1.35] text-[var(--pq-text)]">
-                      {paper.title}
-                    </div>
-                    <div className="mt-1 flex items-center gap-1.5 text-pq-xs text-[var(--pq-text-muted)]">
-                      <span>{Math.round(score * 100)}%</span>
-                      <VenueBadges ranks={ranks} compact />
-                      {paper.year ? <span>{paper.year}</span> : null}
-                      {sharedTerms.length > 0 ? (
-                        <span className="truncate opacity-80">{sharedTerms.slice(0, 2).join(' · ')}</span>
-                      ) : null}
-                    </div>
-                    <div className="mt-1.5 flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onAddAttachment?.(buildPaperContextAttachment(paper, locale));
-                          setOpenPanel(null);
-                        }}
-                        className="inline-flex h-6 items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-xs font-medium text-[var(--pq-text)] hover:bg-[var(--pq-hover)]"
-                      >
-                        {l('挂载', 'Attach')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onAddAttachment?.(buildPaperContextAttachment(paper, locale));
-                          setOpenPanel(null);
-                          onSubmitPrompt(
-                            l(
-                              `将当前论文与已挂载的《${paper.title}》做核心差异对比，输出 Markdown 对比表（问题定义 / 方法 / 数据集 / 指标与结果 / 互补与局限）。`,
-                              `Compare the current paper against the attached "${paper.title}" in a Markdown table covering problem, method, datasets, metrics/results, and trade-offs.`,
-                            ),
-                          );
-                        }}
-                        className="inline-flex h-6 items-center rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent)] px-2 text-pq-xs font-medium text-[var(--pq-accent-text)] hover:opacity-90"
-                      >
-                        {l('一键对比', 'Compare')}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+        <FloatingMenuSurface x={panelAnchor.x} y={panelAnchor.y} placement="up" onClose={() => setOpenPanel(null)}
+          className="pq-popover-in w-[min(350px,calc(100vw-24px))] rounded-[var(--pq-radius-md)] border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] shadow-lg">
+          <BuddyComparisonPicker key={documentWorkspaceId} workspaceId={documentWorkspaceId} title={documentTitle}
+            currentPage={currentPage} clips={clips}
+            onClose={() => setOpenPanel(null)} onAttach={onAddAttachment} onCompose={onComposePrompt} />
         </FloatingMenuSurface>
       ) : null}
 
@@ -355,7 +281,13 @@ export function ReaderBuddyToolsBar({
             <input
               ref={refInputRef}
               value={refQuery}
-              onChange={(event) => setRefQuery(event.target.value)}
+              onChange={(event) => {
+                lookupVersion.current++;
+                setRefQuery(event.target.value);
+                setRefBusy(false);
+                setRefError('');
+                setRefResult(null);
+              }}
               placeholder={l('输入 [17] 或标题关键词', 'Enter [17] or keyword')}
               className="h-7 min-w-0 flex-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 text-pq-sm text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
             />
@@ -420,16 +352,16 @@ export function ReaderBuddyToolsBar({
                       ? `[${refResult.parsed.index}]`
                       : refResult.parsed.searchTitle;
                     setOpenPanel(null);
-                    onSubmitPrompt(
-                      l(
+                    onComposePrompt({
+                      attachments: [], scope: 'auto', input: l(
                         `解释本文是如何引用和使用参考文献 ${label}（${refResult.parsed.searchTitle}）的，指出它在文中的位置与作用（附页码）。`,
                         `Explain how this paper cites and uses reference ${label} (${refResult.parsed.searchTitle}), noting the page and role.`,
                       ),
-                    );
+                    });
                   }}
                   className="inline-flex h-6 items-center rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-xs font-medium text-[var(--pq-text)] hover:bg-[var(--pq-hover)]"
                 >
-                  {l('问 Buddy', 'Ask')}
+                  {l('起草提问', 'Draft question')}
                 </button>
               </div>
             </div>

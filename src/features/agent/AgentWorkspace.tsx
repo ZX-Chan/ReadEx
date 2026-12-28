@@ -95,7 +95,7 @@ function createAgentRagCitationJumpRequestId(): string {
   return `agent-rag-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
 }
 
-function AgentWorkspace() {
+function AgentWorkspace({ workspaceActive }: { workspaceActive: boolean }) {
   const locale = useAppLocale();
   const l = useLocaleText();
   const [papers, setPapers] = useState<LiteraturePaper[]>([]);
@@ -198,6 +198,8 @@ function AgentWorkspace() {
     },
   ]);
   const [loading, setLoading] = useState(true);
+  const [libraryError, setLibraryError] = useState('');
+  const libraryRequest = useRef(0);
   const [applyingPlan, setApplyingPlan] = useState(false);
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
   const runningSessionIdsRef = useRef(runningSessionIds);
@@ -270,9 +272,9 @@ function AgentWorkspace() {
   const localizedToolLabel = (tool: LibraryAgentPlan['tool']) =>
     localizedCapabilityTitles[tool] ?? (locale === 'en-US' ? toolFunctionName(tool) : toolLabel(tool));
 
-  const refreshPapers = async () => {
+  const refreshPapers = async (manual = false) => {
+    const request = ++libraryRequest.current;
     setLoading(true);
-    setError('');
 
     try {
       const [nextCategories, nextPapers] = await Promise.all([
@@ -284,28 +286,35 @@ function AgentWorkspace() {
         }),
       ]);
 
+      if (request !== libraryRequest.current) return;
+      setLibraryError('');
       setCategories(nextCategories);
       setPapers(nextPapers);
       // Keep the explicit scope until the user edits it. Removing its last
       // missing ID would silently turn a targeted task into a library-wide one.
-      setStatusMessage(l(`已加载 ${nextPapers.length} 篇文献。`, `Loaded ${nextPapers.length} papers.`));
+      if (manual) setStatusMessage(l(`已加载 ${nextPapers.length} 篇文献。`, `Loaded ${nextPapers.length} papers.`));
     } catch (nextError) {
-      const message = nextError instanceof Error ? nextError.message : l('加载文库失败', 'Failed to load library');
-      setError(message);
-      setStatusMessage(message);
+      if (request !== libraryRequest.current) return;
+      setLibraryError(nextError instanceof Error && nextError.message ? nextError.message : l('加载文库失败', 'Failed to load library'));
     } finally {
-      setLoading(false);
+      if (request === libraryRequest.current) setLoading(false);
     }
   };
 
   useEffect(() => {
+    // Workspaces stay mounted. Refresh local metadata on return, without resetting the draft or selection.
+    if (!workspaceActive) return;
     void refreshPapers();
     const onLibraryChange = (event: Event) => {
-      if ((event as CustomEvent).detail?.source === 'buddy-organize') void refreshPapers();
+      // Applying an agent plan already awaits its own refresh.
+      if ((event as CustomEvent).detail?.source !== 'agent-plan') void refreshPapers();
     };
     window.addEventListener(LIBRARY_DATA_UPDATED_EVENT, onLibraryChange);
-    return () => window.removeEventListener(LIBRARY_DATA_UPDATED_EVENT, onLibraryChange);
-  }, []);
+    return () => {
+      libraryRequest.current += 1;
+      window.removeEventListener(LIBRARY_DATA_UPDATED_EVENT, onLibraryChange);
+    };
+  }, [workspaceActive]);
 
   useEffect(() => {
     let cancelled = false;
@@ -544,7 +553,8 @@ function AgentWorkspace() {
     const paper = papers.find((item) => item.id === paperId);
 
     setSelectedPaperIds((current) => {
-      const next = new Set(current);
+      // Keep missing IDs until the user deliberately chooses replacements.
+      const next = new Set(selectedPapers.length ? current : []);
       const selected = next.has(paperId);
 
       if (selected) {
@@ -733,6 +743,7 @@ function AgentWorkspace() {
       }));
 
   const runAgent = async (rawInstruction: string, inlinePaperIds?: string[]) => {
+    if (loading || libraryError) return;
     const instruction = rawInstruction.trim();
 
     if (!instruction) {
@@ -1142,6 +1153,7 @@ function AgentWorkspace() {
   };
 
   const submitPrompt = (value: string) => {
+    if (loading || libraryError) return;
     const action = parseBuddyAction(value);
     if (!action || (action.kind !== 'organize' && action.kind !== 'enqueue')) {
       void runAgent(value);
@@ -1582,6 +1594,7 @@ function AgentWorkspace() {
       composerValue={composerValue}
       conversationPanelRef={conversationPanelRef}
       error={error}
+      libraryError={libraryError}
       expandedStepKeys={expandedStepKeys}
       expandedToolIds={expandedToolIds}
       filteredPapers={filteredPapers}
@@ -1626,7 +1639,7 @@ function AgentWorkspace() {
       }}
       onPaperSearchQueryChange={setPaperSearchQuery}
       onRefreshPapers={() => {
-        void refreshPapers();
+        void refreshPapers(true);
       }}
       onRemoveAttachment={handleRemoveAgentAttachment}
       onFindPapers={handleFindPapers}

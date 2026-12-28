@@ -453,7 +453,7 @@ export default function LiteraturePaperList({
         [col]: Math.min(max, Math.max(min, Math.round(startLeft + rawDelta))),
       }));
     };
-    trackColumnResize(onMove);
+    trackColumnResize(onMove, undefined, event.pointerId);
   };
 
   const INLINE_ONLY_COLS = useMemo(() => new Set<LibraryColumnKey>(['title', 'ccf', 'overview', 'readStatus']), []);
@@ -1982,8 +1982,8 @@ export default function LiteraturePaperList({
         ) : null}
 
         {error ? (
-          <div className="mt-2 flex items-center gap-2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2.5 py-1 text-pq-sm text-[var(--pq-error)]">
-            <span className="truncate">{error}</span>
+          <div role="alert" className="mt-2 flex items-center gap-2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] px-2.5 py-1 text-pq-sm text-[var(--pq-error)]">
+            <span title={error} className="line-clamp-2 min-w-0 break-words">{error}</span>
           </div>
         ) : null}
       </header>

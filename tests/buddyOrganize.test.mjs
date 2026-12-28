@@ -7,6 +7,18 @@ import { createAppPaths, createLibraryStore } from '../electron/backend/libraryS
 import { createLibraryCommands } from '../electron/backend/libraryCommands.cjs';
 import { parseBuddyAction, prepareEdit, resolveFolder, folderChoices, scopedPlan, organizeSuggestions } from '../src/features/agent/buddyActions.ts';
 
+test('research terms in explicit tags and folder names are literal, not model requests', () => {
+  assert.deepEqual(parseBuddyAction('给这篇论文打标签 可解释性、自动驾驶、并行计算，归到 研究/自动驾驶'), {
+    kind: 'organize', tags: ['可解释性', '自动驾驶', '并行计算'], folder: '研究/自动驾驶',
+  });
+  assert.deepEqual(parseBuddyAction('标签：并发控制、自动化测试').tags, ['并发控制', '自动化测试']);
+  assert.equal(parseBuddyAction('归到 系统/并行计算').folder, '系统/并行计算');
+  assert.deepEqual(parseBuddyAction('加上「可解释性」标签').tags, ['可解释性']);
+  for (const request of ['打标签并解释', '打标签 RAG 并推荐论文', '打标签 RAG 并且收藏', '打标签 自动生成', '归到自动选择的分类', '打标签 自动驾驶合适吗', '打标签并总结贡献', '打标签 解释一下这篇文章']) {
+    assert.equal(parseBuddyAction(request), null, request);
+  }
+});
+
 test('explicit local commands keep literal terms, while questions and model requests stay in chat', () => {
   assert.deepEqual(parseBuddyAction('请给这篇论文打标签 RAG、复现, rag，归到 检索/重排'), {
     kind: 'organize', tags: ['RAG', '复现'], folder: '检索/重排',

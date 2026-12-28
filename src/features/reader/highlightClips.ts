@@ -1,4 +1,5 @@
 import type { DocumentChatAttachment, PaperAnnotation } from '../../types/reader';
+import type { DraftPrompt } from './buddyDrafts';
 import { markColor } from '../pdf/pdfMarkGeometry.ts';
 import { estimateTextTokens } from './buddyIndex.ts';
 
@@ -86,6 +87,30 @@ export function clipAttachment(clip: HighlightClip, english: boolean): DocumentC
     name: label, kind: 'quote', mimeType: 'text/plain', size: clip.text.length,
     textContent: clip.text, pdfLocation: clip.location,
     summary: short.length <= 72 ? short : short.slice(0, 72).replace(/[\ud800-\udbff]$/, '') + '…',
+  };
+}
+
+/** The other paper's page number is a label, never a jump target in the active PDF. */
+export function buildHighlightComparison(
+  titleA: string, a: HighlightClip, titleB: string, b: HighlightClip, english: boolean,
+): DraftPrompt {
+  const excerpt = (letter: 'A' | 'B', title: string, clip: HighlightClip): DocumentChatAttachment => {
+    const partial = clip.partial ? english ? ' · partial excerpt' : ' · 节选' : '';
+    const label = letter + ' · p.' + clip.page;
+    const textContent = label + ' · ' + title + partial + '\n' + clip.text;
+    return {
+      id: 'compare-' + letter + '-' + clip.id,
+      kind: letter === 'A' ? 'quote' : 'paper',
+      name: label, mimeType: 'text/plain', summary: title, textContent, size: textContent.length,
+      ...(letter === 'A' ? { pdfLocation: clip.location } : {}),
+    };
+  };
+  return {
+    scope: 'attachments',
+    input: english
+      ? 'Compare the two highlighted passages. What do they agree on, and which assumptions or experimental conditions differ? Refer to A and B by letter and page. Only A belongs to the open PDF. Identify what the excerpts cannot establish.'
+      : '只对照这两段原文，找出共同结论，再检查前提和实验条件有哪些不同。用 A、B 和各自页码标明依据，只有 A 属于当前 PDF。证据不够时请指出还缺什么。',
+    attachments: [excerpt('A', titleA, a), excerpt('B', titleB, b)],
   };
 }
 

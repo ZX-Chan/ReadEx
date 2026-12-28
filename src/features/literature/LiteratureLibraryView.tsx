@@ -527,6 +527,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     return () => window.clearTimeout(timer);
   }, [statusMessage]);
   const [error, setError] = useState('');
+  const [refreshFailure, setRefreshFailure] = useState('');
   const [importDrafts, setImportDrafts] = useState<ImportDraftItem[]>([]);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [dropActive, setDropActive] = useState(false);
@@ -609,10 +610,12 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
   const [detailsPanelOpen, setDetailsPanelOpen] = useState(true);
   const showInlineCategorySidebar = canShowInlineSidebar && sidebarPanelOpen;
   const categorySidebarResizeStartRef = useRef({
+    pointerId: 0,
     clientX: 0,
     width: CATEGORY_SIDEBAR_DEFAULT_WIDTH,
   });
   const detailsPanelResizeStartRef = useRef({
+    pointerId: 0,
     clientX: 0,
     width: DETAILS_PANEL_DEFAULT_WIDTH,
   });
@@ -757,7 +760,9 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     [demoLibrary, paperSort.sortBy, paperSort.sortDirection, resolveDemoPapers, searchQuery, searchKey, identifierMode, selectedCategoryId, selectedTagId],
   );
 
+  const catalogRevision = useRef(0);
   const refreshAll = useCallback(async () => {
+    const revision = ++catalogRevision.current;
     if (demoLibrary) {
       const nextPapers = resolveDemoPapers();
 
@@ -781,12 +786,30 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       }),
     ]);
 
+    if (revision !== catalogRevision.current) return allPapers;
+    setRefreshFailure('');
     setCategories(nextCategories);
     setTags(nextTags);
     setSelectedTagId((current) => nextTags.some((tag) => tag.id === current) ? current : null);
     void refreshMineruStatusesForPapers(allPapers);
     return allPapers;
   }, [demoLibrary, refreshMineruStatusesForPapers, refreshPapers, resolveDemoPapers]);
+
+  // Notifications and the refresh button have no caller to handle a rejected IPC read.
+  // Preserve the last list and keep the warning until a full refresh succeeds.
+  const refreshLibraryView = async (checkVenues = false) => {
+    const pending = refreshAll();
+    const revision = catalogRevision.current;
+    try {
+      await pending;
+    } catch {
+      if (revision === catalogRevision.current) {
+        setRefreshFailure(l('文库刷新失败，显示的内容可能已过期。请点「刷新」重试。', 'Library refresh failed. The list may be out of date. Click Refresh to retry.'));
+      }
+      return;
+    }
+    if (checkVenues && !demoMode && revision === catalogRevision.current) void handleResolveVenues();
+  };
 
   const hydrateImportDraftsFromLocalPdf = useCallback(
     async (drafts: ImportDraftItem[]) => {
@@ -1063,7 +1086,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       setDetailsPanelResizing(false);
     };
 
-    return trackColumnResize(handlePointerMove, handlePointerUp);
+    return trackColumnResize(handlePointerMove, handlePointerUp, detailsPanelResizeStartRef.current.pointerId);
   }, [detailsPanelResizing]);
 
   useEffect(() => {
@@ -1081,7 +1104,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       setCategorySidebarResizing(false);
     };
 
-    return trackColumnResize(handlePointerMove, handlePointerUp);
+    return trackColumnResize(handlePointerMove, handlePointerUp, categorySidebarResizeStartRef.current.pointerId);
   }, [categorySidebarResizing]);
 
   const handleStartCategorySidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1092,6 +1115,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     } catch {
     }
     categorySidebarResizeStartRef.current = {
+      pointerId: event.pointerId,
       clientX: event.clientX,
       width: effectiveCategoryWidth,
     };
@@ -1106,6 +1130,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     } catch {
     }
     detailsPanelResizeStartRef.current = {
+      pointerId: event.pointerId,
       clientX: event.clientX,
       width: effectiveDetailsWidth,
     };
@@ -1659,7 +1684,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     };
 
     const handleLibraryDataUpdated = () => {
-      void refreshAll();
+      void refreshLibraryView();
     };
 
     window.addEventListener(LIBRARY_SETTINGS_UPDATED_EVENT, handleLibrarySettingsUpdated);
@@ -3181,7 +3206,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
             titleDisplayMode={titleDisplayMode}
             sortBy={paperSort.sortBy}
             sortDirection={paperSort.sortDirection}
-            error={error}
+            error={error || refreshFailure}
             onSearchQueryChange={value => { setMentionQuery(''); setSearchQuery(value); }}
             onHeySubmit={(query) => {
               setHeyModalState({ open: true, query });
@@ -3210,13 +3235,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
                     setQuickAddSeed(parseQuickAddIdentifier(searchQuery) ? searchQuery.trim() : '');
                   }
             }
-            onRefresh={() => {
-              void refreshAll().then(() => {
-                if (!demoMode) {
-                  void handleResolveVenues();
-                }
-              });
-            }}
+            onRefresh={() => void refreshLibraryView(true)}
             onSelectPaper={(paperId) => {
               setSelectedPaperId(paperId);
               if (!showInlineDetailsPanel && !isCompactLayout) {

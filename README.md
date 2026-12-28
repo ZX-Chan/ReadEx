@@ -36,11 +36,21 @@ Suppose a paper claims that a position prior improves retrieval. You want to see
 
 Detection depends on the PDF text layer. Scans, columns and tables split across pages can confuse it. Check the preview, select the exact text or attach a crop. **A figure number includes text only. You decide when to send an image.**
 
+## Compare two papers without losing your place
+
+In the reader, open **Compare**. Search your library by title, author, year, tag or DOI. **Attach** adds the other paper’s metadata and available abstract or overview excerpts to the current draft. **Draft comparison** prepares an editable question. If you already have a draft or conversation, it stays in its own chat.
+
+For a closer comparison, highlight a passage in each paper. Choose **Compare → Highlights → Pick passages** to read them together with page numbers. **Draft question** selects **Attachments only**. The model receives the two excerpts and their sources when you send, with no surrounding PDF text or chat history.
+
+Open **History → Drafts** to search unsent questions and attachment names. If a send fails while you’re writing the next question, **Swap drafts** keeps both questions and their files separate. Drafts stay in memory until the paper tab closes.
+
 ## Organize while you read
 
 Open a paper from your library and click **Organize** above Buddy’s input. You can also type `tag: RAG, reproduce` or `file under: Retrieval/Reranking`. When the local action hint appears, press Enter to review the tags and full folder path. New folders are marked in the preview. Applying keeps existing tags and folders. **Undo** is available until you close the result.
 
 For a batch, open **Buddy → Papers**, select the papers and choose **Organize**. To ask for suggestions, try the topic folder or tag example below the input. Use the pencil to edit individual proposals or uncheck papers to leave them unchanged.
+
+Switch back to Buddy after editing your library and you’ll see the latest titles, tags and folders. Your draft and selection stay in place. If a selected paper is missing, review the selection before sending. This check runs locally.
 
 In a PDF, try `go to page 3`, `reminder: Check the baseline in Table 2` or `read later`. These commands run locally. Ordinary questions still go to your model.
 

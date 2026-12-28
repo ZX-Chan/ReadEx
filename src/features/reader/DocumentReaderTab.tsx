@@ -56,6 +56,7 @@ import {
 import { useRecall } from '../desk/useRecall';
 import type { DiscussionLink } from '../literature/readingResume';
 import { useBuddyDraft } from './useBuddyDraft';
+import { scopeAfterSend, type DraftPrompt } from './buddyDrafts';
 import { readerPrompt } from './buddyPrompts';
 import type { ReadingPosition } from './buddyContext';
 import { excerptAttachedPdf } from './buddyIndex';
@@ -397,6 +398,7 @@ function DocumentReaderTab({
   const [selectedQaSessionId, setSelectedQaSessionId] = useState(() => qaSessions[0].id);
   const {
     qaInput, setQaInput, qaAttachments, setQaAttachments, qaError, setQaError, discardDraft,
+    drafts, swapSaved, seedDraft, restoreFailed,
     scope, setScope, sections: chosenSections, setSections, loadingAttachments, setLoadingAttachments,
   } = useBuddyDraft(selectedQaSessionId);
   const [selectedQaPresetId, setSelectedQaPresetId] = useState(settings.qaActivePresetId);
@@ -1812,9 +1814,24 @@ function DocumentReaderTab({
   });
 
   const questions = useReadingQuestions(currentDocument.workspaceId, isActive, buddyIndex, controls.viewport);
+  // A comparison or a reference question is a draft, never a send. Start clean
+  // if a chat already contains materials or an unrelated conversation.
+  const composePrompt = useCallback((prompt: DraftPrompt) => {
+    const canReuse = activeQaSession && !activeQaSession.messages.length && !selectedQaSessionLoading &&
+      !qaInput && !qaAttachments.length && !loadingAttachments && !capturingScreenshot && !controls.pinned &&
+      scope === 'auto' && !drafts.get(activeQaSession.id)?.saved.length;
+    const session = canReuse ? activeQaSession : createQaSession(localeRef.current);
+    if (!canReuse) {
+      setQaSessions(current => [...current, session]);
+      setSelectedQaSessionId(session.id);
+    }
+    seedDraft(session.id, prompt);
+  }, [activeQaSession, selectedQaSessionLoading, qaInput, qaAttachments.length, loadingAttachments,
+    capturingScreenshot, controls.pinned, scope, drafts, seedDraft]);
   const buddyControls = useMemo(() => ({
     ...controls, questions: questions.controls, pickHighlights: clips.length ? openPicker : undefined,
-  }), [controls, questions.controls, clips.length, openPicker]);
+    clips, drafts, swapSaved, composePrompt,
+  }), [controls, questions.controls, clips, openPicker, drafts, swapSaved, composePrompt]);
 
   const handleReadingPosition = useCallback((position: ReadingPosition) => {
     currentPdfPageRef.current = position.page;
@@ -3805,7 +3822,7 @@ function DocumentReaderTab({
       if (options.clearComposer) {
         setQaInput('');
         setQaAttachments([]);
-        if (scope === 'full' || scope === 'attachments' || scope === 'sections') setScope('auto');
+        setScope(scopeAfterSend(scope));
       }
       setQaRunningSessionIds((current) =>
         current.includes(currentSession.id) ? current : [...current, currentSession.id],
@@ -3928,9 +3945,9 @@ function DocumentReaderTab({
         if (!streamedAnswer.trim() && sessionStillActive) {
           setQaSessions((current) => updateQaSession(current, options.previousSession));
           if (options.clearComposer) {
-            setQaInput(current => current || lastUserMsg.content);
-            if (scope === 'attachments' || scope === 'sections') setScope(current => current === 'auto' ? scope : current);
-            setQaAttachments(current => appendUniqueChatAttachments(current, options.previousAttachments ?? []));
+            restoreFailed(currentSession.id, {
+              input: lastUserMsg.content, attachments: options.previousAttachments ?? [], scope, sections: chosenSections,
+            });
           }
         }
 
@@ -3955,6 +3972,8 @@ function DocumentReaderTab({
       readerLens,
       scope,
       setScope,
+      chosenSections,
+      restoreFailed,
       prepareBuddy,
       setQaInput,
       setQaAttachments,

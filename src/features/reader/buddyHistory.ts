@@ -1,9 +1,12 @@
 import type { BuddyReadingContext, DocumentChatMessage, DocumentChatSession } from '../../types/reader';
+import type { Draft } from './buddyDrafts';
 import { isSectionSelection } from './buddySections.ts';
 
 interface ChatMatch {
   session: DocumentChatSession;
   messageId?: string;
+  draft?: boolean;
+  savedIndex?: number;
   page?: number;
   snippet?: string;
 }
@@ -57,18 +60,42 @@ function messagePages(message: DocumentChatMessage): number[] {
 }
 
 /** Search visible text and quoted sources locally. Never search hidden reasoning. */
-export function searchBuddyChats(sessions: DocumentChatSession[], query: string): ChatMatch[] {
+export function searchBuddyChats(
+  sessions: DocumentChatSession[], query: string, drafts?: ReadonlyMap<string, Draft>, draftsOnly = false,
+): ChatMatch[] {
   const pageMatch = query.trim().match(/^(?:第\s*(\d+)\s*页|(?:p\.?|page)\s*(\d+)\b)\s*/i);
   const page = pageMatch ? Number(pageMatch[1] || pageMatch[2]) : undefined;
   const term = query.trim().slice(pageMatch?.[0].length ?? 0).trim().toLowerCase();
   const matches: ChatMatch[] = [];
   for (const session of sessions) {
+    const draft = drafts?.get(session.id);
+    let matched = false;
+    if (draft) {
+      const entries = [draft, ...draft.saved];
+      for (const [i, entry] of entries.entries()) {
+        const files = entry.attachments;
+        if (!entry.input.trim() && !files.length) continue;
+        const pages = files.map(file => file.pdfLocation?.pageNumber).filter(Boolean);
+        if (entry.scope === 'sections') pages.push(...entry.sections.map(section => section.startPage));
+        if (page && !pages.includes(page)) continue;
+        // Only names, visible draft text and page references. Do not search file payloads.
+        const content = [entry.input, ...files.map(file => file.name)].join(' ').replace(/\s+/g, ' ').trim();
+        const offset = content.toLowerCase().indexOf(term);
+        if (offset < 0) continue;
+        const start = Math.max(0, offset - 16);
+        matches.push({ session, draft: true, savedIndex: i ? i - 1 : undefined, page: page || pages[0],
+          snippet: (start ? '…' : '') + content.slice(start, start + 85) });
+        matched = true;
+        if (!draftsOnly && !term && !page) break;
+      }
+    }
+    if (draftsOnly) continue;
     if (!term && !page) {
+      if (matched) continue;
       const last = session.messages[session.messages.length - 1];
       matches.push({ session, page: last?.qaContext?.reading?.page });
       continue;
     }
-    let matched = false;
     for (let i = session.messages.length - 1; i >= 0; i--) {
       const message = session.messages[i];
       const pages = messagePages(message);

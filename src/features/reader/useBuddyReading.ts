@@ -5,6 +5,10 @@ import type { PaperReference } from '../pdf/pdfReferenceIndex';
 import { planBuddyTurn, type BuddyPlan, type ReadingPosition } from './buddyContext';
 
 export interface BuddyControls {
+  drafts?: ReadonlyMap<string, import('./buddyDrafts').Draft>;
+  swapSaved?: (id: string, index: number) => void;
+  composePrompt?: (prompt: import('./buddyDrafts').DraftPrompt) => void;
+  clips?: import('./highlightClips').HighlightClip[];
   questions?: import('./useReadingQuestions').QuestionControls;
   scope: BuddyScope;
   setScope: (scope: BuddyScope) => void;

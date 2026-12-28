@@ -18,7 +18,7 @@ module.exports = async function exerciseOrganization(withProposal = false) {
   await click('[data-tour="workspace-agent"]');
   const field = 'form.pq-chat-composer textarea';
   await until(() => pick(field), 'library Buddy composer');
-  const task = '给选中的论文打标签 RAG、待复现，归到 检索/重排';
+  const task = '给选中的论文打标签 可解释性、自动驾驶、待复现，归到 检索/重排';
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(pick(field), task);
   pick(field).dispatchEvent(new Event('input', { bubbles: true }));
   await until(() => pick('[data-local-action]'), 'local command indicator');
@@ -26,6 +26,35 @@ module.exports = async function exerciseOrganization(withProposal = false) {
   await click(send);
   await click('button[aria-pressed]', 'Conference sample A');
   await click('button[aria-pressed]', 'Conference sample B');
+  // A local edit while away and a sync while visible must both keep the selection fresh.
+  const papers = await window.paperquay.invoke('library_list_papers', { request: { allMatches: true } });
+  const sample = papers.find(p => p.title === 'Conference sample A');
+  const edit = (title, tags) => window.paperquay.invoke('library_update_paper', { request: { paperId: sample.id, title, tags } });
+  const selected = title => pick('button[aria-pressed="true"]', title);
+  await click('[data-tour="workspace-library"]');
+  await edit('Edited Conference A', ['temporary-filter']);
+  await click('[data-tour="workspace-agent"]');
+  await until(() => selected('Edited Conference A'), 'refresh selected paper on return');
+  await click('button[aria-pressed]', 'temporary-filter');
+  await until(() => !selected('Conference sample B'), 'apply temporary tag filter');
+  await edit(sample.title, sample.tags.map(tag => tag.name));
+  window.dispatchEvent(new CustomEvent('paperquay:library-data-updated', { detail: { source: 'github-sync' } }));
+  await until(() => selected(sample.title) && selected('Conference sample B'), 'refresh after sync and drop stale tag filter');
+  if (pick(field).value !== task) throw Error('Refreshing the library discarded the draft');
+  const ids = papers.filter(p => p.title.startsWith('Conference sample')).map(p => p.id);
+  const receive = paperIds => window.dispatchEvent(new CustomEvent('paperquay:send-to-agent', {
+    detail: { paperIds, instruction: task },
+  }));
+  receive(['missing-id']);
+  await until(() => pick('[role=alert] button', '重新选择'), 'all selected papers missing');
+  if (pick(send) || pick('[data-organize-selected]')) throw Error('Missing papers must block submission');
+  await click('[role=alert] button', '重新选择');
+  if (pick(send)) throw Error('Opening the picker must not expand selection to the whole library');
+  await click('button[aria-pressed]', sample.title);
+  await until(() => selected(sample.title) && pick(send), 'explicit replacement for missing paper');
+  receive([...ids, 'missing-id']);
+  await click('[role=alert] button', '移除失效项并核对');
+  await until(() => selected(sample.title) && selected('Conference sample B') && pick(send), 'keep remaining papers');
   if (pick('.rx-organize')) throw Error('Missing scope must never default to all papers');
   await click(send);
   await until(() => visible('.rx-org-row').length === 2, 'two selected papers');

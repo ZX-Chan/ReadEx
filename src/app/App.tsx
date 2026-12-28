@@ -778,7 +778,7 @@ function App() {
                       </div>
                     }
                   >
-                    <AgentWorkspace />
+                    <AgentWorkspace workspaceActive={activeWorkspace === 'agent'} />
                   </Suspense>
                 </WorkspaceErrorBoundary>
               ) : null}

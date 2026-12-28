@@ -75,6 +75,7 @@ interface AgentWorkspaceViewProps {
   composerValue: string;
   conversationPanelRef: Ref<HTMLElement>;
   error: string;
+  libraryError: string;
   expandedStepKeys: Set<string>;
   expandedToolIds: Set<string>;
   filteredPapers: LiteraturePaper[];
@@ -299,6 +300,7 @@ export default function AgentWorkspaceView({
   composerValue,
   conversationPanelRef,
   error,
+  libraryError,
   expandedStepKeys,
   expandedToolIds,
   filteredPapers,
@@ -423,6 +425,13 @@ export default function AgentWorkspaceView({
     () => buildTagHueMap(pickerTagOptions.map((item) => item.name)),
     [pickerTagOptions],
   );
+  // A deleted filter must not leave an empty list with no visible chip to clear.
+  useEffect(() => {
+    if (loading || libraryError) return;
+    if (pickerTagName && !pickerTagOptions.some(tag => tag.name === pickerTagName)) setPickerTagName(null);
+    if (pickerCategoryId && !pickerCategoryOptions.some(item => item.category.id === pickerCategoryId)) setPickerCategoryId(null);
+  }, [loading, libraryError, pickerCategoryId, pickerCategoryOptions, pickerTagName, pickerTagOptions]);
+
   const pickerVisiblePapers = useMemo(() => {
     const activeCat = pickerCategoryId
       ? pickerCategoryOptions.find((item) => item.category.id === pickerCategoryId)
@@ -522,7 +531,7 @@ export default function AgentWorkspaceView({
         const nextWidth = Math.min(420, Math.max(160, Math.round(startWidth + (moveEvent.clientX - startX))));
         setHistorySidebarWidth(nextWidth);
       };
-      trackColumnResize(onMove, () => setHistorySidebarResizing(false));
+      trackColumnResize(onMove, () => setHistorySidebarResizing(false), event.pointerId);
     },
     [historySidebarWidth],
   );
@@ -544,7 +553,9 @@ export default function AgentWorkspaceView({
   const action = parseBuddyAction(composerInput.value);
   const metadataTask = !agentAttachments.length && organizeShortcut(composerInput.value);
   const localAction = action?.kind === 'organize' || action?.kind === 'enqueue';
-  const canSubmitPrompt = !activeSessionRunning && composerInput.value.trim().length > 0;
+  const missingCount = selectedPaperIds.size - selectedPapers.length;
+  const scopeReady = !loading && !libraryError && !missingCount;
+  const canSubmitPrompt = scopeReady && !activeSessionRunning && composerInput.value.trim().length > 0;
   const submitCurrentPrompt = useCallback(() => {
     if (!canSubmitPrompt) {
       return;
@@ -806,7 +817,24 @@ export default function AgentWorkspaceView({
                   ))}
                 </div>
 
-                {error ? (
+                {libraryError || (!loading && missingCount > 0) ? (
+                  <div role="alert" className="mb-2 flex items-center gap-2 text-pq-sm text-[var(--pq-text-secondary)]">
+                    <span className="min-w-0 flex-1 break-words">{libraryError || l(
+                      `所选文献中有 ${missingCount} 篇已不在文库。`,
+                      `${missingCount} selected paper(s) are no longer in the library.`,
+                    )}</span>
+                    <button type="button" disabled={loading} className={agentToolbarButtonClass}
+                      onClick={() => {
+                        if (libraryError) return onRefreshPapers();
+                        if (selectedPapers.length) onSelectPaperIds?.(selectedPapers.map(paper => paper.id));
+                        setPaperToolOpen(true);
+                      }}>
+                      {libraryError ? l('重新加载', 'Reload') : selectedPapers.length
+                        ? l('移除失效项并核对', 'Review remaining papers')
+                        : l('重新选择', 'Choose papers')}
+                    </button>
+                  </div>
+                ) : error ? (
                   <div className="mb-3 whitespace-pre-wrap rounded-[var(--pq-radius-md)] border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm leading-6 text-rose-700 dark:border-rose-300/20 dark:bg-rose-400/10 dark:text-rose-200">
                     {error}
                   </div>
@@ -1176,7 +1204,7 @@ export default function AgentWorkspaceView({
                           : l('文献', 'Papers')}
                       </button>
                       {selectedPaperIds.size > 0 && <button type="button" data-organize-selected
-                        disabled={loading || activeSessionRunning || applyingPlan}
+                        disabled={!scopeReady || activeSessionRunning || applyingPlan}
                         onClick={() => { setPaperToolOpen(false); onOrganizeSelected(); }}
                         className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] px-1.5 text-pq-sm font-medium text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                         title={l('给选中的文献加标签、归类或收藏', 'Tag, file or favorite selected papers')}>

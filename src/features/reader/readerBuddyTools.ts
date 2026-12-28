@@ -148,6 +148,31 @@ function buildPaperCorpus(paper: {
   ].join(' ');
 }
 
+/** Local title/author/identifier lookup, independent of the similarity threshold. */
+export function compareCandidates(workspaceId: string, papers: LiteraturePaper[], query: string): LiteraturePaper[] {
+  const text = query.normalize('NFKC').trim().toLowerCase();
+  const words = text.split(/\s+/);
+  const exact: LiteraturePaper[] = [];
+  const other: LiteraturePaper[] = [];
+  for (const paper of papers) {
+    if (workspaceId === 'native-library:' + paper.id) continue;
+    if (!text) {
+      other.push(paper);
+      continue;
+    }
+    const title = paper.title.normalize('NFKC').toLowerCase();
+    const fields = [title, paper.translatedTitle, paper.year, paper.publication, paper.doi,
+      ...(paper.authors ?? []).map(author => typeof author === 'string' ? author : author.name),
+      ...(paper.tags ?? []).map(tag => tag.name)].join(' ').normalize('NFKC').toLowerCase();
+    if (!words.every(word => /^[a-z]$/.test(word)
+      ? fields.split(/[^a-z0-9]+/).includes(word)
+      : fields.includes(word))) continue;
+    if (title === text || paper.doi?.toLowerCase() === text) exact.push(paper);
+    else other.push(paper);
+  }
+  return exact.concat(other);
+}
+
 export interface RelatedPaperMatch {
   paper: LiteraturePaper;
   score: number;

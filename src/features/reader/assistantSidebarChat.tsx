@@ -32,6 +32,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { hasDraftContent } from './buddyDrafts';
 import { previousPageAnswer, searchBuddyChats } from './buddyHistory';
 import { BuddyAttachments } from './BuddyAttachments';
 import { BuddyReadingBar, BuddyReferenceLinks, BuddySectionChips, BuddyFragmentPicker, BuddyGuideChip, BuddyAnswerSource, BuddyStarter, BuddyPinAction } from './BuddyReadingBar';
@@ -883,9 +884,15 @@ export function ChatWorkspacePanel({
   const handleChatWheelCapture = useWheelScrollDelegate({ rootRef: chatRootRef });
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyQuery, setHistoryQuery] = useState('');
+  const [draftsOnly, setDraftsOnly] = useState(false);
+  const [deletingSession, setDeletingSession] = useState('');
   const [historyTarget, setHistoryTarget] = useState<{ session: string; message: string } | null>(null);
   useEffect(() => {
-    if (!historyOpen) setHistoryQuery('');
+    if (!historyOpen) {
+      setHistoryQuery('');
+      setDraftsOnly(false);
+      setDeletingSession('');
+    }
   }, [historyOpen]);
   const [spotlightTarget, setSpotlightTarget] = useState<{
     messageId: string;
@@ -1064,8 +1071,16 @@ export function ChatWorkspacePanel({
     setHistoryTarget({ session, message });
     if (session !== selectedSessionId) onSessionSelect(session);
   };
-  const chatMatches = useMemo(() => historyOpen ? searchBuddyChats(orderedSessions, historyQuery) : [],
-    [historyOpen, orderedSessions, historyQuery]);
+  const drafts = buddyControls?.drafts;
+  const saved = drafts?.get(selectedSessionId)?.saved[0];
+  const draftCount = useMemo(() => orderedSessions.reduce((count, session) => {
+    const draft = drafts?.get(session.id);
+    return count + (draft ? Number(hasDraftContent(draft)) + draft.saved.length : 0);
+  }, 0), [drafts, orderedSessions]);
+  const chatMatches = useMemo(() => historyOpen
+    ? searchBuddyChats(orderedSessions, historyQuery, drafts, draftsOnly && draftCount > 0) : [],
+    [historyOpen, orderedSessions, historyQuery, drafts, draftsOnly, draftCount]);
+  const focusDraft = () => window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
   const activeSession =
     orderedSessions.find((session) => session.id === selectedSessionId) ?? orderedSessions[0] ?? null;
   const [sourceReview, setSourceReview] = useState<{ messageId: string; index: number }>();
@@ -1576,7 +1591,8 @@ export function ChatWorkspacePanel({
                 ref={historyButtonRef}
                 type="button"
                 onClick={() => setHistoryOpen((open) => !open)}
-                title={l('历史记录', 'History')}
+                title={draftCount ? l(`历史记录 · ${draftCount} 条未发送草稿`, `History · ${draftCount} unsent drafts`) : l('历史记录', 'History')}
+                data-has-drafts={draftCount > Number(Boolean(input.trim() || attachments.length)) || undefined}
                 aria-label={l('历史记录', 'History')}
                 aria-expanded={historyOpen}
                 className={cn(
@@ -2540,6 +2556,7 @@ export function ChatWorkspacePanel({
           )}
           {localActions.dialog}
           <ReaderBuddyToolsBar
+            key={documentWorkspaceId + ':' + selectedSessionId}
             onOrganize={localActions.open}
             questions={buddyControls?.questions}
             documentWorkspaceId={documentWorkspaceId}
@@ -2548,7 +2565,16 @@ export function ChatWorkspacePanel({
             readerLens={readerLens}
             onReaderLensChange={onReaderLensChange}
             onAddAttachment={onAddAttachment}
-            onSubmitPrompt={(prompt) => onSubmit(prompt)}
+            clips={buddyControls?.clips}
+            currentPage={currentPdfPage ?? buddyControls?.currentPage}
+            onComposePrompt={prompt => {
+              if (buddyControls?.composePrompt) buddyControls.composePrompt(prompt);
+              else {
+                prompt.attachments.forEach(item => onAddAttachment?.(item));
+                onInputChange([composerInput.value.trimEnd(), prompt.input].filter(Boolean).join('\n'));
+              }
+              focusDraft();
+            }}
             onLoadPdfText={onLoadPdfText}
             onOpenLibraryPaper={onOpenLibraryPaper}
             hasPdf={hasBlocks}
@@ -2558,6 +2584,15 @@ export function ChatWorkspacePanel({
               <Loader2 size={13} className="animate-spin" />{l('正在本机读取附件…', 'Reading attachments locally…')}
             </div>
           )}
+          {saved && buddyControls?.swapSaved && <div className="rx-saved-question" role="status">
+            <span className="shrink-0 font-medium">{l('暂存', 'Saved')}</span>
+            <span className="min-w-0 flex-1 truncate" title={saved.input}>{saved.input || saved.attachments[0]?.name}</span>
+            {!!saved.attachments.length && <span className="flex shrink-0 items-center gap-1"><Paperclip size={12} />{saved.attachments.length}</span>}
+            <button type="button" className="pq-button" disabled={buddyControls.loadingAttachments || screenshotLoading}
+              data-swap-draft onClick={() => { buddyControls.swapSaved?.(selectedSessionId, 0); focusDraft(); }}>
+              {input.trim() || attachments.length ? l('交换草稿', 'Swap drafts') : l('取回', 'Restore')}
+            </button>
+          </div>}
           {attachments.length > 0 && <BuddyAttachments items={attachments} onRemove={onRemoveAttachment} />}
 
           <div
@@ -2773,6 +2808,11 @@ export function ChatWorkspacePanel({
             <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--pq-text)]">
               <MessageSquareText className="h-4 w-4 shrink-0 text-[var(--pq-accent)]" strokeWidth={1.9} />
               <span>{l('对话历史', 'Chat History')}</span>
+              {draftCount > 0 && <button type="button" className="rx-draft-filter" aria-pressed={draftsOnly}
+                title={l('只看未发送的草稿，关闭论文后清除', 'Show unsent drafts. Cleared when you close this paper.')}
+                onClick={() => { setDraftsOnly(value => !value); setDeletingSession(''); }}>
+                {l(`草稿 ${draftCount}`, `Drafts ${draftCount}`)}
+              </button>}
             </div>
             <button
               type="button"
@@ -2785,14 +2825,18 @@ export function ChatWorkspacePanel({
             </button>
           </div>
 
+          {draftsOnly && draftCount > 0 && <p className="px-3 pt-2 text-pq-xs text-[var(--pq-text-muted)]">
+            {l('仅在本文打开期间保留。', 'Kept while this paper is open.')}
+          </p>}
           <label className="pq-history-search">
             <Search size={14} />
             <input
               autoFocus
               type="search"
               value={historyQuery}
-              onChange={event => setHistoryQuery(event.target.value)}
-              placeholder={l('搜问题、回答或页码，如 p.3', 'Search chats or pages, e.g. p.3')}
+              onChange={event => { setHistoryQuery(event.target.value); setDeletingSession(''); }}
+              placeholder={draftsOnly && draftCount ? l('搜草稿、附件名或引用页码', 'Search drafts, files or pages')
+                : l('搜问题、回答、草稿或页码', 'Search chats, drafts or pages')}
               aria-label={l('搜索本文对话', 'Search chats in this paper')}
             />
           </label>
@@ -2804,13 +2848,28 @@ export function ChatWorkspacePanel({
           >
             {chatMatches.length > 0 ? (
               <div className="space-y-0.5">
-                {chatMatches.map(({ session, messageId, page, snippet }) => {
+                {chatMatches.map(({ session, messageId, page, snippet, draft, savedIndex }) => {
                   const active = session.id === selectedSessionId;
                   const running = runningSessionIdSet.has(session.id);
+                  const owner = drafts?.get(session.id);
+                  const busy = running || owner?.loadingAttachments || (active && screenshotLoading);
+                  const canDelete = !messageId && !historyQuery.trim() && !draftsOnly;
+                  if (canDelete && deletingSession === session.id) return (
+                    <div className="rx-delete-chat" key={session.id}>
+                      <span>{draft ? l('删除对话和未发送的草稿？', 'Delete this chat and unsent drafts?')
+                        : l('删除这段对话？', 'Delete this chat?')}</span>
+                      <div className="flex justify-end gap-2">
+                        <button type="button" className="pq-button" autoFocus onClick={() => setDeletingSession('')}>{l('取消', 'Cancel')}</button>
+                        <button type="button" className="pq-button text-[var(--pq-error)]" disabled={busy}
+                          onClick={() => { setDeletingSession(''); onSessionDelete(session.id); }}>{l('确认删除', 'Delete')}</button>
+                      </div>
+                    </div>
+                  );
 
                   return (
                     <div
-                      key={messageId || session.id}
+                      key={messageId || (session.id + ':' + (savedIndex ?? 'current'))}
+                      data-chat-draft={draft || undefined}
                       className={cn(
                         'group flex items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 py-1.5 transition',
                         active ? 'bg-[var(--pq-accent-soft)]' : 'hover:bg-[var(--pq-hover)]',
@@ -2820,9 +2879,12 @@ export function ChatWorkspacePanel({
                         type="button"
                         onClick={() => {
                           if (messageId) setHistoryTarget({ session: session.id, message: messageId });
+                          if (savedIndex !== undefined) buddyControls?.swapSaved?.(session.id, savedIndex);
                           onSessionSelect(session.id);
+                          if (draft) focusDraft();
                           setHistoryOpen(false);
                         }}
+                        disabled={savedIndex !== undefined && (owner?.loadingAttachments || screenshotLoading)}
                         className="min-w-0 flex-1 rounded-[var(--pq-radius-md)] px-1 py-1 text-left"
                       >
                         <div
@@ -2831,11 +2893,12 @@ export function ChatWorkspacePanel({
                             active ? 'text-[var(--pq-accent)]' : 'text-[var(--pq-text)]',
                           )}
                         >
-                          {session.title || l('未命名对话', 'Untitled Chat')}
+                          {draft && <span className="rx-draft-label">{savedIndex !== undefined ? l('暂存', 'Saved') : l('草稿', 'Draft')}</span>}
+                          {draft && snippet ? snippet : session.title || l('未命名对话', 'Untitled Chat')}
                         </div>
                         <div className="mt-1 flex items-center gap-1.5 text-pq-xs text-[var(--pq-text-muted)]">
                           {page && <span className="shrink-0 text-[var(--pq-accent)]">p.{page}</span>}
-                          <span className="truncate">{snippet || formatChatSessionTime(session.updatedAt, locale)}</span>
+                          <span className="truncate">{draft ? session.title || l('新对话', 'New Chat') : snippet || formatChatSessionTime(session.updatedAt, locale)}</span>
                         </div>
                       </button>
                       {running && !messageId ? (
@@ -2844,10 +2907,13 @@ export function ChatWorkspacePanel({
                           strokeWidth={1.8}
                         />
                       ) : null}
-                      {!messageId && <button
+                      {canDelete && <button
                         type="button"
-                        disabled={running}
-                        onClick={() => onSessionDelete(session.id)}
+                        disabled={busy}
+                        onClick={() => {
+                          if (session.messages.length || draft) setDeletingSession(session.id);
+                          else onSessionDelete(session.id);
+                        }}
                         className="pq-icon-button h-7 w-7 shrink-0 rounded-[var(--pq-radius-sm)] border border-transparent bg-transparent text-[var(--pq-error)] opacity-0 transition-colors hover:bg-[var(--pq-error-bg)] focus:opacity-100 disabled:text-[var(--pq-text-faint)] disabled:opacity-40 group-hover:opacity-100"
                         aria-label={l('删除会话', 'Delete chat')}
                         title={l('删除会话', 'Delete chat')}

@@ -22,7 +22,9 @@ export function parseBuddyAction(input: string): BuddyAction | null {
   const text = input.trim().replace(/^\/?(?:请|麻烦)?(?:帮我)?\s*/, '');
   const slip = text.match(/^(?:记(?:个|下|一条)?便签|续读便签|reminder)\s*[:：]\s*(.+)$/iu);
   if (slip) return { kind: 'slip', thought: slip[1].trim() };
-  if (/[?？\n]|(?:吗|呢|么|如何|什么|哪些|适合|建议|理由|原因|解释|自动|根据|按主题|为什么)/u.test(text)) return null;
+  // Match requests for help, not individual words in labels like 可解释性 or 自动驾驶.
+  if (/[?？\n]|吗|呢|么|如何|哪些|适合|建议|理由|原因|根据|按主题/u.test(text)) return null;
+  if (/解释(?:一下|这|该|下|它|为何|$)|自动(?:生成|选|打|加|推荐|归|分类|总结|整理|识别|分析|提取|判断|决定|处理|$)/u.test(text)) return null;
   const body = text.replace(/[。！!]$/, '').replace(/^(?:给|把|将)?(?:选中的?|这些|这几篇|这篇|当前|本文)(?:的)?(?:论文|文献|文章)?\s*/, '');
   const jump = body.match(/^(?:跳到|转到|翻到|打开)\s*第?\s*(\d{1,5})\s*页$/u) ?? body.match(/^go to page\s+(\d{1,5})$/i);
   if (jump) return { kind: 'jump', page: Number(jump[1]) };
@@ -37,7 +39,9 @@ export function parseBuddyAction(input: string): BuddyAction | null {
   const tag = head.match(/^(?:(?:打上?|添加|加上?)标签(?:为)?|标签\s*[:：]|tags?\s*[:：])\s*[:：]?\s*(.+)$/iu)
     ?? head.match(/^(?:打上|加上|添加)\s*(.+?)\s*标签$/u);
   if (head && !tag) return null;
-  if (/[，,；;]|并(?:且)?|然后|同时|稍后读/u.test(folder) || /并(?:且)?|然后|同时|归到|归入|放进|收藏/u.test(tag?.[1] ?? '')) return null;
+  const compound = /并(?!行|发|联|集)|然后|同时/u;
+  if (compound.test(folder) || compound.test(tag?.[1] ?? '')) return null;
+  if (/[，,；;]|稍后读/u.test(folder) || /归到|归入|放进|收藏/u.test(tag?.[1] ?? '')) return null;
   if (/^(?:文件夹|分类|[:：])$/.test(folder) || /^[:：]$/.test(tag?.[1] ?? '')) return null;
   const tags = splitTags(tag?.[1] ?? '');
   return (tags.length || folder) ? { kind: 'organize', tags, folder } : null;

@@ -233,7 +233,7 @@ export function PdfNavigationList({
             ? l('本轮对照两节，按问题节选原文', 'Compare excerpts relevant to your question')
             : picks.length ? l('可再选一节作对照', 'Pick one more section to compare')
             : l('选择章节后，在 Buddy 中编辑问题', 'Choose sections, then edit in Buddy')}</span>
-          <button type="button" className="pq-button pq-button-primary" data-commit-sections disabled={!picks.length}
+          <button type="button" className="pq-button-primary" data-commit-sections disabled={!picks.length}
             onClick={() => {
               onChooseSections?.(picks);
               setPicks(null);

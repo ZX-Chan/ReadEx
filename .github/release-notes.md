@@ -2,18 +2,20 @@
 
 ## 本次更新
 
-- **在阅读器里整理文献**。点 Buddy 输入框上方的「整理」，或输入 `给这篇打标签 RAG、待复现，归到 检索/重排`。确认前可修改，原有标签和分类保留。关闭结果窗前可以撤销。
-- **批量整理更可控**。在文库 Buddy 勾选论文，核对完整分类路径，遇到同名文件夹可以分清上级。模型建议可以逐篇修改或跳过。数据发生冲突时会停止写入。
-- **少用模型额度**。有「本机操作」提示的指令不调用模型，试试 `跳到第 3 页`、`记个便签：复查实验设置`、`加入稍后读`。文库分类和标签示例在原样发送且未附附件时，只用选中文献的元数据和分类信息生成建议，跳过全文判断。
-- **浅色下也能看清拖动光标**。检查器、分类栏、表头、PDF 导航和 Buddy 侧栏采用深色双箭头加白边。窗口失焦或取消拖动时会释放拖动状态。
+- **从两篇论文各挑一段原文**。在「对比文库 → 高亮对读」核对两处高亮和页码，起草后默认用「仅附件」。也可以搜作者、题名、年份、标签或 DOI，查看另一篇有哪些资料。
+- **起草、切换和找回**。对比和查询引用会先起草问题。历史记录中可以筛选未发送的草稿。上一问失败时，新问题与旧附件分开保留，点「交换草稿」即可切换。关闭论文标签页会清除草稿。
+- **拖动阅读器侧栏更准确**。Buddy 分隔线跟随鼠标，拖到边界后松手不再回弹。双论文分屏在窗口失焦或取消拖动时会恢复正文操作，右键也不会误调宽度。
+- **Buddy 跟上文库变化**。从文库切回 Buddy 或完成同步后，标题、分类和标签会自动刷新，保留草稿和选择。选中的论文被删除时会提示重新核对。文库刷新失败会保留列表并提示重试。
+- **更多标签留在本机处理**。例如 `打标签 可解释性、自动驾驶、并行计算` 会打开整理预览。看到「本机操作」提示的指令不调用模型。
 
 **Windows x64** 用户可在 Assets 选择 `.exe` 或 `.msi` 安装包。文件校验值见 `SHA256SUMS.txt`。
 
 ## What’s new
 
-- **Organize while reading.** Use **Organize** above Buddy’s input or type `tag: RAG, reproduce`. Review changes before applying. Existing tags and folders are kept. You can undo before closing the result.
-- **Review batches by paper.** Select papers in the library Buddy workspace. Check full folder paths, edit proposals individually and skip papers. Conflicting changes stop the write.
-- **Spend fewer model credits.** Commands marked as local, including `go to page 3`, `reminder: Check the baseline` and `read later`, run on this device. The unchanged folder and tag examples without attachments use selected paper metadata and folder information, skipping the extra context decision.
-- **See the divider on light surfaces.** A dark two-way arrow with a white outline marks resizable panes and columns. Dragging ends when the window loses focus or the gesture is cancelled.
+- **Compare highlights across papers.** Choose **Compare → Highlights** to check both passages and their page numbers. Drafting a question selects **Attachments only**. You can also search the library by title, author, year, tag or DOI.
+- **Keep drafts separate.** Comparison and reference questions open as editable drafts. Find unsent questions in **History → Drafts**. If an earlier request fails, swap drafts without mixing attachments. Drafts are cleared when you close the paper tab.
+- **Smoother pane resizing.** Buddy’s divider follows the pointer and stays put at the edge. Losing focus or cancelling a split-view drag releases the PDF. Right-clicking a divider leaves the layout intact.
+- **An up-to-date paper picker.** Buddy refreshes titles, folders and tags when you return or sync. Drafts and selections stay in place. If a selected paper is missing, Buddy asks you to review the selection before sending. If a refresh fails, the library keeps the list visible and prompts you to retry.
+- **More tags handled locally.** Chinese research terms such as `可解释性`, `自动驾驶` and `并行计算` now work in explicit tagging commands. These tags open in a local preview without calling the model.
 
 **Windows x64** · Choose either the `.exe` or `.msi` installer in Assets. Verify your download against `SHA256SUMS.txt`.

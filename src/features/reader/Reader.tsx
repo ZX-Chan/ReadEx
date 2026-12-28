@@ -132,6 +132,11 @@ function areReaderTabBridgeStatesEqual(
   );
 }
 
+function clampInlineAssistantWidth(width: number, containerWidth: number) {
+  const maxWidth = Math.min(MAX_ASSISTANT_PANEL_WIDTH, containerWidth - 360);
+  return Math.round(Math.max(MIN_ASSISTANT_PANEL_WIDTH, Math.min(width, maxWidth)));
+}
+
 function Reader({ workspaceActive = true }: ReaderProps) {
   const appWindow = getCurrentWindow();
   const tabs = useTabsStore((state) => state.tabs);
@@ -182,7 +187,6 @@ function Reader({ workspaceActive = true }: ReaderProps) {
   const [preferredPreferencesSection, setPreferredPreferencesSection] = useState<PreferencesSectionKey | undefined>(undefined);
   const readerMainRef = useRef<HTMLDivElement | null>(null);
   const assistantAsideRef = useRef<HTMLElement | null>(null);
-  const assistantDragWidthRef = useRef<number>(408);
 
   const [standaloneItems, setStandaloneItems] = useState<WorkspaceItem[]>([]);
   const [nativeLibraryItems, setNativeLibraryItems] = useState<WorkspaceItem[]>([]);
@@ -193,40 +197,34 @@ function Reader({ workspaceActive = true }: ReaderProps) {
   const [readerAssistantPanelWidth, setReaderAssistantPanelWidth] = useState(() =>
     loadStoredNumber(ASSISTANT_PANEL_WIDTH_STORAGE_KEY, 408),
   );
-  const [readerAssistantPanelResizing, setReaderAssistantPanelResizing] = useState(false);
+  const [assistantDrag, setAssistantDrag] = useState<{ x: number; width: number; pointerId: number } | null>(null);
+  const readerAssistantPanelResizing = Boolean(assistantDrag);
   const [discussionLink, setDiscussionLink] = useState<DiscussionLink | null>(null);
   const clearDiscussionLink = useCallback(() => setDiscussionLink(null), []);
   const [pageLink, setPageLink] = useState<{ workspaceId: string; page: number } | null>(null);
   const clearPageLink = useCallback(() => setPageLink(null), []);
   const [focusedSplitPane, setFocusedSplitPane] = useState<'primary' | 'split'>('primary');
   const [splitPaneRatio, setSplitPaneRatio] = useState(0.5);
-  const [splitResizing, setSplitResizing] = useState(false);
+  const [splitDrag, setSplitDrag] = useState<{ x: number; ratio: number; pointerId: number } | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!splitResizing) return undefined;
+    if (!splitDrag) return;
     const handlePointerMove = (event: PointerEvent) => {
       const rect = splitContainerRef.current?.getBoundingClientRect();
       if (!rect || rect.width <= 0) return;
-      const raw = (event.clientX - rect.left) / rect.width;
+      const raw = splitDrag.ratio + (event.clientX - splitDrag.x) / rect.width;
       setSplitPaneRatio(Math.min(0.72, Math.max(0.28, raw)));
     };
-    const handlePointerUp = () => setSplitResizing(false);
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-    return () => {
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-    };
-  }, [splitResizing]);
+    return trackColumnResize(handlePointerMove, () => setSplitDrag(null), splitDrag.pointerId);
+  }, [splitDrag]);
   const readerMainContainerWidth = useContainerWidth(readerMainRef, 1280);
   const isCompactReaderViewport = readerMainContainerWidth < 820;
   const effectiveAssistantPanelWidth = useMemo(() => {
     if (isCompactReaderViewport) {
       return Math.min(readerAssistantPanelWidth, Math.max(260, readerMainContainerWidth - 64));
     }
-    const maxInlineWidth = Math.max(MIN_ASSISTANT_PANEL_WIDTH, readerMainContainerWidth - 360);
-    return Math.max(MIN_ASSISTANT_PANEL_WIDTH, Math.min(readerAssistantPanelWidth, maxInlineWidth));
+    return clampInlineAssistantWidth(readerAssistantPanelWidth, readerMainContainerWidth);
   }, [isCompactReaderViewport, readerAssistantPanelWidth, readerMainContainerWidth]);
   useEffect(() => setFocusedSplitPane('primary'), [activeTabId, splitTabId]);
   const [readerNotes, setReaderNotes] = useState<Note[]>([]);
@@ -467,16 +465,9 @@ function Reader({ workspaceActive = true }: ReaderProps) {
   }, [readerAssistantPanelWidth]);
 
   useEffect(() => {
-    assistantDragWidthRef.current = readerAssistantPanelWidth;
-  }, [readerAssistantPanelWidth]);
-
-  useEffect(() => {
-    if (!readerAssistantPanelResizing) {
-      return undefined;
-    }
-
+    if (!assistantDrag) return;
     let rafId = 0;
-    let pendingWidth = assistantDragWidthRef.current;
+    let pendingWidth = assistantDrag.width;
 
     const applyWidthToDom = (width: number) => {
       const aside = assistantAsideRef.current;
@@ -506,17 +497,9 @@ function Reader({ workspaceActive = true }: ReaderProps) {
         return;
       }
 
-      const boundedMaxWidth = Math.min(
-        MAX_ASSISTANT_PANEL_WIDTH,
-        Math.max(MIN_ASSISTANT_PANEL_WIDTH, mainRect.width - 120),
-      );
-      pendingWidth = Math.round(
-        Math.min(
-          boundedMaxWidth,
-          Math.max(MIN_ASSISTANT_PANEL_WIDTH, mainRect.right - event.clientX),
-        ),
-      );
-      assistantDragWidthRef.current = pendingWidth;
+      // The tool rail is a sibling of the panel and scales with the UI font.
+      // Use the drag delta, preserving the grab point anywhere in the hit area.
+      pendingWidth = clampInlineAssistantWidth(assistantDrag.width + assistantDrag.x - event.clientX, mainRect.width);
 
       if (rafId === 0) {
         rafId = window.requestAnimationFrame(() => {
@@ -532,16 +515,18 @@ function Reader({ workspaceActive = true }: ReaderProps) {
         rafId = 0;
       }
 
-      setReaderAssistantPanelWidth(assistantDragWidthRef.current);
-      setReaderAssistantPanelResizing(false);
+      // A last move can still be queued when the pointer is released.
+      applyWidthToDom(pendingWidth);
+      setReaderAssistantPanelWidth(pendingWidth);
+      setAssistantDrag(null);
     };
 
-    const stop = trackColumnResize(handlePointerMove, handlePointerUp);
+    const stop = trackColumnResize(handlePointerMove, handlePointerUp, assistantDrag.pointerId);
     return () => {
       if (rafId !== 0) window.cancelAnimationFrame(rafId);
       stop();
     };
-  }, [readerAssistantPanelResizing]);
+  }, [assistantDrag]);
 
   const {
     findExistingMineruJson,
@@ -922,7 +907,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                   : 'relative h-full min-h-0 min-w-0 flex-1 overflow-hidden'
               }
               ref={splitContainerRef}
-              style={readerAssistantPanelResizing || splitResizing ? { pointerEvents: 'none' } : undefined}
+              style={readerAssistantPanelResizing || splitDrag ? { pointerEvents: 'none' } : undefined}
             >
               <div
                 className="h-full min-h-0 w-full overflow-hidden"
@@ -1112,16 +1097,17 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                   aria-label={l('调整分屏比例', 'Resize split panes')}
                   title={l('拖动调整分屏宽度（双击还原 50/50）', 'Drag to resize split view (double-click to reset)')}
                   onPointerDown={(event) => {
+                    if (event.button !== 0) return;
                     event.preventDefault();
-                    setSplitResizing(true);
+                    setSplitDrag({ x: event.clientX, ratio: splitPaneRatio, pointerId: event.pointerId });
                   }}
                   onDoubleClick={() => setSplitPaneRatio(0.5)}
                   style={{ order: 2 }}
-                  className="group relative z-20 -mx-1 w-2 shrink-0 cursor-col-resize bg-transparent"
+                  className="group relative z-20 -mx-1 w-2 shrink-0 cursor-col-resize touch-none bg-transparent"
                 >
                   <div
                     className={
-                      splitResizing
+                      splitDrag
                         ? 'absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-[var(--pq-accent)]'
                         : 'absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--pq-border)] transition-colors group-hover:w-[2px] group-hover:bg-[var(--pq-accent)]'
                     }
@@ -1138,11 +1124,11 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                     aria-orientation="vertical"
                     aria-label={l('调整问答侧栏宽度', 'Resize assistant sidebar')}
                     onPointerDown={(event) => {
+                      if (event.button !== 0) return;
                       event.preventDefault();
-                      assistantDragWidthRef.current = effectiveAssistantPanelWidth;
-                      setReaderAssistantPanelResizing(true);
+                      setAssistantDrag({ x: event.clientX, width: effectiveAssistantPanelWidth, pointerId: event.pointerId });
                     }}
-                    className="group relative z-20 -mr-1 ml-auto w-2 shrink-0 cursor-col-resize bg-transparent"
+                    className="group relative z-20 -mr-1 ml-auto w-2 shrink-0 cursor-col-resize touch-none bg-transparent"
                   >
                     <div
                       className={

@@ -17,7 +17,7 @@ if (!process.versions.electron) {
     const env = { ...process.env, READEX_SMOKE_PROFILE: profile };
     delete env.ELECTRON_RUN_AS_NODE;
     const run = spawnSync(require('electron'), [__filename], {
-      stdio: 'inherit', env, windowsHide: true, timeout: 120000,
+      stdio: 'inherit', env, windowsHide: true, timeout: 150000,
     });
     if (run.error) throw run.error;
     process.exitCode = run.status ?? 1;
@@ -104,12 +104,15 @@ if (!process.versions.electron) {
     let largeLibrary = false;
     let suggestionCalls = 0;
     let failSearchOnce = true;
+    let failTagRefresh = false;
     let binaryReads = 0;
     const textIndexes = [];
     const services = require('./readerSettings.smoke.cjs')();
     let overviewQueue;
+    const draftTest = require('./buddyDrafts.smoke.cjs')();
     ipcMain.handle('paperquay:invoke', (event, command, args) => {
       if (/^(github_sync_|app_update_)/.test(command)) return services.invoke(command, args);
+      if (overviewQueue && command === 'ask_document_openai_compatible_stream') return draftTest.reply(event, args);
       if (overviewQueue && command === 'summarize_document_openai_compatible') return overviewQueue.generate(args.options);
       if (overviewQueue && command === 'library_update_paper' && args.request.aiSummary) {
         overviewQueue.writes.push(args.request.paperId);
@@ -117,6 +120,10 @@ if (!process.versions.electron) {
       if (command === 'select_pdf_file') return upload;
       if (command === 'read_binary_file_base64' && args.path === file) binaryReads++;
       if (command === 'library_index_paper_text' && args.paperId === result.paper.id) textIndexes.push(args.text);
+      if (command === 'library_list_tags' && failTagRefresh) {
+        failTagRefresh = false;
+        throw new Error('Simulated tag refresh failure');
+      }
       if (command === 'library_list_papers' && failSearchOnce && args.request?.identifierMode === 'record') {
         failSearchOnce = false;
         throw new Error('Simulated catalog read failure');
@@ -229,6 +236,10 @@ if (!process.versions.electron) {
       assert.equal(requests.length, 0);
       assert.deepEqual(unexpected, []);
       console.log('PASS: explicit selection, exclude, cancel, local organization, scoped model proposal, edit and undo.');
+      failTagRefresh = true;
+      await window.webContents.executeJavaScript('(' + exerciseLibraryRefresh.toString() + ')()', true);
+      assert.equal(failTagRefresh, false);
+      console.log('PASS: library refresh failure keeps the list, shows a warning and recovers after sync.');
       await exerciseLibrary(window.webContents);
       assert.equal(venueChecks, 1);
       const original = (await backend.invoke('library_list_papers',{request:{}})).find(p => p.title === 'Conference sample A');
@@ -306,7 +317,10 @@ if (!process.versions.electron) {
       await frame;
       largeLibrary = false;
       overviewQueue = require('./overviewQueue.smoke.cjs')();
-      await overviewQueue.exercise(window, dist);
+      await overviewQueue.exercise(window, dist, draftTest);
+      // Native fullscreen hides this test window and can suspend animation frames
+      // after a reload. Run it after all pointer-driven reader interactions.
+      await exerciseWindowControls(window);
       console.log('PASS: shared overview queue, stop scheduling on disable, no extra call or write on reload.');
       assert.equal(requests.length, 4);
       assert.deepEqual(unexpected, []);
@@ -373,6 +387,31 @@ async function exerciseChrome(win) {
   for (const item of await edges()) {
     assert.ok(Math.abs(item.offset) <= 1 && Math.abs(item.rule) <= 1 && item.hit, 'Divider and drag target must overlap panel edge, offset ' + item.offset);
   }
+  // Exercise a real change of both color mode and landscape before dragging.
+  const switchAppearance = async (mode, scene) => {
+    await contents.executeJavaScript('(' + (async (mode, scene) => {
+      const click = async selector => {
+        for (let i = 0; i < 60; i++) {
+          const target = document.querySelector(selector);
+          if (target?.offsetWidth) {
+            target.click();
+            await new Promise(resolve => setTimeout(resolve, 80));
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        throw Error('Theme control not found: ' + selector);
+      };
+      await click('[data-theme-gallery]');
+      await click('dialog[open] [data-mode=' + mode + ']');
+      await click('dialog[open] [data-landscape=' + scene + ']');
+      await click('dialog[open] button[aria-label="关闭"]');
+    }).toString() + ')(...' + JSON.stringify([mode, scene]) + ')', true);
+    await wait(180);
+    assert.deepEqual(await run(() => [document.documentElement.classList.contains('dark'), document.documentElement.dataset.scene]), [mode === 'dark', scene]);
+  };
+  await switchAppearance('dark', 'rain');
+  await switchAppearance('light', 'pine');
   const cursor = await run(async () => {
     const separator = document.querySelector('[aria-label="拖动调整检查器宽度"]');
     const value = getComputedStyle(separator).cursor;
@@ -432,7 +471,13 @@ async function exerciseChrome(win) {
   assert.ok(Math.abs((await handlePosition()).x - target.x) <= 1, 'The inspector edge follows the pointer');
   for (const item of await edges()) assert.ok(Math.abs(item.offset) <= 1 && Math.abs(item.rule) <= 1 && item.hit);
   await run(() => document.querySelector('[aria-label="拖动调整检查器宽度"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+}
+
+async function exerciseWindowControls(win) {
   if (process.platform === 'darwin') return;
+  const contents = win.webContents;
+  const run = fn => contents.executeJavaScript('(' + fn.toString() + ')()', true);
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const button = () => run(() => {
     const buttons = [...document.querySelectorAll('.pq-window-actions button')];
     const el = buttons[1];
@@ -502,6 +547,23 @@ async function exerciseChrome(win) {
     assert.equal(after.title, { normal: '最大化', maximized: '还原', fullscreen: '退出全屏' }[mode]);
     assert.equal(after.icon === normal.icon, mode === 'normal');
   }
+}
+
+async function exerciseLibraryRefresh() {
+  const sync = () => window.dispatchEvent(new CustomEvent('paperquay:library-data-updated', { detail: { source: 'github-sync' } }));
+  const waitForWarning = async expected => {
+    for (let i = 0; i < 80; i++) {
+      const visible = [...document.querySelectorAll('[role=alert]')].some(el => el.offsetWidth && el.innerText.includes('文库刷新失败'));
+      if (visible === expected) return;
+      await new Promise(resolve => setTimeout(resolve, 60));
+    }
+    throw Error('Expected library refresh warning visibility ' + expected);
+  };
+  sync();
+  await waitForWarning(true);
+  if (!document.querySelector('[data-paper-row-id]')?.offsetWidth) throw Error('Refresh failure hid the previous list');
+  sync();
+  await waitForWarning(false);
 }
 
 // A real keypress includes a printable char event. Only the shortcut should
