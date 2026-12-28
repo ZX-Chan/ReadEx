@@ -435,6 +435,7 @@ export function AssistantMessageCard({
     }
     return l('执行过程', 'Steps');
   }, [hasTraceError, l, nonWelcomeTrace.length, thinkingText]);
+  const organizePlan = messagePlan?.tool === 'classify' || messagePlan?.tool === 'smart-tags';
   const hasCategoryChanges = Boolean(messagePlan?.items.some((item) => Boolean(item.targetCategoryName)));
   const hasDeleteChanges = Boolean(messagePlan?.items.some((item) => item.tool === 'delete-category' || Boolean(item.deleteCategoryId || item.deleteCategoryName)));
   const checkedDeleteCount = isActivePlan && messagePlan
@@ -451,7 +452,7 @@ export function AssistantMessageCard({
     const delNames = new Set<string>();
     for (const item of messagePlan.items) {
       if (item.tool === 'delete-category' || item.deleteCategoryId || item.deleteCategoryName) {
-        delNames.add(item.deleteCategoryName || item.deleteCategoryId || item.paperTitle);
+        delNames.add(item.paperTitle || item.deleteCategoryName || item.deleteCategoryId || '');
       } else if (item.targetCategoryName) {
         const key = item.targetCategoryParentName
           ? `${item.targetCategoryParentName} / ${item.targetCategoryName}`
@@ -738,12 +739,14 @@ export function AssistantMessageCard({
                   activeSessionRunning ||
                   !isActivePlan ||
                   approvedItemIds.size === 0 ||
-                  (!hasDeleteChanges && hasCategoryChanges && hasTagChanges && !applyCategoriesChecked && !applyTagsChecked)
+                  (!hasDeleteChanges && (hasCategoryChanges || hasTagChanges) && !(hasCategoryChanges && applyCategoriesChecked) && !(hasTagChanges && applyTagsChecked))
                 }
                 className={agentPlanPrimaryActionClass}
               >
                 <PlayCircle className="h-4 w-4" />
-                {isActivePlan
+                {isActivePlan && organizePlan
+                  ? l('核对变更 (' + approvedItemIds.size + ')', 'Review changes (' + approvedItemIds.size + ')')
+                  : isActivePlan
                   ? l(
                       `应用到文库 (${approvedItemIds.size}/${messagePlan.items.length})`,
                       `Apply to Library (${approvedItemIds.size}/${messagePlan.items.length})`,

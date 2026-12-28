@@ -67,18 +67,25 @@ export const agentCapabilities: AgentCapability[] = [
 ];
 
 export const promptSuggestions = [
-  '按研究主题整理文件夹，并删除空分类',
+  '按研究主题给选中的论文建议分类',
   '给这些论文生成 3–5 个简洁学术标签',
   '补全缺失的年份、会议与作者元数据',
   '推荐文库中最值得先读的论文',
 ];
 
 export const promptSuggestionsEn = [
-  'Organize papers into topic folders and remove empty ones',
+  'Suggest topic folders for the selected papers',
   'Generate 3–5 concise academic tags for these papers',
   'Complete missing year, venue, and author metadata',
   'Recommend which papers to read first',
 ];
+
+export function organizeShortcut(text: string) {
+  const input = text.trim();
+  if (input === promptSuggestions[0] || input === promptSuggestionsEn[0]) return 'classify';
+  if (input === promptSuggestions[1] || input === promptSuggestionsEn[1]) return 'smart-tags';
+  return null;
+}
 
 export function newAgentSessionId(): string {
   return `agent-session:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;

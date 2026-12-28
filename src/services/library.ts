@@ -80,6 +80,14 @@ export async function selectLibraryPdfFolder(): Promise<string[]> {
   }
 }
 
+export function organizeWithBuddy(edits: import('../features/agent/buddyActions').BuddyEdit[]) {
+  return invoke<import('../features/agent/buddyActions').OrganizeReceipt>('library_buddy_organize', { edits });
+}
+
+export function undoBuddyOrganization(token: string) {
+  return invoke<void>('library_buddy_undo', { token });
+}
+
 export async function listLibraryCategories(): Promise<LiteratureCategory[]> {
   try {
     return await invoke<LiteratureCategory[]>('library_list_categories');
@@ -140,9 +148,12 @@ export async function reorderLibraryCategories(
   }
 }
 
-export async function deleteLibraryCategory(categoryId: string): Promise<void> {
+export async function deleteLibraryCategory(
+  categoryId: string,
+  expectedPath?: import('../features/agent/buddyActions').FolderPath,
+): Promise<void> {
   try {
-    await invoke('library_delete_category', { categoryId });
+    await invoke('library_delete_category', { categoryId, expectedPath });
   } catch (error) {
     throw new Error(toErrorMessage(error, '删除分类失败'));
   }

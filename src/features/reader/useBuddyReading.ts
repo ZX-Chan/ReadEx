@@ -107,7 +107,7 @@ export function useBuddyReading({
   const scheduleEarlyIndex = useRef<() => void>();
   const trackViewport = useCallback((next: ReadingPosition) => {
     if (next.needle) scheduleEarlyIndex.current?.();
-    setViewport(prev => prev?.page === next.page && prev.needle === next.needle && prev.guided === next.guided &&
+    setViewport(prev => prev?.page === next.page && prev.pageCount === next.pageCount && prev.needle === next.needle && prev.guided === next.guided &&
       prev.lineChar === next.lineChar &&
       Math.abs((prev.ratio ?? 0) - (next.ratio ?? 0)) < .002 ? prev : next);
   }, []);

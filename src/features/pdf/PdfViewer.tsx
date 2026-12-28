@@ -3614,6 +3614,7 @@ function PdfViewer({
             guideQuote={guide.peeking || aiLinkedHoverTarget || findBarOpen ? undefined : guideQuote}
             containerRef={containerRef}
             page={currentPage}
+            pageCount={pageCount}
             active={active}
             textVersion={aiTextLayerTick}
             cropRequested={cropRequested}

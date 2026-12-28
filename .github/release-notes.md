@@ -2,20 +2,18 @@
 
 ## 本次更新
 
-- **带着问题往下读**。在 PDF 里划一句话，点「留个问题」。遇到相关图号或术语，Buddy 会提示线索。可以自己标记解决，也可以预览后选「只问这两处」，原来的草稿和待发附件会保留。
-- **回到原文核对**。当前阅读位置、固定位置与本轮引用分开显示。选中回答中的句子可核对出处、页码和数字。选中实验数据可在本机验算相对变化与百分点差值。
-- **少发重复请求**。阅读器与文库共用概览队列和缓存。关闭自动概览后，已发出的请求会完成，后续任务停止。重新生成前会确认，失败保留原版。自动概览和自动翻译由每台设备单独开启。
-- **文库和设置**。设置可直接搜索并定位到具体选项。批量补全概览与元数据移到文库，支持按勾选项、筛选结果或全库处理，可暂停或只重试失败项。检查器拖动线已对齐，窗口按钮能区分最大化、还原与退出全屏。
-- **同步与更新**。两台设备都改过同一条论文备注时，可对照版本并手动合并，草稿保留在本机。自动同步支持暂停。顶栏和设置共用更新状态，下载安装包后再决定何时安装。
+- **在阅读器里整理文献**。点 Buddy 输入框上方的「整理」，或输入 `给这篇打标签 RAG、待复现，归到 检索/重排`。确认前可修改，原有标签和分类保留。关闭结果窗前可以撤销。
+- **批量整理更可控**。在文库 Buddy 勾选论文，核对完整分类路径，遇到同名文件夹可以分清上级。模型建议可以逐篇修改或跳过。数据发生冲突时会停止写入。
+- **少用模型额度**。有「本机操作」提示的指令不调用模型，试试 `跳到第 3 页`、`记个便签：复查实验设置`、`加入稍后读`。文库分类和标签示例在原样发送且未附附件时，只用选中文献的元数据和分类信息生成建议，跳过全文判断。
+- **浅色下也能看清拖动光标**。检查器、分类栏、表头、PDF 导航和 Buddy 侧栏采用深色双箭头加白边。窗口失焦或取消拖动时会释放拖动状态。
 
 **Windows x64** 用户可在 Assets 选择 `.exe` 或 `.msi` 安装包。文件校验值见 `SHA256SUMS.txt`。
 
 ## What’s new
 
-- **Ask later.** Select a passage in a PDF and save a question. Buddy can point out related figure numbers or terms as you read. Mark the question resolved or preview both passages and ask about them together. Your draft and pending attachments stay intact.
-- **Check the evidence.** The reader distinguishes your current page, pinned location and references for this turn. Select a sentence to check its source, page and numbers. Compare experimental results locally, including relative changes and percentage points.
-- **Fewer repeat requests.** The reader and library share an overview queue and cache. Turning off automatic overviews stops unsent jobs. Regeneration asks for confirmation and keeps the previous overview if the request fails. Automatic overviews and translation are set per device.
-- **Library and settings.** Search Settings to jump directly to a control. Run batch overviews and metadata checks on selected papers, filtered results or the whole library. Pause or retry failed items. The inspector divider now lines up with the panel, and the window buttons distinguish maximize, restore and exit full screen.
-- **Sync and updates.** Compare conflicting paper remarks, merge them manually and keep the draft on this device. Pause automatic sync when needed. The title bar and Settings share update status. Choose when to install a downloaded update.
+- **Organize while reading.** Use **Organize** above Buddy’s input or type `tag: RAG, reproduce`. Review changes before applying. Existing tags and folders are kept. You can undo before closing the result.
+- **Review batches by paper.** Select papers in the library Buddy workspace. Check full folder paths, edit proposals individually and skip papers. Conflicting changes stop the write.
+- **Spend fewer model credits.** Commands marked as local, including `go to page 3`, `reminder: Check the baseline` and `read later`, run on this device. The unchanged folder and tag examples without attachments use selected paper metadata and folder information, skipping the extra context decision.
+- **See the divider on light surfaces.** A dark two-way arrow with a white outline marks resizable panes and columns. Dragging ends when the window loses focus or the gesture is cancelled.
 
 **Windows x64** · Choose either the `.exe` or `.msi` installer in Assets. Verify your download against `SHA256SUMS.txt`.

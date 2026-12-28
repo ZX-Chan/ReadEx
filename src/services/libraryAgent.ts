@@ -80,10 +80,12 @@ export interface LibraryAgentPlanItem {
   targetCategoryParentName?: string;
   deleteCategoryId?: string;
   deleteCategoryName?: string;
+  deleteCategoryPath?: import('../features/agent/buddyActions').FolderPath;
   metadataSource?: string;
 }
 
 export interface LibraryAgentPlan {
+  pending?: boolean;
   id: string;
   tool: LibraryAgentTool;
   title: string;
@@ -1388,11 +1390,8 @@ function paperToAgentInput(
     keywords: paper.keywords?.slice(0, 8),
     tags: paper.tags.map((tag) => tag.name).filter(Boolean).slice(0, 8),
     categoryIds: [],
-    categories: categoryPaths.map((path) => {
-      const segments = path.split(' / ');
-      return segments[segments.length - 1] ?? path;
-    }),
-    categoryPaths: [],
+    categories: [],
+    categoryPaths,
   };
 }
 
@@ -1657,14 +1656,17 @@ function updateRequestFromGeneratedAgentItem(
     normalizeGeneratedPaperUpdate(record.changes) ??
     normalizeGeneratedPaperUpdate(record.patch);
 
-  if (tool !== 'rename') {
-    return updateRequestFromAgentItem(paper, explicitUpdate);
+  if (tool === 'classify' || tool === 'smart-tags' || tool === 'clean-tags') {
+    return updateRequestFromAgentItem(paper, { tags: explicitUpdate?.tags });
   }
+  if (tool === 'metadata') {
+    return updateRequestFromAgentItem(paper, { ...explicitUpdate, tags: undefined });
+  }
+  if (tool !== 'rename') return undefined;
 
   const renameTitle = explicitUpdate?.title?.trim() || inferRenameTitleFromGeneratedItem(paper, item);
 
   return updateRequestFromAgentItem(paper, {
-    ...(explicitUpdate ?? {}),
     title: renameTitle,
   });
 }
@@ -1779,13 +1781,14 @@ function convertGeneratedAgentPlan(
       }
 
       const updateRequest = updateRequestFromGeneratedAgentItem(paper, item, tool);
-      const targetCategoryName = firstStringFromRecord(record, [
+      const targetCategoryName = tool === 'classify' ? firstStringFromRecord(record, [
         'targetCategoryName',
         'categoryName',
         'collectionName',
         'targetCollectionName',
-      ]);
+      ]) : undefined;
 
+      if (updateRequest) updateRequest.expectedUpdatedAt = paper.updatedAt;
       if (!updateRequest && !targetCategoryName) {
         return null;
       }
@@ -2161,8 +2164,12 @@ export async function buildToolUseLibraryAgentPlan({
   categories = [],
   instruction,
   preset,
+  streamHandlers,
+  responseLanguage,
 }: {
   tool: LibraryAgentTool;
+  streamHandlers?: LibraryAgentStreamHandlers;
+  responseLanguage?: string;
   papers: LiteraturePaper[];
   categories?: LiteratureCategory[];
   instruction?: string;
@@ -2186,16 +2193,21 @@ export async function buildToolUseLibraryAgentPlan({
     reasoningMeta: preset.reasoningMeta,
     tool,
     instruction,
-    categories: categoryPayload.categories,
+    responseLanguage,
+    allowContextRequest: false,
+    currentPaperScopeIds: papers.map(paper => paper.id),
+    categories: tool === 'smart-tags' ? [] : categoryPayload.categories,
     papers: papers.map((paper) => paperToAgentInput(paper, undefined, categoryPayload.categoryPathById)),
-  });
+  }, streamHandlers);
   const generatedPlan = generatedResponse.plan;
 
   if (!generatedPlan) {
     throw new Error('模型没有返回可审查的工具计划。');
   }
 
-  return convertGeneratedAgentPlan(tool, papers, generatedPlan);
+  const plan = convertGeneratedAgentPlan(tool, papers, generatedPlan);
+  if (plan.tool !== tool) throw new Error('Buddy returned a different operation. No changes were made.');
+  return plan;
 }
 
 export async function runConversationalLibraryAgent({

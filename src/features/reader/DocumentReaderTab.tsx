@@ -1,3 +1,4 @@
+import { trackColumnResize } from '../../utils/columnResize';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { registerInstallSave } from '../../services/pendingWrites';
 import ReaderWorkspace from './ReaderWorkspace';
@@ -4737,21 +4738,7 @@ function DocumentReaderTab({
       setIsDraggingSplitter(false);
     };
 
-    const previousUserSelect = globalThis.document.body.style.userSelect;
-    const previousCursor = globalThis.document.body.style.cursor;
-
-    globalThis.document.body.style.userSelect = 'none';
-    globalThis.document.body.style.cursor = 'col-resize';
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-
-    return () => {
-      globalThis.document.body.style.userSelect = previousUserSelect;
-      globalThis.document.body.style.cursor = previousCursor;
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-    };
+    return trackColumnResize(handlePointerMove, handlePointerUp);
   }, [isDraggingSplitter]);
 
   const handleBridgeTranslate = useCallback(() => {

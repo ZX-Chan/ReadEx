@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useWheelScrollDelegate } from '../../hooks/useWheelScrollDelegate';
 import {
   applyLibraryAgentPlan,
+  buildToolUseLibraryAgentPlan,
   loadLibraryAgentAvailableModelPresets,
   loadLibraryAgentModelPresetById,
   runConversationalLibraryAgent,
@@ -11,7 +12,11 @@ import {
   type LibraryAgentStreamHandlers,
 } from '../../services/libraryAgent';
 import { listLibraryCategories, listLibraryPapers } from '../../services/library';
-import { emitLibraryDataUpdated } from '../literature/libraryEvents';
+import { emitLibraryDataUpdated, LIBRARY_DATA_UPDATED_EVENT } from '../literature/libraryEvents';
+import { BuddyOrganizeDialog, type OrganizeTarget } from './BuddyOrganizeDialog';
+import { organizeSuggestions, parseBuddyAction, scopedPlan } from './buddyActions';
+import { saveWithFeedback } from '../desk/DeskFeedback';
+import { useReadingDesk } from '../desk/useReadingDesk';
 import type { LiteratureCategory, LiteraturePaper } from '../../types/library';
 import type {
   AgentReasoningDisplayMode,
@@ -46,6 +51,7 @@ import {
   newAgentSessionId,
   newMessageId,
   paperMatchesQuery,
+  organizeShortcut,
   promptSuggestions,
   promptSuggestionsEn,
   saveAgentHistorySessions,
@@ -89,21 +95,6 @@ function createAgentRagCitationJumpRequestId(): string {
   return `agent-rag-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
 }
 
-const agentWelcomeText = {
-  zh: '直接输入问题即可。如需限定范围，可选择文献；未选择时默认使用全库。',
-  en: 'Type naturally. Select papers to limit scope; defaults to the full library.',
-};
-
-const agentWelcomeMeta = {
-  zh: '智能分类 · 标签建议 · 确认后写入本地文库',
-  en: 'Auto classification · tag suggestions · confirm before local writes',
-};
-
-const agentWelcomeTraceSummary = {
-  zh: '未选择文献时默认以全库作为候选。',
-  en: 'Uses the full library when no papers are manually selected.',
-};
-
 function AgentWorkspace() {
   const locale = useAppLocale();
   const l = useLocaleText();
@@ -114,6 +105,7 @@ function AgentWorkspace() {
   const [composerValue, setComposerValue] = useState('');
   const [lastInstruction, setLastInstruction] = useState('');
   const [agentModelPresets, setAgentModelPresets] = useState<QaModelPreset[]>([]);
+  const [organizing, setOrganizing] = useState<OrganizeTarget>();
   const [plan, setPlan] = useState<LibraryAgentPlan | null>(null);
   const [approvedItemIds, setApprovedItemIds] = useState<Set<string>>(() => new Set());
   const [expandedStepKeys, setExpandedStepKeys] = useState<Set<string>>(() => new Set());
@@ -199,7 +191,7 @@ function AgentWorkspace() {
           id: 'welcome-intent',
           type: 'intent',
           title: l('等待用户指令', 'Waiting for user instruction'),
-          summary: l('可以在输入区选择文献限定范围；未选择时默认使用全库。', 'Select papers in the composer to narrow scope; defaults to the full library.'),
+          summary: l('选中文献后点「整理」，可在本机打标签或加入分类。', 'Select papers and choose Organize to tag or file them locally.'),
           status: 'waiting',
         },
       ],
@@ -244,7 +236,7 @@ function AgentWorkspace() {
         id: 'welcome-intent',
         type: 'intent',
         title: l('等待用户指令', 'Waiting for user instruction'),
-        summary: l('可以在输入区选择文献限定范围；未选择时默认使用全库。', 'Select papers in the composer to narrow scope; defaults to the full library.'),
+        summary: l('选中文献后点「整理」，可在本机打标签或加入分类。', 'Select papers and choose Organize to tag or file them locally.'),
         status: 'waiting',
       },
     ],
@@ -288,16 +280,14 @@ function AgentWorkspace() {
         listLibraryPapers({
           sortBy: 'manual',
           sortDirection: 'asc',
-          limit: 1000,
+          allMatches: true,
         }),
       ]);
 
       setCategories(nextCategories);
       setPapers(nextPapers);
-      setSelectedPaperIds((current) => {
-        const nextIds = new Set(nextPapers.map((paper) => paper.id));
-        return new Set([...current].filter((id) => nextIds.has(id)));
-      });
+      // Keep the explicit scope until the user edits it. Removing its last
+      // missing ID would silently turn a targeted task into a library-wide one.
       setStatusMessage(l(`已加载 ${nextPapers.length} 篇文献。`, `Loaded ${nextPapers.length} papers.`));
     } catch (nextError) {
       const message = nextError instanceof Error ? nextError.message : l('加载文库失败', 'Failed to load library');
@@ -310,6 +300,11 @@ function AgentWorkspace() {
 
   useEffect(() => {
     void refreshPapers();
+    const onLibraryChange = (event: Event) => {
+      if ((event as CustomEvent).detail?.source === 'buddy-organize') void refreshPapers();
+    };
+    window.addEventListener(LIBRARY_DATA_UPDATED_EVENT, onLibraryChange);
+    return () => window.removeEventListener(LIBRARY_DATA_UPDATED_EVENT, onLibraryChange);
   }, []);
 
   useEffect(() => {
@@ -535,13 +530,10 @@ function AgentWorkspace() {
   };
 
   const restoreDraftStateFromMessages = (sessionMessages: AgentChatMessage[]) => {
-    const latestPlanMessage = [...sessionMessages]
-      .reverse()
-      .find((message) => message.role === 'assistant' && message.plan);
-    const nextPlan = latestPlanMessage?.plan ?? null;
-
+    const latest = sessionMessages[sessionMessages.length - 1]?.plan;
+    const nextPlan = latest?.pending ? latest : null;
     setPlan(nextPlan);
-    setApprovedItemIds(new Set(nextPlan?.items.map((item) => item.id) ?? []));
+    setApprovedItemIds(new Set(nextPlan?.items.filter(item => !isPlanDeleteItem(item)).map(item => item.id) ?? []));
   };
 
   const setAgentSessionRunning = (sessionId: string, running: boolean) => {
@@ -580,8 +572,8 @@ function AgentWorkspace() {
     setSelectedPaperIds(new Set());
     setStatusMessage(
       l(
-        '已清空选择，未指定时默认使用全库。',
-        'Cleared selection. Defaults to the full library.',
+        '已清空选择。',
+        'Cleared selection.',
       ),
     );
   };
@@ -625,6 +617,17 @@ function AgentWorkspace() {
 
   const isPlanDeleteItem = (item: LibraryAgentPlan['items'][number]) =>
     item.tool === 'delete-category' || Boolean(item.deleteCategoryId || item.deleteCategoryName);
+
+  function finishPlan(session: string, completed: LibraryAgentPlan) {
+    const message = messages.find(msg => msg.plan?.id === completed.id);
+    if (message) updateSessionMessage(session, message.id, msg => ({
+      ...msg, plan: { ...completed, pending: false },
+    }));
+    if (activeSessionIdRef.current === session) {
+      setPlan(null);
+      setApprovedItemIds(new Set());
+    }
+  }
 
   const setNextPlan = (nextPlan: LibraryAgentPlan) => {
     setPlan(nextPlan);
@@ -749,6 +752,7 @@ function AgentWorkspace() {
       return;
     }
 
+    const shortcut = !agentAttachments.length && organizeShortcut(instruction);
     const explicitPaperScopeIds = uniquePaperScopeIds(inlinePaperIds ?? []);
     const fallbackPaperScopeIds =
       explicitPaperScopeIds.length === 0 && selectedPaperIds.size === 0
@@ -761,13 +765,26 @@ function AgentWorkspace() {
       ? papers.filter((paper) => inlinePaperIdSet.has(paper.id))
       : [];
     const useInlinePaperScope = inlinePapers.length > 0;
-    const categoryScope = useInlinePaperScope ? null : findMentionedCategoryScope(instruction, categories, papers);
+    if ((inlinePaperIdSet.size && inlinePapers.length !== inlinePaperIdSet.size) ||
+      (!inlinePaperIdSet.size && selectedPaperIds.size !== selectedPapers.length)) {
+      setError(l('部分文献已不在文库，请重新选择。', 'Some papers are missing. Select papers again.'));
+      return;
+    }
+    const categoryScope = useInlinePaperScope || selectedPaperIds.size ? null : findMentionedCategoryScope(instruction, categories, papers);
+    if (categoryScope && !categoryScope.papers.length) {
+      setError(l('这个分类中没有文献，请核对范围。', 'This folder is empty. Check the selection.'));
+      return;
+    }
     const useCategoryScope = !useInlinePaperScope && Boolean(categoryScope && categoryScope.papers.length > 0);
     const useFullLibraryCandidates =
       !useInlinePaperScope &&
       !useCategoryScope &&
       papers.length > 0 &&
-      (hasExplicitFullLibraryScope(instruction) || selectedPapers.length === 0);
+      selectedPapers.length === 0;
+    if (useFullLibraryCandidates && (shortcut || (papers.length > 1000 && !hasExplicitFullLibraryScope(instruction)))) {
+      setError(l('请先选择文献，或明确指定使用全库。', 'Select papers or explicitly request the full library.'));
+      return;
+    }
     const selectedPapersSnapshot = useInlinePaperScope
       ? inlinePapers
       : useCategoryScope
@@ -782,11 +799,11 @@ function AgentWorkspace() {
       : useFullLibraryCandidates
         ? papers.map((paper) => paper.id)
         : [...selectedPaperIds];
-    const paperScopesSnapshot = buildConversationPaperScopes(messages, selectedPaperIdsSnapshot);
-    const paperScopeCandidateIds = collectPaperScopeCandidateIds(paperScopesSnapshot);
+    const paperScopesSnapshot = buildConversationPaperScopes(shortcut ? [] : messages, selectedPaperIdsSnapshot);
+    const paperScopeCandidateIds = new Set(collectPaperScopeCandidateIds(paperScopesSnapshot));
     const selectedPaperCandidateSet = new Set(selectedPapersSnapshot.map((paper) => paper.id));
-    const modelPapersSnapshot = paperScopeCandidateIds.length > 0
-      ? papers.filter((paper) => selectedPaperCandidateSet.has(paper.id) || paperScopeCandidateIds.includes(paper.id))
+    const modelPapersSnapshot = paperScopeCandidateIds.size > 0
+      ? papers.filter((paper) => selectedPaperCandidateSet.has(paper.id) || paperScopeCandidateIds.has(paper.id))
       : selectedPapersSnapshot;
     const startedAt = performance.now();
     const assistantMessageId = newMessageId();
@@ -927,7 +944,15 @@ function AgentWorkspace() {
         );
       }
 
-      const result = await runConversationalLibraryAgent({
+      const result = shortcut ? {
+        kind: 'plan' as const,
+        plan: await buildToolUseLibraryAgentPlan({
+          tool: shortcut, papers: selectedPapersSnapshot, categories, instruction,
+          preset: runtimePreset, streamHandlers: agentStreamHandlers,
+          responseLanguage: locale === 'en-US' ? 'English' : 'Simplified Chinese',
+        }),
+        thinking: undefined, citations: undefined,
+      } : await runConversationalLibraryAgent({
         papers: modelPapersSnapshot,
         categories,
         instruction,
@@ -1017,7 +1042,11 @@ function AgentWorkspace() {
         return;
       }
 
-      const nextPlan = result.plan;
+      const nextPlan = scopedPlan(result.plan, selectedPaperCandidateSet, categories);
+      const omitted = result.plan.items.length - nextPlan.items.length;
+      if (omitted > 0 && !nextPlan.items.length) {
+        throw new Error(l('没有可安全定位的变更，请检查所选论文或分类的完整路径。', 'Check the selection and full folder paths. No changes could be matched.'));
+      }
       const nextToolCall = buildToolCallView(nextPlan, instruction, paperCount, durationMs, locale);
 
       updateSessionMessage(sessionId, assistantMessageId, (message) => ({
@@ -1032,7 +1061,8 @@ function AgentWorkspace() {
               `模型建议使用「${localizedToolLabel(nextPlan.tool)}」，但当前没有需要变更的计划项。`,
               `The model suggested "${localizedToolLabel(nextPlan.tool)}", but there are no changes to apply.`,
             ),
-        meta: `${toolFunctionName(nextPlan.tool)} · ${durationLabel(durationMs, locale)}`,
+        meta: `${toolFunctionName(nextPlan.tool)} · ${durationLabel(durationMs, locale)}` +
+          (omitted ? l(' · 已忽略 ' + omitted + ' 项范围外或不匹配的操作', ' · Skipped ' + omitted + ' unmatched actions') : ''),
         thinking: result.thinking,
         ragCitations: result.citations,
         trace: buildSuccessTrace(instruction, paperCount, nextPlan, durationMs, locale),
@@ -1112,7 +1142,28 @@ function AgentWorkspace() {
   };
 
   const submitPrompt = (value: string) => {
-    void runAgent(value);
+    const action = parseBuddyAction(value);
+    if (!action || (action.kind !== 'organize' && action.kind !== 'enqueue')) {
+      void runAgent(value);
+      return;
+    }
+    if (!selectedPaperIds.size || selectedPaperIds.size !== selectedPapers.length) {
+      setError(l('请重新选择要整理的文献。', 'Choose the papers to organize.'));
+      return;
+    }
+    setError('');
+    const ids = [...selectedPaperIds];
+    if (action.kind === 'organize') {
+      setOrganizing({ ids, action, command: value });
+      return;
+    }
+    const queued = new Set(useReadingDesk.getState().queue);
+    if (ids.every(id => queued.has(id))) {
+      setStatusMessage(l('选中的文献已在稍后读中', 'Already in your reading list'));
+      return;
+    }
+    if (saveWithFeedback({ kind: 'enqueue', ids })) setComposerValue('');
+    else setError(l('保存失败，请检查本机存储。', 'Could not save. Check local storage.'));
   };
 
   const executeApplyPlan = async (options?: { applyCategories?: boolean; applyTags?: boolean }) => {
@@ -1143,11 +1194,10 @@ function AgentWorkspace() {
     try {
       const result = await applyLibraryAgentPlan(planToApply, approvedIdsSnapshot, options);
 
+      finishPlan(sessionId, planToApply);
       await refreshPapers();
       emitLibraryDataUpdated('agent-plan');
       if (isTargetSessionActive()) {
-        setPlan(null);
-        setApprovedItemIds(new Set());
         setStatusMessage(
           l(
             `执行完成：成功 ${result.applied}，失败 ${result.failed}。`,
@@ -1182,8 +1232,7 @@ function AgentWorkspace() {
   };
 
   const cancelPlan = () => {
-    setPlan(null);
-    setApprovedItemIds(new Set());
+    if (plan) finishPlan(activeSessionId, plan);
     setStatusMessage(l('已取消当前计划。', 'Canceled the current plan.'));
   };
 
@@ -1454,6 +1503,18 @@ function AgentWorkspace() {
       setError(l('没有可执行的计划项。', 'There are no executable plan items.'));
       return;
     }
+    if (plan.tool === 'smart-tags' || plan.tool === 'classify') {
+      const suggestions = organizeSuggestions(plan.items.filter(item => approvedItemIds.has(item.id)), options);
+      if (!suggestions) {
+        setError(l('同一篇文献有多个目标分类，请分次勾选。', 'Review one destination per paper at a time.'));
+      } else if (!suggestions.size) {
+        setError(l('勾选的项目没有要应用的标签或分类。', 'No tags or folders selected.'));
+      } else {
+        setError('');
+        setOrganizing({ ids: [...suggestions.keys()], suggestions });
+      }
+      return;
+    }
     const deleteCount = plan.items.filter(
       (item) => approvedItemIds.has(item.id) && isPlanDeleteItem(item),
     ).length;
@@ -1496,7 +1557,19 @@ function AgentWorkspace() {
 
   return (
     <>
+    {organizing && <BuddyOrganizeDialog target={organizing} onClose={() => setOrganizing(undefined)}
+      onApplied={result => {
+        if (organizing.command === composerValue) setComposerValue('');
+        if (organizing.suggestions && plan) {
+          finishPlan(activeSessionId, plan);
+          appendAssistantMessageToSession(activeSessionId, l('已整理 ' + result.count + ' 篇文献。', 'Organized ' + result.count + ' papers.'));
+        }
+      }}
+      onUndone={() => {
+        if (organizing.suggestions) appendAssistantMessageToSession(activeSessionId, l('已撤销整理。', 'Organization undone.'));
+      }} />}
     <AgentWorkspaceView
+      onOrganizeSelected={() => setOrganizing({ ids: [...selectedPaperIds] })}
       activeSessionId={activeSessionId}
       activeSessionRunning={activeSessionRunning}
       agentAttachments={agentAttachments}
@@ -1607,7 +1680,8 @@ function AgentWorkspace() {
         `确认执行包含 ${pendingDeleteApply?.deleteCount ?? 0} 项删除分类的计划？`,
         `Apply plan with ${pendingDeleteApply?.deleteCount ?? 0} category deletion(s)?`,
       )}
-      description={l('将同时执行已勾选的删除分类操作。不会删除本地 PDF 文件。', 'Checked category deletions will run now. Local PDF files are kept.')}
+      description={l('将移除以下分类及子分类，保留本地 PDF。', 'These folders and their subfolders will be removed. Local PDFs are kept.') + ' ' +
+        (plan?.items.filter(item => approvedItemIds.has(item.id) && isPlanDeleteItem(item)).map(item => item.paperTitle).join(' · ') ?? '')}
       confirmLabel={l('确认应用', 'Apply Plan')}
       cancelLabel={l('取消', 'Cancel')}
       danger

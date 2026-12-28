@@ -1,0 +1,97 @@
+.rx-organize {
+  max-width: min(510px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--pq-border);
+  border-radius: 12px;
+  box-shadow: var(--pq-shadow-popover);
+  background: var(--pq-surface-elevated);
+  color: var(--pq-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.rx-organize :is(header, footer, button, .rx-org-title, .rx-org-keywords, .rx-org-done, .rx-org-details) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rx-organize header, .rx-organize footer {
+  flex-shrink: 0;
+  padding: 11px 18px;
+}
+.rx-organize header { border-bottom: 1px solid var(--pq-border); }
+.rx-organize header h2 { font-size: 14px; font-weight: 600; margin-right: auto; }
+.rx-organize footer { justify-content: flex-end; border-top: 1px solid var(--pq-border); }
+.rx-organize button { border-radius: 6px; padding: 5px; flex: none; }
+.rx-organize button:enabled:hover { background: var(--pq-hover); }
+.rx-organize button:disabled { opacity: .55; }
+.rx-organize footer button { padding: 6px 13px; font-weight: 500; }
+.rx-organize .rx-org-primary { color: var(--pq-accent-text); background: var(--pq-accent); }
+.rx-organize .rx-org-primary:enabled:hover { background: var(--pq-accent-hover); }
+.rx-org-body, .rx-org-loading, .rx-org-done { padding: 16px 20px; overflow: auto; }
+.rx-org-title { justify-content: space-between; }
+.rx-org-title strong, .rx-org-row strong { overflow-wrap: anywhere; font-weight: 550; }
+.rx-org-row strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rx-organize .rx-org-star { border: 1px solid var(--pq-border-strong); padding: 4px 8px; }
+.rx-organize button[aria-pressed=true], .rx-org-row[data-current=true] {
+  color: var(--pq-accent); background: var(--pq-accent-soft);
+}
+.rx-org-star[aria-pressed=true] svg { fill: currentColor; }
+.rx-org-label { display: block; margin-top: 13px; font-weight: 500; }
+.rx-org-label input {
+  margin-top: 5px;
+  height: 34px;
+  display: block;
+  width: 100%;
+  background: var(--pq-surface-1);
+  color: var(--pq-text);
+  padding: 0 32px 0 9px;
+  font-weight: 400;
+  border: 1px solid var(--pq-border-strong);
+  border-radius: 6px;
+}
+.rx-org-label input:focus-visible { outline: 2px solid var(--pq-accent); outline-offset: 1px; }
+.rx-org-folder { position: relative; }
+.rx-org-folder > button { position: absolute; top: 29px; right: 5px; }
+.rx-org-choices, .rx-org-rows {
+  max-height: min(175px, 25vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-top: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--pq-border);
+}
+.rx-org-choices button { width: 100%; padding-inline: 9px; text-align: left; overflow-wrap: anywhere; }
+.rx-organize header span, .rx-org-caption, .rx-org-keywords, .rx-org-details, .rx-org-done p {
+  font-size: 12px; color: var(--pq-text-muted);
+}
+.rx-org-keywords, .rx-org-details { flex-wrap: wrap; margin-top: 6px; overflow-wrap: anywhere; }
+.rx-org-keywords button { max-width: 100%; padding: 2px 5px; overflow-wrap: anywhere; background: var(--pq-surface-2); }
+.rx-org-caption { margin-top: 17px; }
+.rx-org-row { display: flex; gap: 9px; padding: 9px 10px; align-items: center; }
+.rx-org-row + .rx-org-row { border-top: 1px solid var(--pq-border); }
+.rx-org-row > div { flex: 1; min-width: 0; }
+.rx-org-row input { accent-color: var(--pq-accent); }
+.rx-org-row:has(input:not(:checked)) { color: var(--pq-text-muted); background: var(--pq-surface-2); }
+.rx-org-row:has(input:not(:checked)) .rx-org-details { display: none; }
+.rx-org-details:first-child { margin-top: 0; }
+.rx-org-details b {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--pq-accent-soft);
+  color: var(--pq-accent);
+  font-weight: 550;
+}
+.rx-organize [role=alert] { color: var(--pq-error); }
+.rx-org-warning { padding: 6px 18px 12px; }
+.rx-org-warning button { display: inline; text-decoration: underline; }
+.rx-org-done svg { color: var(--pq-accent); margin-right: 6px; }
+.rx-buddy-action { padding: 3px 4px 6px; color: var(--pq-accent); font-size: 12px; }
+.rx-buddy-action[role=alert] { color: var(--pq-error); }

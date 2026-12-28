@@ -1,3 +1,4 @@
+import { trackColumnResize } from '../../utils/columnResize';
 import {
   useCallback,
   useEffect,
@@ -1062,24 +1063,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       setDetailsPanelResizing(false);
     };
 
-    const previousUserSelect = document.body.style.userSelect;
-    const previousCursor = document.body.style.cursor;
-
-    document.body.style.userSelect = 'none';
-    document.body.style.cursor = 'col-resize';
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
-    window.addEventListener('blur', handlePointerUp);
-
-    return () => {
-      document.body.style.userSelect = previousUserSelect;
-      document.body.style.cursor = previousCursor;
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
-      window.removeEventListener('blur', handlePointerUp);
-    };
+    return trackColumnResize(handlePointerMove, handlePointerUp);
   }, [detailsPanelResizing]);
 
   useEffect(() => {
@@ -1097,24 +1081,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       setCategorySidebarResizing(false);
     };
 
-    const previousUserSelect = document.body.style.userSelect;
-    const previousCursor = document.body.style.cursor;
-
-    document.body.style.userSelect = 'none';
-    document.body.style.cursor = 'col-resize';
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
-    window.addEventListener('blur', handlePointerUp);
-
-    return () => {
-      document.body.style.userSelect = previousUserSelect;
-      document.body.style.cursor = previousCursor;
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
-      window.removeEventListener('blur', handlePointerUp);
-    };
+    return trackColumnResize(handlePointerMove, handlePointerUp);
   }, [categorySidebarResizing]);
 
   const handleStartCategorySidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {

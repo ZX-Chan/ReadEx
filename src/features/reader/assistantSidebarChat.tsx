@@ -40,6 +40,7 @@ import { BuddyClaimReview } from './BuddyClaimReview';
 import { inspectBuddyEvidence } from './buddyEvidence';
 import type { BuddyIndex } from './buddyIndex';
 import { formatBuddyAnswerMarkdown } from './buddyMarkdown';
+import { useBuddyActions } from './useBuddyActions';
 import { ReaderBuddyToolsBar } from './ReaderBuddyToolsBar';
 import { injectPageJumpLinks } from './readerBuddyTools';
 import type { LiteraturePaper } from '../../types/library';
@@ -1253,6 +1254,11 @@ export function ChatWorkspacePanel({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [selectionQuotePopover]);
+  const localActions = useBuddyActions({
+    input: composerInput.value, workspaceId: documentWorkspaceId, title: documentTitle,
+    page: currentPdfPage ?? buddyControls?.currentPage ?? 0, pageCount: buddyControls?.viewport?.pageCount,
+    onJump: onJumpToPdfPage, onInput: onInputChange, onSubmit,
+  });
   const promptReady = composerInput.value.trim().length > 0 && !selectedSessionRunning && !buddyControls?.loadingAttachments && !screenshotLoading;
   const issue = promptReady && hasBlocks ? buddyControls?.preview?.issue : undefined;
   // If indexing failed, allow an explicit retry. Always recheck the exact
@@ -1260,8 +1266,8 @@ export function ChatWorkspacePanel({
   const activeQaPreset =
     qaModelPresets.find((preset) => preset.id === selectedQaPresetId) ?? qaModelPresets[0] ?? null;
   const imageIssue = cliImageIssue(activeQaPreset, attachments, l);
-  const canSubmit = promptReady && !imageIssue && issue !== 'too-many-pages';
-  const issueText = imageIssue || (issue ? formatBuddyIssue(issue, l) : '');
+  const canSubmit = promptReady && (localActions.local || (!imageIssue && issue !== 'too-many-pages'));
+  const issueText = localActions.local ? '' : imageIssue || (issue ? formatBuddyIssue(issue, l) : '');
   const composerActions = [
     {
       key: 'image',
@@ -2532,7 +2538,9 @@ export function ChatWorkspacePanel({
               <span className="shrink-0 font-medium">{l('查看上次回答', 'View answer')}</span>
             </button>
           )}
+          {localActions.dialog}
           <ReaderBuddyToolsBar
+            onOrganize={localActions.open}
             questions={buddyControls?.questions}
             documentWorkspaceId={documentWorkspaceId}
             documentTitle={documentTitle}
@@ -2556,6 +2564,7 @@ export function ChatWorkspacePanel({
             ref={composerRef}
             className="pq-chat-composer pq-assistant-composer px-2.5 pb-2 pt-2"
           >
+            {!localActions.local && <>
             {buddyControls && hasBlocks && <BuddyReadingBar controls={buddyControls} hasAttachments={attachments.length > 0} />}
             {buddyControls && !selectedSessionRunning && !attachments.length && !buddyControls.loadingAttachments && onAddAttachment && (
               <BuddyGuideChip controls={buddyControls} onUse={({ page, text }) => {
@@ -2572,6 +2581,8 @@ export function ChatWorkspacePanel({
             {buddyControls && <BuddyReferenceLinks controls={buddyControls} />}
             {buddyControls && <BuddySectionChips controls={buddyControls} onJump={onJumpToPdfPage} />}
             {buddyControls && <BuddyFragmentPicker controls={buddyControls} onJump={onQaPassagePin ?? onQaPassageDoubleClick} />}
+            </>}
+            {localActions.notice}
             {issueText && issueText !== error && (
               <div role="status" className="px-1 pb-1 text-pq-sm leading-relaxed text-[var(--pq-error)]">
                 {issueText}
@@ -2592,7 +2603,7 @@ export function ChatWorkspacePanel({
 
                   event.preventDefault();
                   if (canSubmit) {
-                    onSubmit(event.currentTarget.value);
+                    localActions.submit(event.currentTarget.value);
                   }
                 }
               }}
@@ -2742,7 +2753,7 @@ export function ChatWorkspacePanel({
                 ) : (
                   <button type="button" disabled={!canSubmit} className="pq-ask-submit"
                     title={issueText || l('发送 (Enter)，Shift + Enter 换行', 'Send (Enter), Shift + Enter for a new line')}
-                    aria-label={l('发送', 'Send')} onClick={() => onSubmit(composerInput.value)}>
+                    aria-label={l('发送', 'Send')} onClick={() => localActions.submit(composerInput.value)}>
                     <ArrowUp size={16} strokeWidth={2.2} />
                   </button>
                 )}

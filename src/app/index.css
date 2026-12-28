@@ -2,6 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Center the hotspot on the divider. Honor the system cursor in forced colors. */
+@media (forced-colors: none) {
+  :root { --pq-column-cursor: url('./resize-column.svg') 12 12, col-resize; }
+}
+
+:root .cursor-col-resize {
+  cursor: var(--pq-column-cursor, col-resize);
+}
+
+html[data-resizing-columns], html[data-resizing-columns] * {
+  cursor: var(--pq-column-cursor, col-resize) !important;
+  user-select: none !important;
+}
+
 @layer components {
   .text-pq-xs {
     font-size: 0.6875rem;

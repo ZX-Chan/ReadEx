@@ -36,6 +36,14 @@ Suppose a paper claims that a position prior improves retrieval. You want to see
 
 Detection depends on the PDF text layer. Scans, columns and tables split across pages can confuse it. Check the preview, select the exact text or attach a crop. **A figure number includes text only. You decide when to send an image.**
 
+## Organize while you read
+
+Open a paper from your library and click **Organize** above Buddy’s input. You can also type `tag: RAG, reproduce` or `file under: Retrieval/Reranking`. When the local action hint appears, press Enter to review the tags and full folder path. New folders are marked in the preview. Applying keeps existing tags and folders. **Undo** is available until you close the result.
+
+For a batch, open **Buddy → Papers**, select the papers and choose **Organize**. To ask for suggestions, try the topic folder or tag example below the input. Use the pencil to edit individual proposals or uncheck papers to leave them unchanged.
+
+In a PDF, try `go to page 3`, `reminder: Check the baseline in Table 2` or `read later`. These commands run locally. Ordinary questions still go to your model.
+
 ## Pick up where you left off
 
 ![Morning at Cape Light. The library is in Shelf view. The cat at the bottom left opens the focus timer.](./docs/assets/readex-shelf-en.png)
@@ -82,6 +90,8 @@ Import PDFs or Zotero records, or add a paper by DOI, arXiv ID or ACL Anthology 
 | Action | Data and usage |
 | --- | --- |
 | Previewing references, saving questions, looking for clues, checking sentences, comparing numbers, writing ordinary notes and matching rankings | Runs locally. Automatic translation and overviews follow their own settings. |
+| **Organize** and commands marked as local | No model call. Tags, favorites and folders follow your library sync settings. Reminders and the reading list stay on this device. |
+| The library Buddy folder and tag examples | With the original prompt and no attachments, suggestions use selected paper metadata, abstract or overview excerpts, tags and folder information. No PDF text, conversation history or separate context decision request. |
 | **Ask about both** | Preview locally. **Send to Buddy** shares the question and the two quotes. It leaves out the full paper, chat history, images and unsent draft. |
 | Sending a question, regenerating, generating an overview, refining annotations with AI, asking a natural-language question in `hey` or testing a connection | Uses the configured service. Requests can include the question, excerpts, recent conversation or attachments. Full-text mode provides the entire extractable text for that turn. |
 | Displaying a venue with an ambiguous name | ReadEx can send its DOI to Crossref and, if enabled, OpenAlex. Title and author checks run locally. The result is cached on this device. |

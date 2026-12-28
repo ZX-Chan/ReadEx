@@ -463,7 +463,8 @@ function buildLibraryAgentModelRequest(options) {
     'Only use JSON for app actions. No fences or extra text. Propose changes for review, never claim they were applied.',
     'Plan schema: {"kind":"plan","plan":{"tool":"rename|metadata|smart-tags|clean-tags|classify|delete-category","summary":"...","items":[{"paperId":"...","title":"...","description":"...","before":"...","after":"...","update":{}}]}}.',
     'Use one item per target paper with exact IDs. For rename, include before, after and update.title identical to after. If the title rule is missing, ask one brief question. Use supplied metadata for simple title edits, tags or classification without requesting text.',
-    'For classify use targetCategoryName and optional targetCategoryParentName. Reuse folders and existing tags. Only delete a category when requested, with {"action":"delete-category","deleteCategoryId":"...","deleteCategoryName":"...","title":"..."} in items and no paperId.',
+    'For smart-tags, suggest additions in update.tags. For classify, use targetCategoryName and optional targetCategoryParentName. Reuse full paths and existing tags. Omit unrelated fields.',
+    'Only propose deletions when requested, in a separate delete-category plan. Each item needs deleteCategoryId and deleteCategoryName from categories. Never mix removals into a classification plan.',
     'Use {"kind":"choice-request","userChoices":{"question":"...","options":[{"label":"...","instruction":"..."}]}} only when a real decision requires distinct executable options.',
     typeof options.customSystemPrompt === 'string' ? options.customSystemPrompt.trim() : '',
   ].filter(Boolean).join('\n');

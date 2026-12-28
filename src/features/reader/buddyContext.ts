@@ -11,6 +11,8 @@ import { estimateTextTokens, findReadingOffset, findReadingPassage, fragmentAt, 
 
 export interface ReadingPosition {
   page: number;
+  /** Includes scanned and blank pages missing from the text index. */
+  pageCount?: number;
   /** The closest visible line to the reading guide or viewport center. */
   guided?: boolean;
   /** Character under the guide within the measured line. */

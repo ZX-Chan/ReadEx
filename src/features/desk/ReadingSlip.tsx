@@ -43,17 +43,18 @@ export function SlipButton(props: SlipProps) {
   );
 }
 
-function SlipEditor({ page, workspaceId, title, onJump, saved, close }: SlipProps & {
+export function SlipEditor({ page, workspaceId, title, onJump, saved, close, suggested, onSaved }: SlipProps & {
   saved?: ReadingSlip; close: () => void;
+  suggested?: string; onSaved?: () => void;
 }) {
   const l = useLocaleText();
-  const [draft, setDraft] = useState(saved?.thought ?? '');
-  const [target, setTarget] = useState(saved?.page ?? page);
+  const [draft, setDraft] = useState(suggested ?? saved?.thought ?? '');
+  const [target, setTarget] = useState(suggested ? page : saved?.page ?? page);
   const [failed, setFailed] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const commit = () => {
     const ok = saveWithFeedback({ kind: 'write', slip: { workspaceId, label: title, thought: draft, page: target, updatedAt: Date.now() } });
-    if (ok) close();
+    if (ok) { onSaved?.(); close(); }
     else setFailed(true);
   };
   return (
@@ -77,6 +78,9 @@ function SlipEditor({ page, workspaceId, title, onJump, saved, close }: SlipProp
           <CornerUpLeft size={14} />{l('回到标记', 'Go to mark')}
         </button>}
       </div>
+      {suggested && saved && <p className="break-words text-pq-sm text-[var(--pq-text-muted)]">
+        {l('保存后会替换原便签', 'Saving replaces the previous reminder')} · {saved.thought || 'p.' + saved.page}
+      </p>}
       <textarea data-slip-draft data-dialog-focus rows={3} maxLength={SLIP_LIMIT} value={draft}
         aria-label={l('下次接着想', 'For next time')}
         onKeyDown={event => {
@@ -94,7 +98,7 @@ function SlipEditor({ page, workspaceId, title, onJump, saved, close }: SlipProp
       </div>
       {failed && <p role="alert">{l('写入失败，便签还没保存。请检查本机存储空间。', 'Could not save. Check the available storage on this device.')}</p>}
       <div className="rx-slip-actions">
-        {saved && <button type="button" className="rx-remove-slip" onClick={() => {
+        {saved && !suggested && <button type="button" className="rx-remove-slip" onClick={() => {
           if (!deleting) return setDeleting(true);
           if (saveWithFeedback({ kind: 'erase', workspaceId })) close();
           else setFailed(true);

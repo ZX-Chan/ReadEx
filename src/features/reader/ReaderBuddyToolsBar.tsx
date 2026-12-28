@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, ExternalLink, Eye, GitCompare, Loader2, MessageCircleQuestion, Search, X } from 'lucide-react';
+import { BookOpen, ExternalLink, Eye, GitCompare, Loader2, MessageCircleQuestion, Search, Tags, X } from 'lucide-react';
 import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import { lookupLiteratureMetadata } from '../../services/metadata';
@@ -18,6 +18,7 @@ import {
 } from './readerBuddyTools';
 
 interface ReaderBuddyToolsBarProps {
+  onOrganize?: () => void;
   questions?: import('./useReadingQuestions').QuestionControls;
   documentWorkspaceId: string;
   documentTitle: string;
@@ -34,6 +35,7 @@ interface ReaderBuddyToolsBarProps {
 type ToolPanel = 'lens' | 'diff' | 'ref' | null;
 
 export function ReaderBuddyToolsBar({
+  onOrganize,
   documentWorkspaceId,
   documentTitle,
   libraryPapers,
@@ -200,6 +202,12 @@ export function ReaderBuddyToolsBar({
         <Search className="h-3 w-3" strokeWidth={1.8} />
         <span>{l('查引用', 'Ref')}</span>
       </button>
+
+      {onOrganize && <button type="button" data-organize-paper onClick={() => { setOpenPanel(null); onOrganize(); }}
+        className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] px-1.5 text-pq-xs font-medium text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+        title={l('给本文加标签、归类或收藏，不调用模型', 'Tag, file or favorite this paper locally')}>
+        <Tags size={13} />{l('整理', 'Organize')}
+      </button>}
 
       {!!questions?.total && (
         <button type="button" onClick={() => questions.open()} className="rx-question-trigger" data-questions

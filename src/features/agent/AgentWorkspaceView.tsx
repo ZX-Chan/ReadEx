@@ -1,3 +1,6 @@
+import { organizeShortcut } from './AgentWorkspace.model';
+import { parseBuddyAction } from './buddyActions';
+import { trackColumnResize } from '../../utils/columnResize';
 import {
   useCallback,
   useEffect,
@@ -116,6 +119,7 @@ interface AgentWorkspaceViewProps {
   onSelectFileAttachments: () => void;
   onSelectImageAttachments: () => void;
   onSubmitPrompt: (value: string) => void;
+  onOrganizeSelected: () => void;
   onStopAgent?: () => void;
   onToggleAgentRag: () => void;
   onTogglePaper: (paperId: string) => void;
@@ -339,6 +343,7 @@ export default function AgentWorkspaceView({
   onSelectFileAttachments,
   onSelectImageAttachments,
   onSubmitPrompt,
+  onOrganizeSelected,
   onStopAgent,
   onToggleAgentRag,
   onTogglePaper,
@@ -507,26 +512,17 @@ export default function AgentWorkspaceView({
 
   const startHistorySidebarResize = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
       event.preventDefault();
       const startX = event.clientX;
       const startWidth = historySidebarWidth;
       setHistorySidebarResizing(true);
-      document.body.style.cursor = 'col-resize';
-      document.body.style.userSelect = 'none';
 
       const onMove = (moveEvent: globalThis.PointerEvent) => {
         const nextWidth = Math.min(420, Math.max(160, Math.round(startWidth + (moveEvent.clientX - startX))));
         setHistorySidebarWidth(nextWidth);
       };
-      const onUp = () => {
-        setHistorySidebarResizing(false);
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
+      trackColumnResize(onMove, () => setHistorySidebarResizing(false));
     },
     [historySidebarWidth],
   );
@@ -545,14 +541,21 @@ export default function AgentWorkspaceView({
     const minH = isFreshAgentSession ? 46 : 28;
     el.style.height = `${Math.min(160, Math.max(minH, el.scrollHeight))}px`;
   }, [composerInput.value, isFreshAgentSession]);
+  const action = parseBuddyAction(composerInput.value);
+  const metadataTask = !agentAttachments.length && organizeShortcut(composerInput.value);
+  const localAction = action?.kind === 'organize' || action?.kind === 'enqueue';
   const canSubmitPrompt = !activeSessionRunning && composerInput.value.trim().length > 0;
   const submitCurrentPrompt = useCallback(() => {
     if (!canSubmitPrompt) {
       return;
     }
 
+    if (localAction || metadataTask) {
+      setPaperToolOpen(selectedPaperIds.size === 0);
+      if (!selectedPaperIds.size) return;
+    }
     onSubmitPrompt(composerInput.value);
-  }, [canSubmitPrompt, composerInput.value, onSubmitPrompt]);
+  }, [canSubmitPrompt, composerInput.value, localAction, metadataTask, selectedPaperIds.size, onSubmitPrompt]);
 
   const historyDrawerOverlay = isCompactAgent && !historySidebarCollapsed;
 
@@ -1087,6 +1090,15 @@ export default function AgentWorkspaceView({
                       : 'pq-chat-composer px-3 pb-2 pt-2.5'
                   }
                 >
+                  {metadataTask && <div className="rx-buddy-action" data-metadata-task role="status">
+                    {selectedPaperIds.size ? l('用选中的文献生成建议 · 发送元数据，不带全文和对话历史', 'Suggestions use selected metadata only. No PDF text or history.')
+                      : l('请先选择要整理的文献', 'Choose papers to organize first')}
+                  </div>}
+                  {localAction && <div className="rx-buddy-action" data-local-action role="status">
+                    {!selectedPaperIds.size ? l('请先选择文献', 'Select papers first')
+                      : action.kind === 'enqueue' ? l('加入稍后读', 'Add to reading list') : l('预览整理', 'Preview changes')}
+                    {l(' · 本机操作，不调用模型', ' · Local, no model call')}
+                  </div>}
                   <textarea
                     ref={composerTextareaRef}
                     value={composerInput.value}
@@ -1163,6 +1175,13 @@ export default function AgentWorkspaceView({
                           ? l(`${selectedPaperIds.size} 篇`, `${selectedPaperIds.size}`)
                           : l('文献', 'Papers')}
                       </button>
+                      {selectedPaperIds.size > 0 && <button type="button" data-organize-selected
+                        disabled={loading || activeSessionRunning || applyingPlan}
+                        onClick={() => { setPaperToolOpen(false); onOrganizeSelected(); }}
+                        className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] px-1.5 text-pq-sm font-medium text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
+                        title={l('给选中的文献加标签、归类或收藏', 'Tag, file or favorite selected papers')}>
+                        <Tags size={13} />{l('整理', 'Organize')}
+                      </button>}
                       <span aria-hidden="true" className="mx-1 h-3 w-px bg-[var(--pq-border)]" />
                       <ModelPresetPicker
                         l={l}

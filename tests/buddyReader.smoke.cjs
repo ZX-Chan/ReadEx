@@ -102,6 +102,7 @@ if (!process.versions.electron) {
       seed.close();
     }
     let largeLibrary = false;
+    let suggestionCalls = 0;
     let failSearchOnce = true;
     let binaryReads = 0;
     const textIndexes = [];
@@ -145,6 +146,23 @@ if (!process.versions.electron) {
         source:'datacite', doi:'10.48550/arxiv.2501.00001', authors:['Mock Author'], year:'2025',
         url:'https://example.invalid/public', abstractText:'Not selected',
       };
+      if (command === 'generate_library_agent_plan_openai_compatible_stream') {
+        suggestionCalls++;
+        const { papers, tool, allowContextRequest, messages } = args.options;
+        assert.equal(tool, 'classify');
+        assert.equal(allowContextRequest, false);
+        assert.equal(messages, undefined);
+        assert.deepEqual(papers.map(p => p.title).sort(), ['Conference sample A', 'Conference sample B']);
+        assert.ok(papers.every(p => !p.contextText));
+        return { kind: 'plan', plan: { tool, summary: '按主题归类', items: [
+          ...papers.map((p, i) => ({
+            paperId: p.id, title: '归类', targetCategoryName: '检索', targetCategoryParentName: i ? '视觉' : '语音',
+            update: { tags: ['实验'], title: 'Unexpected' },
+          })),
+          { paperId: result.paper.id, title: 'Unexpected', targetCategoryName: 'Unexpected' },
+          { action: 'delete-category', deleteCategoryName: 'Unexpected' },
+        ] } };
+      }
       if (command === 'ask_document_openai_compatible_stream') {
         requests.push(args.options);
         const focused = requests.length === 3;
@@ -202,6 +220,15 @@ if (!process.versions.electron) {
     }, 180);
     try {
       await exerciseChrome(window);
+      const organize = require('./buddyOrganize.smoke.cjs');
+      await window.webContents.executeJavaScript('(' + organize.toString() + ')(true)', true);
+      assert.equal(suggestionCalls, 1, 'Only the explicit suggestions task calls the model');
+      const restored = await backend.invoke('library_list_papers', { request: { allMatches: true } });
+      assert.ok(!restored.some(p => p.title === 'Unexpected' || p.tags.some(tag => ['实验', '核对后再读', '待复现'].includes(tag.name))));
+      assert.ok(!(await backend.invoke('library_list_categories')).some(c => c.name === '重排'));
+      assert.equal(requests.length, 0);
+      assert.deepEqual(unexpected, []);
+      console.log('PASS: explicit selection, exclude, cancel, local organization, scoped model proposal, edit and undo.');
       await exerciseLibrary(window.webContents);
       assert.equal(venueChecks, 1);
       const original = (await backend.invoke('library_list_papers',{request:{}})).find(p => p.title === 'Conference sample A');
@@ -346,6 +373,24 @@ async function exerciseChrome(win) {
   for (const item of await edges()) {
     assert.ok(Math.abs(item.offset) <= 1 && Math.abs(item.rule) <= 1 && item.hit, 'Divider and drag target must overlap panel edge, offset ' + item.offset);
   }
+  const cursor = await run(async () => {
+    const separator = document.querySelector('[aria-label="拖动调整检查器宽度"]');
+    const value = getComputedStyle(separator).cursor;
+    if (matchMedia('(forced-colors: active)').matches) return value === 'col-resize';
+    const url = value.match(/^url\("(.+?)"\) 12 12, col-resize$/)?.[1];
+    if (!url) return false;
+    const icon = new Image();
+    icon.src = url;
+    await icon.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 24;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(icon, 0, 0);
+    const pixels = new Uint32Array(ctx.getImageData(0, 0, 24, 24).data.buffer);
+    return pixels.filter(p => (p >>> 24) > 220 && (p & 255) < 60).length > 24 &&
+      pixels.filter(p => (p >>> 24) > 220 && (p & 255) > 230).length > 24;
+  });
+  assert.ok(cursor, 'A high-contrast resize cursor must load with the hotspot on the divider');
   const start = await run(() => {
     const el = document.querySelector('[aria-label="拖动调整检查器宽度"]');
     const initial = el.getBoundingClientRect().left;
@@ -362,13 +407,28 @@ async function exerciseChrome(win) {
     return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
   });
   const position = await handlePosition();
+  let cursorType;
+  const observeCursor = (_, type) => { cursorType = type; };
+  contents.on('cursor-changed', observeCursor);
+  contents.sendInputEvent({ type: 'mouseMove', x: position.x - 40, y: position.y });
+  await wait(90);
+  contents.sendInputEvent({ type: 'mouseMove', ...position });
+  await wait(90);
   contents.sendInputEvent({ type: 'mouseDown', ...position, button: 'left', clickCount: 1 });
   await wait(90);
   const target = { x: position.x - 28, y: position.y };
   contents.sendInputEvent({ type: 'mouseMove', ...target, modifiers: ['leftButtonDown'] });
   await wait(160);
+  assert.ok(await run(() => getComputedStyle(document.querySelector('[data-paper-row-id]')).cursor ===
+    getComputedStyle(document.querySelector('[aria-label="拖动调整检查器宽度"]')).cursor), 'Keep the drag cursor across other controls');
+  contents.off('cursor-changed', observeCursor);
+  if (process.platform === 'win32' && !await run(() => matchMedia('(forced-colors: active)').matches)) {
+    assert.equal(cursorType, 'custom', 'Windows must keep the outlined cursor during a drag');
+  }
   contents.sendInputEvent({ type: 'mouseUp', ...target, button: 'left', clickCount: 1 });
   await wait(350);
+  assert.ok(await run(() => getComputedStyle(document.querySelector('[data-paper-row-id]')).cursor !==
+    getComputedStyle(document.querySelector('[aria-label="拖动调整检查器宽度"]')).cursor), 'Release the drag cursor');
   assert.ok(Math.abs((await handlePosition()).x - target.x) <= 1, 'The inspector edge follows the pointer');
   for (const item of await edges()) assert.ok(Math.abs(item.offset) <= 1 && Math.abs(item.rule) <= 1 && item.hit);
   await run(() => document.querySelector('[aria-label="拖动调整检查器宽度"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
@@ -607,6 +667,25 @@ async function exerciseReader() {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, text);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   };
+  fill('给这篇论文打标签 RAG、复现，归到 检索/重排');
+  await until(() => el('[data-local-action]'), 'local paper command');
+  await click('.pq-ask-submit');
+  await until(() => el('[data-org-apply]:enabled'), 'review paper changes');
+  if (!el('.rx-org-row').innerText.includes('复现') || !el('.rx-org-title').innerText.includes('Offline reading study')) {
+    throw Error('Organization preview must use the current paper');
+  }
+  await click('[data-org-apply]');
+  await click('[data-org-undo]');
+  await until(() => !el('.rx-organize'), 'reader undo');
+  fill('记个便签：检查表 2');
+  await until(() => el('[data-local-action]'), 'reminder command');
+  await click('.pq-ask-submit');
+  await until(() => el('[data-slip-draft]')?.value === '检查表 2', 'editable reminder');
+  await click('.rx-slip-form button[aria-label="关闭"]');
+  fill('跳到第 999 页');
+  await until(() => el('[data-local-action]'), 'jump command');
+  await click('.pq-ask-submit');
+  await until(() => el('[data-local-action][role=alert]'), 'jump range');
   fill('图 1 有什么发现？');
   await until(() => el('[data-pin-reference=figure]'), 'separate reference pin');
   if (!el('.rx-reader-status').innerText.includes('Method') && !el('.rx-reader-status').innerText.includes('Context')) {

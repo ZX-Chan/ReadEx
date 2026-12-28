@@ -1,3 +1,4 @@
+import { trackColumnResize } from '../../../utils/columnResize';
 import clsx from 'clsx';
 import { usePageCommands } from '../../../components/pageCommands';
 import { ReadingBanner } from '../../appearance/ReadingBanner';
@@ -396,6 +397,7 @@ export default function LiteraturePaperList({
     min: number,
     max: number,
   ) => {
+    if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
     const startX = event.clientX;
@@ -429,8 +431,6 @@ export default function LiteraturePaperList({
     const minLeft = Math.min(min, Math.max(40, Math.round(startLeft + startRight - 40)));
     const minRight = Math.min(neighborCol === 'title' ? 140 : 44, Math.max(40, Math.round(startLeft + startRight - 40)));
 
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
     const onMove = (moveEvent: globalThis.PointerEvent) => {
       const rawDelta = moveEvent.clientX - startX;
       if (neighborCol) {
@@ -453,14 +453,7 @@ export default function LiteraturePaperList({
         [col]: Math.min(max, Math.max(min, Math.round(startLeft + rawDelta))),
       }));
     };
-    const onUp = () => {
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    trackColumnResize(onMove);
   };
 
   const INLINE_ONLY_COLS = useMemo(() => new Set<LibraryColumnKey>(['title', 'ccf', 'overview', 'readStatus']), []);

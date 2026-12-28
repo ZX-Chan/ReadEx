@@ -1,14 +1,9 @@
 import {
-  assignPaperToLibraryCategory,
-  createLibraryCategory,
   deleteLibraryCategory,
-  listLibraryCategories,
   updateLibraryPaper,
 } from './library';
 import { lookupLiteratureMetadata } from './metadata';
 import type {
-  CreateCategoryRequest,
-  LiteratureCategory,
   LiteraturePaper,
   UpdatePaperRequest,
 } from '../types/library';
@@ -649,42 +644,16 @@ export function buildAutoClassifyPlan(papers: LiteraturePaper[]): LibraryAgentPl
   };
 }
 
-function categoryKey(name: string, parentId: string | null): string {
-  return `${parentId ?? 'root'}::${normalizeComparable(name)}`;
-}
-
-async function ensureCategory(
-  categories: LiteratureCategory[],
-  request: CreateCategoryRequest,
-): Promise<{ category: LiteratureCategory; categories: LiteratureCategory[] }> {
-  const expectedKey = categoryKey(request.name, request.parentId ?? null);
-  const existing = categories.find(
-    (category) => categoryKey(category.name, category.parentId) === expectedKey,
-  );
-
-  if (existing) {
-    return { category: existing, categories };
-  }
-
-  const category = await createLibraryCategory(request);
-
-  return {
-    category,
-    categories: [...categories, category],
-  };
-}
-
 export async function applyLibraryAgentPlan(
   plan: LibraryAgentPlan,
   itemIds: Set<string>,
   options: { applyCategories?: boolean; applyTags?: boolean } = {},
 ): Promise<ApplyLibraryAgentPlanResult> {
-  const applyCategories = options.applyCategories !== false;
+  if (plan.tool === 'classify' || plan.tool === 'smart-tags') throw new Error('BUDDY_PREVIEW_REQUIRED');
   const applyTags = options.applyTags !== false;
   let applied = 0;
   let failed = 0;
   const errors: string[] = [];
-  let categories = await listLibraryCategories();
   const pendingDeletes: LibraryAgentPlanItem[] = [];
 
   for (const item of plan.items) {
@@ -718,48 +687,6 @@ export async function applyLibraryAgentPlan(
         }
       }
 
-      if (applyCategories && item.tool === 'classify' && item.targetCategoryName) {
-        const targetName = item.targetCategoryName.trim();
-        const parentName = item.targetCategoryParentName?.trim() || '';
-        let targetCategory = null;
-
-        if (!parentName) {
-          // Prefer reusing an existing user category with the same name anywhere in the library.
-          targetCategory = categories.find(
-            (cat) =>
-              !cat.isSystem &&
-              cat.name.trim().toLocaleLowerCase() === targetName.toLocaleLowerCase(),
-          ) ?? null;
-          if (!targetCategory) {
-            const created = await ensureCategory(categories, {
-              name: targetName,
-              parentId: null,
-            });
-            categories = created.categories;
-            targetCategory = created.category;
-          }
-        } else {
-          const parentResult = await ensureCategory(categories, {
-            name: parentName,
-            parentId: null,
-          });
-          categories = parentResult.categories;
-
-          const childResult = await ensureCategory(categories, {
-            name: targetName,
-            parentId: parentResult.category.id,
-          });
-          categories = childResult.categories;
-          targetCategory = childResult.category;
-        }
-
-        await assignPaperToLibraryCategory({
-          paperId: item.paperId,
-          categoryId: targetCategory.id,
-        });
-        didSomething = true;
-      }
-
       if (didSomething) {
         applied += 1;
       }
@@ -771,18 +698,10 @@ export async function applyLibraryAgentPlan(
 
   for (const item of pendingDeletes) {
     try {
-      const target = categories.find(
-        (cat) =>
-          !cat.isSystem &&
-          ((item.deleteCategoryId && cat.id === item.deleteCategoryId) ||
-            (item.deleteCategoryName &&
-              cat.name.trim().toLocaleLowerCase() === item.deleteCategoryName.trim().toLocaleLowerCase())),
-      );
-      if (!target) {
-        continue;
+      if (plan.tool !== 'delete-category' || !item.deleteCategoryId || !item.deleteCategoryPath?.length) {
+        throw new Error('BUDDY_STALE');
       }
-      await deleteLibraryCategory(target.id);
-      categories = categories.filter((cat) => cat.id !== target.id);
+      await deleteLibraryCategory(item.deleteCategoryId, item.deleteCategoryPath);
       applied += 1;
     } catch (error) {
       failed += 1;

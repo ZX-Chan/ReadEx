@@ -1,3 +1,4 @@
+const { createBuddyOrganizeCommands } = require('./buddyOrganize.cjs');
 const { recordConcurrentRemark } = require('./syncConflicts.cjs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -272,6 +273,7 @@ function createLibraryCommands(context) {
   }
 
   const commands = {
+    ...createBuddyOrganizeCommands(context),
     async library_init() {
       const library = store.load();
       await store.save(library);
@@ -432,12 +434,21 @@ function createLibraryCommands(context) {
       return attachCategoryCounts(library);
     },
 
-    async library_delete_category({ categoryId }) {
+    async library_delete_category({ categoryId, expectedPath }) {
       const library = store.load();
       const target = library.categories.find((item) => item.id === categoryId);
       if (!target) throw new Error('Category does not exist');
       if (target.isSystem) throw new Error('System categories cannot be deleted');
 
+      if (expectedPath !== undefined) {
+        if (!Array.isArray(expectedPath) || !expectedPath.length) throw new Error('BUDDY_INVALID');
+        let current = target;
+        for (const part of [...expectedPath].reverse()) {
+          if (!current || current.id !== part.id || current.name !== part.name) throw new Error('BUDDY_STALE');
+          current = current.parentId ? library.categories.find(c => c.id === current.parentId) : null;
+        }
+        if (current !== null) throw new Error('BUDDY_STALE');
+      }
       const removeIds = new Set([categoryId]);
       let changed = true;
       while (changed) {

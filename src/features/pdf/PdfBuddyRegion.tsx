@@ -42,7 +42,7 @@ function cropCanvas(drag: Drag, area: Rect, name: string): DocumentChatAttachmen
 }
 
 export function PdfBuddyRegion({
-  containerRef, page, active, textVersion, guidePoint, guideQuote, cropRequested, onCropRequestedChange, onPdfCrop,
+  containerRef, page, pageCount, active, textVersion, guidePoint, guideQuote, cropRequested, onCropRequestedChange, onPdfCrop,
   onPin, replacing, onReadingPosition,
 }: PdfBuddyProps & {
   containerRef: RefObject<HTMLDivElement>;
@@ -50,6 +50,7 @@ export function PdfBuddyRegion({
   replacing: boolean;
   guidePoint?: RefObject<GuidePoint>;
   page: number;
+  pageCount: number;
   textVersion: number;
   active: boolean;
 }) {
@@ -124,7 +125,7 @@ export function PdfBuddyRegion({
           : Math.floor((middleX - left) / Math.max(1, right - left) * target.text.length);
         ({ needle, lineChar } = guidedHit(segments, target, offset));
       }
-      onReadingPosition({ page: Number(host.dataset.pageNumber) || page, needle, lineChar,
+      onReadingPosition({ page: Number(host.dataset.pageNumber) || page, pageCount, needle, lineChar,
         ratio: (middle - rect.top) / rect.height, guided: !!guide });
     };
     const schedule = () => {
@@ -142,7 +143,7 @@ export function PdfBuddyRegion({
       container.removeEventListener(GUIDE_MOVE, schedule);
       resize.disconnect();
     };
-  }, [active, containerRef, page, textVersion, onReadingPosition, guidePoint]);
+  }, [active, containerRef, page, pageCount, textVersion, onReadingPosition, guidePoint]);
 
   useEffect(() => {
     const container = containerRef.current;

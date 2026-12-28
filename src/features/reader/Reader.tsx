@@ -1,3 +1,4 @@
+import { trackColumnResize } from '../../utils/columnResize';
 import {
   lazy,
   Suspense,
@@ -535,26 +536,10 @@ function Reader({ workspaceActive = true }: ReaderProps) {
       setReaderAssistantPanelResizing(false);
     };
 
-    const previousUserSelect = globalThis.document.body.style.userSelect;
-    const previousCursor = globalThis.document.body.style.cursor;
-
-    globalThis.document.body.style.userSelect = 'none';
-    globalThis.document.body.style.cursor = 'col-resize';
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
-
+    const stop = trackColumnResize(handlePointerMove, handlePointerUp);
     return () => {
-      if (rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
-      }
-
-      globalThis.document.body.style.userSelect = previousUserSelect;
-      globalThis.document.body.style.cursor = previousCursor;
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+      stop();
     };
   }, [readerAssistantPanelResizing]);
 
