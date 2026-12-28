@@ -146,7 +146,7 @@ export function CustomFieldsSection({ paperId, customColumns }: CustomFieldsSect
                       autoFocus
                       value={tagDraft}
                       onChange={(event) => setTagDraft(event.target.value)}
-                      placeholder={l('输入新值回车添加', 'New value…')}
+                      placeholder={l('新值', 'New value')}
                       className="h-6 min-w-0 flex-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm text-[var(--pq-text)] outline-none"
                     />
                     <button

@@ -36,12 +36,12 @@ export function PenLegend({ names, onSaved, onClose }: {
         <p>{l('本机所有论文通用。名字不会发给 Buddy 或写进 PDF。',
           'Names apply to all papers on this device. They stay out of prompts and PDF copies.')}</p>
         <div className="rx-pen-rows">
-          {PENS.map(({ key, sample }, index) => (
+          {PENS.map(({ key }, index) => (
             <label key={key}>
               <PenSwatch pen={key} />
               <span>{penName(key, english)}</span>
               <input data-pen-name={key} data-dialog-focus={!index || undefined} autoComplete="off" maxLength={32}
-                placeholder={l('如「' + sample[0] + '」', 'e.g. ' + sample[1])}
+                placeholder={l('自定义名称', 'Custom name')}
                 aria-invalid={tooLong(draft[key] ?? '')} value={draft[key] ?? ''}
                 onChange={event => { setDraft({ ...draft, [key]: event.target.value }); setFailed(false); }} />
             </label>

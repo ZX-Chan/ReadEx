@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { registerUnsentBuddyDraft } from '../../services/pendingWrites';
 import { useWheelScrollDelegate } from '../../hooks/useWheelScrollDelegate';
 import {
   applyLibraryAgentPlan,
@@ -114,6 +115,8 @@ function AgentWorkspace({ workspaceActive }: { workspaceActive: boolean }) {
   const [historySessions, setHistorySessions] = useState<AgentHistorySession[]>(() => loadAgentHistorySessions());
   const [historySidebarCollapsed, setHistorySidebarCollapsed] = useState(false);
   const [agentAttachments, setAgentAttachments] = useState<DocumentChatAttachment[]>([]);
+  const unsent = Boolean(composerValue.trim() || agentAttachments.length);
+  useEffect(() => unsent ? registerUnsentBuddyDraft() : undefined, [unsent]);
   const [agentRagEnabled, setAgentRagEnabled] = useState(false);
   const [selectedAgentPresetId, setSelectedAgentPresetId] = useState<string | null>(null);
   const [selectedAgentReasoningEffort, setSelectedAgentReasoningEffort] =
@@ -172,31 +175,16 @@ function AgentWorkspace({ workspaceActive }: { workspaceActive: boolean }) {
     applySendToAgent(consumePendingSendToAgent());
     return () => window.removeEventListener(SEND_TO_AGENT_EVENT, handleSendToAgent);
   }, []);
-  const [messages, setMessages] = useState<AgentChatMessage[]>(() => [
-    {
+  function createLocalizedWelcomeMessage(): AgentChatMessage {
+    return {
       id: newMessageId(),
       role: 'assistant',
-      content:
-        l(
-          '直接输入你的研究主题或整理需求，例如“我最近在研究数据库安全，帮我把相关论文分到 DB Security 并打上标签”。所有分类与标签修改在应用前都会先给你预览勾选。',
-          'Describe your research topic or task, e.g. "Classify papers related to database security into DB Security and suggest tags." Nothing changes until you approve.',
-        ),
-      meta: l(
-        '智能分类 · 标签建议 · 确认后写入本地文库',
-        'Auto classification · tag suggestions · confirm before writing locally',
-      ),
+      content: l('整理文库', 'Organize library'),
       createdAt: Date.now(),
-      trace: [
-        {
-          id: 'welcome-intent',
-          type: 'intent',
-          title: l('等待用户指令', 'Waiting for user instruction'),
-          summary: l('选中文献后点「整理」，可在本机打标签或加入分类。', 'Select papers and choose Organize to tag or file them locally.'),
-          status: 'waiting',
-        },
-      ],
-    },
-  ]);
+      trace: [{ id: 'welcome-intent', type: 'intent', title: 'Buddy', summary: '', status: 'waiting' }],
+    };
+  }
+  const [messages, setMessages] = useState<AgentChatMessage[]>(() => [createLocalizedWelcomeMessage()]);
   const [loading, setLoading] = useState(true);
   const [libraryError, setLibraryError] = useState('');
   const libraryRequest = useRef(0);
@@ -220,29 +208,6 @@ function AgentWorkspace({ workspaceActive }: { workspaceActive: boolean }) {
   const previousLastMessageIdRef = useRef<string | null>(null);
   const handleHistoryWheelCapture = useWheelScrollDelegate({ rootRef: historySidebarRef });
   const handleConversationWheelCapture = useWheelScrollDelegate({ rootRef: conversationPanelRef });
-
-  const createLocalizedWelcomeMessage = (): AgentChatMessage => ({
-    id: newMessageId(),
-    role: 'assistant',
-    content: l(
-      '直接输入你的研究主题或整理需求，例如“按主题整理文件夹并删掉空分类”。所有分类与标签修改在应用前都会先给你预览勾选。',
-      'Describe your topic or task, e.g. "Organize papers into topic folders and remove empty ones." Nothing changes until you approve.',
-    ),
-    meta: l(
-      '智能分类 · 标签建议 · 确认后写入本地文库',
-      'Auto classification · tag suggestions · confirm before local writes',
-    ),
-    createdAt: Date.now(),
-    trace: [
-      {
-        id: 'welcome-intent',
-        type: 'intent',
-        title: l('等待用户指令', 'Waiting for user instruction'),
-        summary: l('选中文献后点「整理」，可在本机打标签或加入分类。', 'Select papers and choose Organize to tag or file them locally.'),
-        status: 'waiting',
-      },
-    ],
-  });
 
   const filteredPapers = useMemo(
     () => papers.filter((paper) => paperMatchesQuery(paper, paperSearchQuery)),

@@ -40,6 +40,7 @@ module.exports = function offlineSettings() {
           Object.assign(status, {
             checkStatus: 'update-available', checkedAtMs: Date.now(), latestVersion: '1.4.1-demo',
             hasUpdate: true, canDownload: true, assetSize: 1234567,
+            releaseNotes: '# ReadEx v1.4.1-demo\n## 本次更新\n- **高亮对读** 支持 `PDF`\n- [说明](https://example.com)\n![test](https://example.com/image.png)\n## What’s new\n- Other language',
           });
         }
         return status;
@@ -58,6 +59,35 @@ module.exports = function offlineSettings() {
         unknown.push(command);
         throw Error('Unexpected service call: ' + command);
     }
+  }
+
+  async function exercisePrompt(contents) {
+    const run = fn => contents.executeJavaScript('(' + fn + ')()', true);
+    for (let i = 0; i < 70 && !await run(() => !!document.querySelector('[data-update-prompt]')); i++) await wait(80);
+    const preview = await run(() => {
+      const root = document.querySelector('[data-update-prompt]');
+      if (!root) return null;
+      return [root.querySelector('li strong')?.textContent, root.querySelector('code')?.textContent,
+        root.querySelector('a')?.href, !!root.querySelector('img'), root.innerText];
+    });
+    assert.ok(preview, 'Launch must offer an available release');
+    assert.deepEqual(preview.slice(0, 4), ['高亮对读', 'PDF', 'https://example.com/', false]);
+    assert.doesNotMatch(preview[4], /##|Other language|下载后由你|\*\*/);
+    assert.equal(calls.downloads, 0);
+    await run(() => document.querySelector('[data-update-prompt] input[type=checkbox]').click());
+    await run(() => [...document.querySelectorAll('[data-update-prompt] button')].find(b => b.innerText.includes('稍后')).click());
+    await wait(120);
+    assert.equal(await run(() => !!document.querySelector('[data-update-prompt]')), false);
+    assert.equal(await run(() => localStorage.getItem('readex-update-prompts')), 'off');
+    await run(() => document.querySelector('[data-update-badge]').click());
+    await wait(160);
+    assert.equal(await run(() => !!document.querySelector('[data-update-prompt]')), true);
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await wait(160);
+    assert.equal(await run(() => !!document.querySelector('[data-update-prompt]')), false);
+    assert.equal(calls.downloads, 0);
+    console.log('PASS: automatic update prompt, Markdown, no remote images, opt out, reopen and Escape.');
   }
 
   async function exercise(contents) {
@@ -143,23 +173,43 @@ module.exports = function offlineSettings() {
     await until(() => run(() => document.querySelector('[data-update-card]')?.innerText.includes('1.4.1-demo')), 'shared update');
     assert.equal(calls.checks, 1);
     assert.equal(statusReads, 2, 'reload observes one completion without polling');
-    await click('[data-update-card] button', '下载安装包');
-    await click('[data-update-card] button', '稍后');
+    assert.equal(await run(() => document.querySelector('#pref-update-prompts').checked), false);
+    assert.equal(await run(() => document.querySelector('.paperquay-settings header input').placeholder), '搜索设置');
+    await click('#pref-update-prompts');
+    assert.notEqual(await run(() => localStorage.getItem('readex-update-prompts')), 'off');
+    await click('[data-update-card] button', '下载更新');
     assert.equal(calls.installs, 0);
     await tab('同步与备份');
     await edit('sample/');
     await tab('网络与更新');
     await click('[data-update-card] button', '保存并重启');
+    assert.equal(await run(() => !!document.querySelector('[data-draft-warning]')), false);
     await until(() => run(() => !!document.querySelector('[data-sync-save-error]')), 'installation waits for a valid connection');
     assert.equal(calls.installs, 0);
     assert.equal(await repo(), 'sample/');
     await click('[data-sync-panel] button', '放弃改动');
+    await close();
+    await click('[data-tour="workspace-agent"]');
+    await until(() => run(() => document.querySelector('form.pq-chat-composer textarea')?.offsetWidth), 'Buddy composer');
+    await run(() => {
+      const field = document.querySelector('form.pq-chat-composer textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Keep this during restart');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('[data-tour="settings"]');
     await tab('网络与更新');
     broadcast('start', 'Sync in progress');
     await until(() => run(() => [...document.querySelectorAll('[data-update-card] button')].some(b =>
       b.innerText.includes('保存并重启') && b.disabled)), 'sync blocks restart');
     broadcast('failed', 'Sync interrupted');
     await click('[data-update-card] button', '保存并重启');
+    await until(() => run(() => !!document.querySelector('[data-draft-warning]')), 'restart warning for unsent Buddy drafts');
+    assert.equal(calls.installs, 0);
+    await click('[data-update-card] button', '取消');
+    assert.equal(await run(() => !!document.querySelector('[data-draft-warning]')), false);
+    assert.equal(await run(() => document.querySelector('form.pq-chat-composer textarea')?.value), 'Keep this during restart');
+    await click('[data-update-card] button', '保存并重启');
+    await click('[data-update-card] button', '仍然重启');
     await until(() => calls.installs, 'install command after saving');
     assert.equal(calls.downloads, 1);
     assert.equal(calls.installs, 1);
@@ -167,5 +217,5 @@ module.exports = function offlineSettings() {
     assert.equal(calls.runs, 1);
     assert.deepEqual(unknown, []);
   }
-  return { invoke, exercise };
+  return { invoke, exercise, exercisePrompt };
 };

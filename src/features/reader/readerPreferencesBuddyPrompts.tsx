@@ -139,35 +139,13 @@ export function ReaderPreferencesBuddyPrompts({
     }
   })();
 
-  const currentDescription = (() => {
-    switch (activeSurface) {
-      case 'workspace':
-        return l(
-          '控制左侧「Buddy」多论文对话、文库整理与笔记生成的整体风格与规范。',
-          'Controls Buddy Workspace multi-paper chat, library organization, and note generation.',
-        );
-      case 'readerQa':
-        return l(
-          '调整伴读的语气、详略和解释方式。页码引用由 ReadEx 自动处理。「当前段」默认使用精简版，自定义后两处共用。',
-          'Set the tone and level of detail. ReadEx handles page links. Passage uses a shorter default until you customize this prompt.',
-        );
-      case 'heySpotlight':
-        return l(
-          '决定 hey 如何筛选论文、解释匹配理由和追问线索。应用自动保留结果格式。',
-          'Appended to the hey library spotlight prompt (the JSON response schema is preserved automatically).',
-        );
-      case 'marginAnnotation':
-        return l(
-          '自定义将阅读器问答「提炼为 PDF 批注」时的指令（原文引文与问答内容会自动附在末尾）。',
-          'Customizes the instruction used when distilling a Reader Q&A into a PDF margin annotation (quote and Q&A are appended automatically).',
-        );
-      case 'lenses':
-        return l(
-          '决定所选视角重点回答什么。每次仅使用当前视角。',
-          'Customizes the prompt injected by each Reading Lens chip in the PDF reader sidebar.',
-        );
-    }
-  })();
+  const currentDescription = {
+    workspace: l('多论文问答、文库整理与笔记', 'Multi-paper chat, organization and notes'),
+    readerQa: l('自定义后，「当前段」也使用这份提示词。', 'Custom instructions also apply to Passage.'),
+    heySpotlight: l('筛选论文与追问线索', 'Paper search and follow-up questions'),
+    marginAnnotation: l('自动附上原文和问答。', 'Includes the quote and conversation.'),
+    lenses: l('仅用于所选视角。', 'Applies to the selected lens.'),
+  }[activeSurface];
 
   const isCurrentCustom =
     Boolean(currentStoredValue.trim()) && currentStoredValue.trim() !== currentDefault.trim();

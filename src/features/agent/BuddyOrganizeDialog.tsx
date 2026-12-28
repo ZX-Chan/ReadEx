@@ -153,7 +153,7 @@ export function BuddyOrganizeDialog({ target, onClose, onApplied, onUndone }: {
           </div>
           <label className="rx-org-label">{l('添加标签', 'Add tags')}
             <input type="text" autoFocus data-org-tags value={value.tags} spellCheck={false} disabled={busy}
-              placeholder={l('用逗号分隔，例如 RAG、待复现', 'Separate tags with commas')}
+              placeholder={l('标签（逗号分隔）', 'Separate tags with commas')}
               onChange={e => change({ tags: e.target.value })} />
           </label>
           {keywords.length > 0 && <div className="rx-org-keywords">
@@ -170,7 +170,7 @@ export function BuddyOrganizeDialog({ target, onClose, onApplied, onUndone }: {
             onKeyDown={e => { if (e.key === 'Escape' && picker) { e.stopPropagation(); setPicker(false); } }}>
             <label className="rx-org-label">{l('加入分类', 'Add to folder')}
               <input type="text" value={value.folder} data-org-folder disabled={busy} autoComplete="off"
-                placeholder={l('搜索已有分类，或输入 方向/子分类', 'Find a folder or enter Parent/Child')}
+                placeholder={l('搜索或新建分类', 'Find or create a folder')}
                 onChange={e => { change({ folder: e.target.value, selectedId: undefined }); setPicker(true); }} />
             </label>
             <button type="button" disabled={busy} aria-expanded={picker} aria-label={l('选择分类', 'Choose folder')} onClick={() => setPicker(!picker)}><ChevronDown size={15} /></button>

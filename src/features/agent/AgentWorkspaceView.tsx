@@ -745,7 +745,7 @@ export default function AgentWorkspaceView({
               className={isFreshAgentSession ? 'hidden' : 'min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 py-4 sm:px-6'}
             >
               <div className="mx-auto max-w-[680px] space-y-5">
-                {messages.map((message) =>
+                {messages.filter(message => !message.trace?.some(step => step.id === 'welcome-intent')).map((message) =>
                   message.role === 'user' ? (
                     <UserMessageCard key={message.id} message={message} />
                   ) : (
@@ -795,27 +795,6 @@ export default function AgentWorkspaceView({
                     </h1>
                   </div>
                 ) : null}
-
-                <div className="hidden">
-                  {promptSuggestions.map((suggestion) => (
-                    <button
-                      key={suggestion}
-                      type="button"
-                      onClick={() => {
-                        onComposerChange(suggestion);
-                        setStatusMessage(
-                          l(
-                            '已填入示例指令，可直接发送或继续编辑。',
-                            'Example instruction inserted. Send it directly or keep editing.',
-                          ),
-                        );
-                      }}
-                      className={agentToolbarButtonClass}
-                    >
-                      {suggestion}
-                    </button>
-                  ))}
-                </div>
 
                 {libraryError || (!loading && missingCount > 0) ? (
                   <div role="alert" className="mb-2 flex items-center gap-2 text-pq-sm text-[var(--pq-text-secondary)]">
@@ -937,7 +916,7 @@ export default function AgentWorkspaceView({
                           <input
                             value={paperSearchQuery}
                             onChange={(event) => onPaperSearchQueryChange(event.target.value)}
-                            placeholder={l('搜索标题、作者、年份、标签...', 'Search title, author, year, tags...')}
+                            placeholder={l('搜索文献', 'Search papers')}
                             className="min-w-0 flex-1 bg-transparent text-pq-base text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
                           />
                         </label>
@@ -1150,7 +1129,7 @@ export default function AgentWorkspaceView({
                         ? 'block max-h-40 min-h-[46px] w-full resize-none border-0 bg-transparent px-0.5 py-0 text-pq-base leading-[1.5] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]'
                         : 'block max-h-40 min-h-[28px] w-full resize-none border-0 bg-transparent px-0.5 py-0 text-pq-base leading-[1.5] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]'
                     }
-                    placeholder={l('输入任务或问题，Enter 发送...', 'Ask anything, Enter to send...')}
+                    placeholder={l('输入任务或问题', 'Ask Buddy')}
                   />
                   <div className="mt-1.5 flex items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
@@ -1277,15 +1256,7 @@ export default function AgentWorkspaceView({
                       <button
                         key={suggestion}
                         type="button"
-                        onClick={() => {
-                          onComposerChange(suggestion);
-                          setStatusMessage(
-                            l(
-                              '已填入示例指令，可直接发送或继续编辑。',
-                              'Example instruction inserted. Send it directly or keep editing.',
-                            ),
-                          );
-                        }}
+                        onClick={() => onComposerChange(suggestion)}
                         className="rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 py-0.5 text-pq-sm text-[var(--pq-text-muted)] transition-colors hover:border-[var(--pq-border-strong)] hover:text-[var(--pq-text)]"
                       >
                         {suggestion}

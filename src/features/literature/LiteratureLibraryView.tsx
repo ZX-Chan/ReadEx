@@ -3679,15 +3679,11 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         }
         description={
           categoryNameDialog?.mode === 'create' && categoryNameDialog.parentCategory
-            ? l(`在“${categoryNameDialog.parentCategory.name}”下创建子分类。`, `Create a subcategory under "${categoryNameDialog.parentCategory.name}".`,
-              )
-            : categoryNameDialog?.mode === 'create'
-              ? l('分类会显示在文库目录树中，可通过拖拽调整位置。', 'The category will appear in the library tree and can be rearranged by drag and drop.')
-              : l('只会修改分类名称，不会移动或删除 PDF 文件。', 'Only the category name changes. Paper files are not moved or deleted.')
+            ? l(`上级分类 · ${categoryNameDialog.parentCategory.name}`, `Parent · ${categoryNameDialog.parentCategory.name}`)
+            : ''
         }
         label={l('分类名称', 'Category Name')}
         initialValue={categoryNameDialog?.mode === 'rename' ? categoryNameDialog.category.name : ''}
-        placeholder={l('例如：文献综述', 'e.g. Literature Review')}
         confirmLabel={categoryNameDialog?.mode === 'rename' ? l('保存', 'Save') : l('创建', 'Create')}
         cancelLabel={l('取消', 'Cancel')}
         busy={dialogBusy}
@@ -3706,13 +3702,11 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         title={l('添加自定义标签', 'Add Custom Tag')}
         description={
           tagDialogPaper
-            ? l(`为“${tagDialogPaper.title}”添加自定义标签。状态徽章不会保存为文献标签。`, `Add a custom tag to "${tagDialogPaper.title}". Status badges are not saved as paper tags.`,
-              )
+            ? tagDialogPaper.title
             : ''
         }
         label={l('标签名称', 'Tag Name')}
         initialValue=""
-        placeholder={l('例如：待读 / 方法 / 综述', 'e.g. To Read / Method / Review')}
         confirmLabel={l('添加', 'Add')}
         cancelLabel={l('取消', 'Cancel')}
         busy={dialogBusy}

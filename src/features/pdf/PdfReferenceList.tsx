@@ -33,7 +33,7 @@ export const PdfReferenceList = memo(function PdfReferenceList({ index, onPrevie
         <Search size={14} />
         <input value={query} spellCheck={false}
           aria-label={l('搜索图表、公式与参考文献', 'Search figures, tables, equations and references')}
-          placeholder={l('搜编号、题注或 p.12', 'Label, caption or p.12')}
+          placeholder={l('搜索图表', 'Search figures and tables')}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing) return;
             if (event.key === 'Enter' && first) { event.preventDefault(); onPreview(first, results); }

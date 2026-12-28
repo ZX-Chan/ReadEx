@@ -226,6 +226,7 @@ if (!process.versions.electron) {
       if (!frame) frame = window.webContents.capturePage().catch(() => {}).finally(() => { frame = undefined; });
     }, 180);
     try {
+      await services.exercisePrompt(window.webContents);
       await exerciseChrome(window);
       const organize = require('./buddyOrganize.smoke.cjs');
       await window.webContents.executeJavaScript('(' + organize.toString() + ')(true)', true);

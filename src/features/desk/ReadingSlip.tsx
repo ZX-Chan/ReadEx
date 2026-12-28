@@ -90,7 +90,7 @@ export function SlipEditor({ page, workspaceId, title, onJump, saved, close, sug
           }
         }}
         onChange={event => { setDraft(event.target.value); setDeleting(false); }}
-        placeholder={l('下次接着想什么？比如「图 3 的基线公平吗？」也可以只记页码。', 'What would you like to revisit? Leave blank to mark only the page.')}
+        placeholder={l('添加便签（可选）', 'Add a note (optional)')}
       />
       <div className="rx-slip-status">
         <span>{l('只存在本机', 'Only on this device')}</span>

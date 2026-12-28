@@ -249,10 +249,7 @@ function NotesDrawerContent({
               <textarea
                 value={workspaceNoteMarkdown}
                 onChange={(event) => onWorkspaceNoteChange(event.target.value)}
-                placeholder={l(
-                  '在这里输入 Markdown 笔记，例如：\n\n## 核心观点\n- 方法\n- 实验\n\n$$E = mc^2$$',
-                  'Write Markdown notes here, for example:\n\n## Key Ideas\n- Method\n- Experiments\n\n$$E = mc^2$$',
-                )}
+                placeholder={l('写笔记', 'Write a note')}
                 className={cn(
                   'pq-input w-full resize-y px-3.5 py-3 font-mono text-sm leading-7',
                   viewMode === 'split' ? 'min-h-[180px]' : 'min-h-[360px]',

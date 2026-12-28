@@ -226,7 +226,7 @@ function ReadingDesk({ tab, storageDir, onOpenPaper, canOpenLocal, onOpenLocal }
             <label className="rx-list-search">
               <Search size={15} />
               <input value={query} onChange={event => setQuery(event.target.value)}
-                placeholder={l('查标题、作者、DOI 或便签', 'Search titles, authors, DOIs or reminders')}
+                placeholder={l('搜索书桌', 'Search desk')}
                 aria-label={l('搜索清单', 'Search list')} />
               {query && <button type="button" onClick={() => setQuery('')} aria-label={l('清空', 'Clear')}><X size={14} /></button>}
             </label>

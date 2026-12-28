@@ -4,9 +4,8 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 
-const REPO_OWNER = 'ZX-Chan';
-const REPO_NAME = 'ReadEx';
-const GITHUB_API_HOST = 'api.github.com';
+const { readRelease, releaseCooldown, RELEASES } = require('./updateRelease.cjs');
+const { cleanUpdateCache } = require('./updateCache.cjs');
 const GITHUB_WEB_HOST = 'github.com';
 const TRUSTED_RELEASE_DOWNLOAD_HOSTS = new Set([
   'github.com',
@@ -72,14 +71,6 @@ function hashFileSha256(filePath) {
     stream.on('error', reject);
     stream.on('end', () => resolve(hasher.digest('hex')));
   });
-}
-
-function latestReleaseApiUrl() {
-  return `https://${GITHUB_API_HOST}/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
-}
-
-function defaultReleasesPageUrl() {
-  return `https://${GITHUB_WEB_HOST}/${REPO_OWNER}/${REPO_NAME}/releases`;
 }
 
 function cleanVersion(value) {
@@ -288,39 +279,28 @@ async function recordPendingInstallerCleanup(app, installerPath, targetVersion, 
   }
 }
 
-async function cleanupPendingInstaller(app) {
+async function cleanupPendingInstaller(app, delays = [2000, 6000, 15000]) {
   const metaPath = pendingCleanupFilePath(app);
-  if (!metaPath) return false;
+  const current = cleanVersion(app?.getVersion?.());
+  if (!metaPath || !current) return false;
+  let marker;
   try {
-    const raw = await fsp.readFile(metaPath, 'utf8');
-    const record = JSON.parse(raw);
-    const targetVersion = cleanVersion(record?.targetVersion);
-    const currentVersion = cleanVersion(app?.getVersion?.() || '0.0.0');
-    if (!targetVersion || compareVersions(currentVersion, targetVersion) < 0) return false;
-
-    // Legacy markers contain an absolute path, sometimes in Downloads. Retire
-    // the marker without touching that path, even if it still exists.
-    const name = String(record?.name || '');
-    const digest = parseSha256Digest(record?.sha256);
-    if (digest && /\.exe$/i.test(name) && name === safeDownloadFileName(name)) {
-      const file = stagedInstallerPath(app, targetVersion, name, digest);
-      try {
-        await checkStagingFolder(file);
-        const stat = await fsp.lstat(file);
-        if (stat.isFile() && await hashFileSha256(file) === digest) {
-          await fsp.unlink(file);
-          await fsp.rmdir(path.dirname(file)).catch(() => {});
-        }
-      } catch (error) {
-        if (error.code !== 'ENOENT') return false;
-      }
-    }
-    await fsp.rm(metaPath, { force: true });
-    return true;
-  } catch {
-    // No pending cleanup marker or unreadable
+    marker = JSON.parse(await fsp.readFile(metaPath, 'utf8'));
+  } catch { /* A marker is optional, including after interrupted installs. */ }
+  const root = path.join(path.dirname(metaPath), 'readex-updates');
+  const removed = await cleanUpdateCache(root, current, marker, {
+    delays, hashFile: hashFileSha256, checkFolder: checkStagingFolder, compare: compareVersions,
+  });
+  // Never dereference a legacy absolute Downloads path. Only retire the same
+  // marker we found on startup, not one written by a subsequent update.
+  const target = cleanVersion(marker?.targetVersion);
+  if (target && compareVersions(current, target) >= 0) {
+    try {
+      const latest = JSON.parse(await fsp.readFile(metaPath, 'utf8'));
+      if (JSON.stringify(latest) === JSON.stringify(marker)) await fsp.unlink(metaPath);
+    } catch { /* Retry on a future launch. */ }
   }
-  return false;
+  return removed;
 }
 
 function createUpdateCommands(context) {
@@ -328,7 +308,8 @@ function createUpdateCommands(context) {
   const fetchImpl = context.fetchImpl || resolveDefaultFetch();
 
   // Clean up previous installer automatically after a successful upgrade
-  const cleanup = cleanupPendingInstaller(app);
+  if (app?.isPackaged !== false) void cleanupPendingInstaller(app).catch(() => {});
+  const cooldown = releaseCooldown(app);
 
   const getShell = () => {
     if (context.shell) return context.shell;
@@ -339,13 +320,14 @@ function createUpdateCommands(context) {
     }
   };
 
-  const support = getAutoUpdateSupport(app);
+  const support = getAutoUpdateSupport(app, context.platform);
   let state = {
     currentVersion: cleanVersion(app?.getVersion?.() || '0.0.0'),
     latestVersion: '',
     hasUpdate: false,
     checkStatus: 'idle',
-    releaseUrl: defaultReleasesPageUrl(),
+    retryAtMs: 0,
+    releaseUrl: RELEASES,
     releaseName: '',
     releaseNotes: '',
     publishedAt: '',
@@ -401,40 +383,23 @@ function createUpdateCommands(context) {
     const timeout = setTimeout(() => controller.abort(), 12000);
 
     try {
-      const response = await fetchImpl(latestReleaseApiUrl(), {
-        method: 'GET',
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': `ReadEx/${currentVersion}`,
-        },
-        signal: controller.signal,
+      const data = await readRelease({
+        fetchImpl, currentVersion, signal: controller.signal, cooldown,
+        useWindowsFeed: support.supported, trusted: isTrustedReleaseDownloadUrl, compare: compareVersions,
       });
-
-      if (!response.ok) {
-        if (response.status === 403) {
-          throw new Error('GitHub API 请求频率受限 (HTTP 403)，请稍后再试或点击「发布页」手动查看。');
-        }
-        if (response.status === 404) {
-          throw new Error('未在 GitHub 找到已发布的正式版本 (HTTP 404)。');
-        }
-        throw new Error(`连接 GitHub 检查更新失败 (HTTP ${response.status})。`);
-      }
-
-      const data = await response.json();
       const latestVersion = cleanVersion(data?.tag_name || data?.name || '');
       if (!latestVersion) {
-        throw new Error('未能解析 GitHub 最新版本号，请点击「发布页」手动确认。');
+        throw new Error('无法识别版本号');
       }
       const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
       const releaseAssets = Array.isArray(data?.assets) ? data.assets : [];
-      const matchedAsset = selectPlatformReleaseAsset(releaseAssets);
+      const matchedAsset = selectPlatformReleaseAsset(releaseAssets, context.platform);
       const rawDownloadUrl = matchedAsset?.browser_download_url || '';
       const trustedDownloadUrl = rawDownloadUrl && isTrustedReleaseDownloadUrl(rawDownloadUrl)
         ? rawDownloadUrl
         : '';
       let assetSha256 = matchedAsset ? parseSha256Digest(matchedAsset.digest) : '';
-      if (!assetSha256 && matchedAsset && trustedDownloadUrl) {
+      if (hasUpdate && !assetSha256 && matchedAsset && trustedDownloadUrl) {
         const checksumAsset = releaseAssets.find(
           (item) =>
             item &&
@@ -464,12 +429,11 @@ function createUpdateCommands(context) {
       }
       const safeReleaseUrl = isTrustedReleasePageUrl(data?.html_url)
         ? String(data.html_url)
-        : defaultReleasesPageUrl();
+        : RELEASES;
 
       const canDownload = Boolean(hasUpdate && trustedDownloadUrl && assetSha256);
       let downloadedPath = '';
       if (canDownload && app?.getPath) {
-        await cleanup;
         const candidate = stagedInstallerPath(app, latestVersion, matchedAsset.name, assetSha256);
         try {
           await checkStagingFolder(candidate);
@@ -500,21 +464,23 @@ function createUpdateCommands(context) {
         downloadProgress: null,
         checkedAtMs,
         lastSuccessfulCheckAtMs: checkedAtMs,
+        retryAtMs: 0,
         checking: false,
         error: '',
       };
       return { ...state };
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : String(error);
-      const isNetworkError = /fetch failed|ECONNREFUSED|ENOTFOUND|ECONNRESET|ETIMEDOUT|network/i.test(rawMessage);
+      const isNetworkError = /fetch failed|ECONNREFUSED|ENOTFOUND|ECONNRESET|ETIMEDOUT|network|net::ERR_/i.test(rawMessage);
       const message = error?.name === 'AbortError'
-        ? '连接 GitHub 超时（12 秒），请检查网络或代理设置。'
+        ? '连接 GitHub 超时'
         : isNetworkError
-          ? `无法连接 GitHub（网络异常或代理未生效）：${rawMessage}`
+          ? '无法连接 GitHub'
           : rawMessage;
       state = {
         ...state,
         checkStatus: 'error',
+        retryAtMs: error?.retryAtMs || 0,
         checking: false,
         checkedAtMs: Date.now(),
         error: message,
@@ -525,6 +491,7 @@ function createUpdateCommands(context) {
     }
   }
 
+  let transfer;
   async function download(event) {
     if (!state.hasUpdate) throw new Error('没有可下载的新版本。');
     if (state.downloaded && state.downloadedPath) return { ...state };
@@ -539,6 +506,7 @@ function createUpdateCommands(context) {
     }
     const destPath = stagedInstallerPath(app, state.latestVersion, state.assetName, state.assetSha256);
     const tmpPath = destPath + '.part-' + crypto.randomUUID();
+    transfer = { cancelled: false, controller: null };
     state = {
       ...state,
       downloading: true,
@@ -559,6 +527,8 @@ function createUpdateCommands(context) {
 
       for (let attempt = 1; attempt <= maxDownloadAttempts; attempt += 1) {
         const controller = new AbortController();
+        if (transfer.cancelled) throw new Error('cancelled');
+        transfer.controller = controller;
         let stallTimer = setTimeout(() => controller.abort(), 25000);
         const resetStallTimer = () => {
           clearTimeout(stallTimer);
@@ -594,6 +564,7 @@ function createUpdateCommands(context) {
             while (true) {
               resetStallTimer();
               const { done, value } = await reader.read();
+              if (transfer.cancelled) throw new Error('cancelled');
               if (done) break;
               if (value) {
                 const chunkBuf = Buffer.from(value);
@@ -636,12 +607,13 @@ function createUpdateCommands(context) {
           lastDownloadErr = null;
           break;
         } catch (err) {
+          if (transfer.cancelled) throw err;
           if (err?.nonRetryable) {
             lastDownloadErr = err;
             break;
           }
           lastDownloadErr = err?.name === 'AbortError'
-            ? new Error('下载安装包超时卡顿（25 秒无响应），请检查网络或代理后重试。')
+            ? new Error('下载超时')
             : err;
           if (attempt < maxDownloadAttempts) {
             await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -655,6 +627,9 @@ function createUpdateCommands(context) {
         throw lastDownloadErr;
       }
 
+      if (transfer.cancelled) throw new Error('cancelled');
+      transfer = null;
+      await checkStagingFolder(destPath);
       await fsp.rm(destPath, { force: true }).catch(() => {});
       await fsp.rename(tmpPath, destPath);
 
@@ -670,11 +645,17 @@ function createUpdateCommands(context) {
       return { ...state };
     } catch (error) {
       await fsp.rm(tmpPath, { force: true }).catch(() => {});
+      if (transfer?.cancelled) {
+        state = { ...state, downloading: false, downloadProgress: null, error: '' };
+        return { ...state };
+      }
       state = {
         ...state, downloading: false, downloadProgress: null,
         error: error instanceof Error ? error.message : String(error),
       };
       throw error;
+    } finally {
+      transfer = null;
     }
   }
 
@@ -702,12 +683,13 @@ function createUpdateCommands(context) {
         throw new Error('安装包 SHA-256 校验失败，已中止安装。请重新下载。');
       }
       if (support.supported && state.downloadedPath.toLowerCase().endsWith('.exe')) {
-        await launchWindowsNsisInstaller(state.downloadedPath, { shell: getShell() });
         await recordPendingInstallerCleanup(app, state.downloadedPath, state.latestVersion, actual);
+        await launchWindowsNsisInstaller(state.downloadedPath, { shell: getShell() });
         setTimeout(() => app.quit(), 350);
       } else {
         const shell = getShell();
         if (!shell?.openPath) throw new Error('当前环境无法打开安装包。');
+        if (support.supported) await recordPendingInstallerCleanup(app, state.downloadedPath, state.latestVersion, actual);
         const error = await shell.openPath(state.downloadedPath);
         if (error) throw new Error('打开安装包失败：' + error);
         state = { ...state, installing: false };
@@ -732,13 +714,19 @@ function createUpdateCommands(context) {
     },
     app_update_check: () => exclusive('check', checkRelease),
     app_update_download: (_args, event) => exclusive('download', () => download(event)),
+    app_update_cancel_download: () => {
+      if (active?.kind !== 'download' || !transfer) return { ...state };
+      transfer.cancelled = true;
+      transfer.controller?.abort();
+      return active.result;
+    },
     app_update_install: () => exclusive('install', install),
 
     async app_update_open_release_page() {
       const electronShell = getShell();
       const targetUrl = isTrustedReleasePageUrl(state.releaseUrl)
         ? state.releaseUrl
-        : defaultReleasesPageUrl();
+        : RELEASES;
       if (electronShell?.openExternal) {
         await electronShell.openExternal(targetUrl);
       }

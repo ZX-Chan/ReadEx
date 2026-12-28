@@ -121,7 +121,7 @@ function PaperSelectionRequestCard({
             <input
               value={localSearchQuery}
               onChange={(event) => setLocalSearchQuery(event.target.value)}
-              placeholder={l('搜索标题、作者、年份、标签...', 'Search title, author, year, tags...')}
+              placeholder={l('搜索文献', 'Search papers')}
               className="min-w-0 flex-1 bg-transparent text-sm text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
             />
           </label>

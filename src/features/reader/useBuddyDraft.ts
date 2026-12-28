@@ -1,10 +1,13 @@
-import { useCallback, useMemo, useState, type SetStateAction } from 'react';
-import { emptyDraft, restoreUnsent, swapDraft, type Draft, type DraftContent, type DraftPrompt } from './buddyDrafts';
+import { useCallback, useEffect, useMemo, useState, type SetStateAction } from 'react';
+import { registerUnsentBuddyDraft } from '../../services/pendingWrites';
+import { emptyDraft, hasDraftContent, restoreUnsent, swapDraft, type Draft, type DraftContent, type DraftPrompt } from './buddyDrafts';
 
 // A draft stays in its own chat until the document is closed. The setters
 // capture the chat id so a late upload or failed request returns to its owner.
 export function useBuddyDraft(sessionId: string) {
   const [drafts, setDrafts] = useState<Map<string, Draft>>(() => new Map());
+  const unsent = [...drafts.values()].some(item => hasDraftContent(item) || item.saved.length || item.loadingAttachments);
+  useEffect(() => unsent ? registerUnsentBuddyDraft() : undefined, [unsent]);
   const draft = drafts.get(sessionId) ?? emptyDraft;
   const updateDraft = useCallback((id: string, transform: (draft: Draft) => Draft) => {
     setDrafts(current => {

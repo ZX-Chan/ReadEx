@@ -1868,7 +1868,7 @@ export default function KnowledgeGraphWorkspace() {
                     <input
                       value={relationLabel}
                       onChange={(e) => setRelationLabel(e.target.value)}
-                      placeholder={l('关系标签，如 extends', 'Label, e.g. extends')}
+                      placeholder={l('关系标签', 'Relationship label')}
                       className="pq-input h-7 w-full px-2 text-pq-sm"
                     />
                     <input

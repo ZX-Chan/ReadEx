@@ -288,7 +288,7 @@ export function ReaderBuddyToolsBar({
                 setRefError('');
                 setRefResult(null);
               }}
-              placeholder={l('输入 [17] 或标题关键词', 'Enter [17] or keyword')}
+              placeholder={l('搜索引用', 'Search references')}
               className="h-7 min-w-0 flex-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2 text-pq-sm text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
             />
             <button

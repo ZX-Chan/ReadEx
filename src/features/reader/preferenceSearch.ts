@@ -61,6 +61,7 @@ const index = [
     ['backup', '本地 JSON 备份', 'Portable backup', '备份 导入导出 扩展字段 视图 引用数 数据恢复 restore backup'],
   ]),
   ...group('updates', [
+    ['update-prompts', '发现新版本时弹窗', 'Show a dialog for new versions', '自动提示 提醒 更新弹窗 不再提示 update dialog notification reminder'],
     ['update', '软件更新', 'Software updates', '网络与更新 版本 检查更新 安装包 重启 下载 发布页 升级 version release installer'],
     ['http-proxy', '网络代理', 'HTTP proxy', '代理设置 全局代理 端口 socks5 network'],
   ]),

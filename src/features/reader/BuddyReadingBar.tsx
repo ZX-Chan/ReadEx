@@ -421,13 +421,13 @@ export function BuddyStarter({ controls, sessions, onFill, onResume }: {
           selected ? l('精读选中章节', 'Read selected section') :
           controls.pinned ? l('已固定第 ' + page + ' 页', 'Pinned to page ' + page) :
           l('正在读第 ' + page + ' 页', 'Reading page ' + page)}</h2>
-        {attachmentsOnly ? <p>{l('本轮不带其他段落和对话历史。点击附件可预览。', 'No other passages or chat history. Click an attachment to preview it.')}</p>
-          : scanned ? <p>{l('这篇 PDF 没有可读文本。框选后可用支持图片的模型提问。', 'This PDF has no readable text. Select a region to ask a vision model.')}</p>
-          : <p className="pq-starter-focus" title={selected ? heading : controls.visibleLine || heading}>
+        {attachmentsOnly ? <p>{l('仅附件，不含历史对话', 'Attachments only, no chat history')}</p>
+          : scanned ? <p>{l('未检测到文字，可框选图片提问。', 'No text detected. Select a region to ask about it.')}</p>
+          : (heading || (guidedLine && !showQuoteBelow) || equation || short) && <p className="pq-starter-focus" title={selected ? heading : controls.visibleLine || heading}>
               {guidedLine && !equation && !showQuoteBelow ? <span data-guide-line>{guidedLine}</span>
-                : equation ? l('先核对下方公式。上下标有误时，框选原图提问。', 'Check the expression below. If indices are lost, select the equation as an image.')
-                : short ? l('按版面估算段落。可在下方换段，不带对话历史。', 'Passages are inferred from layout. Step through them below. No chat history is sent.')
-                : heading || (showQuoteBelow ? l('看看输入框上方，确认尺内的句子。', 'Check the sentence above the composer.') : l('可直接问“这里是什么意思？”', 'Try asking “What does this mean?”'))}
+                : equation ? l('请核对公式的上下标', 'Check subscripts and superscripts')
+                : short ? l('仅当前段，不含历史对话', 'Current passage only, no chat history')
+                : heading}
             </p>}
         <div className="pq-buddy-prompts">
           {!scanned && prompts.map(item => (

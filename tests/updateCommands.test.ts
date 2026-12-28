@@ -479,6 +479,11 @@ test('cleanup ignores legacy paths, keeps replacements and does not expire an up
   await fs.writeFile(marker, JSON.stringify({ installerPath, targetVersion, createdAtMs: 1 }));
   await cleanupPendingInstaller(app);
   assert.equal(await fs.readFile(installerPath, 'utf8'), content);
+  // A completed upgrade also sweeps verified unmarked copies in the private cache.
+  await assert.rejects(fs.access(staged), { code: 'ENOENT' });
+  // Simulate a separate download on a machine still running the older version.
+  await fs.mkdir(path.dirname(staged), { recursive: true });
+  await fs.writeFile(staged, content);
   await recordPendingInstallerCleanup(app, staged, targetVersion, sha256);
   const record = JSON.parse(await fs.readFile(marker, 'utf8'));
   await fs.writeFile(marker, JSON.stringify({ ...record, createdAtMs: 1 }));

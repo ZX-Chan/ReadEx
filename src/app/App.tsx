@@ -53,6 +53,7 @@ import {
   subscribeGithubSyncState,
   type GithubSyncLiveState,
 } from '../services/githubSync';
+import { UpdatePrompt } from '../features/reader/UpdatePrompt';
 import { startAppUpdates, useAppUpdateStatus } from '../services/appUpdate';
 import type { NavLayout } from '../types/reader';
 
@@ -178,7 +179,8 @@ function App() {
   });
   const [palette, setPalette] = useState<'all' | 'actions' | null>(null);
   const update = useAppUpdateStatus();
-  const availableUpdateVersion = update?.hasUpdate && !update.postponed ? update.latestVersion : '';
+  const [updateRequested, setUpdateRequested] = useState(false);
+  const availableUpdateVersion = update?.hasUpdate ? update.latestVersion : '';
   const [syncLiveState, setSyncLiveState] = useState<GithubSyncLiveState | null>(null);
   const setThemeMode = useThemeStore(state => state.setMode);
   const sceneryOpen = useThemeStore(state => state.sceneryOpen);
@@ -663,12 +665,15 @@ function App() {
             {availableUpdateVersion ? (
               <button
                 type="button"
-                onClick={() => emitOpenPreferences('updates')}
+                data-update-badge
+                onClick={() => setUpdateRequested(true)}
                 className="pq-background-status hidden h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-soft)] px-2 text-pq-xs font-medium text-[var(--pq-accent)] transition-colors hover:bg-[var(--pq-accent-bg-hover)] sm:inline-flex"
                 title={isEnglish ? `New version v${availableUpdateVersion} available` : `发现新版本 v${availableUpdateVersion}，点击查看更新`}
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--pq-accent)]" />
-                <span>v{availableUpdateVersion}</span>
+                <span>{update?.downloading
+                  ? update.downloadProgress?.total ? update.downloadProgress.percent + '%' : (isEnglish ? 'Downloading…' : '下载中…')
+                  : update?.downloaded ? (isEnglish ? 'Ready' : '待安装') : 'v' + availableUpdateVersion}</span>
               </button>
             ) : null}
 
@@ -818,6 +823,7 @@ function App() {
           </main>
         </div>
 
+        {update?.hasUpdate && <UpdatePrompt status={update} requested={updateRequested} onClose={() => setUpdateRequested(false)} />}
         {jacket && <Suspense fallback={null}><JacketStudio key={jacket.id} request={jacket} /></Suspense>}
         {galleryOpen && <AppearanceDialog onClose={() => setGalleryOpen(false)} />}
         {sceneryOpen && <Suspense fallback={null}><SceneryWindow /></Suspense>}

@@ -78,7 +78,7 @@ export function HighlightPicker({ title, clips, draft, busy, initial, onInspect,
               if (e.key === 'Enter' && visible.length === 1) { e.preventDefault(); toggle(visible[0]); }
             }}
             aria-label={l('查找高亮和下划线', 'Find highlights and underlines')}
-            placeholder={l('搜索原句或页码，如 p.3', 'Find text or a page, e.g. p.3')} />
+            placeholder={l('搜索高亮', 'Search highlights')} />
           {query && <button type="button" onClick={() => setQuery('')} aria-label={l('清空搜索', 'Clear search')}><X size={14} /></button>}
         </label>
         <button type="button" data-picked-only disabled={!chosen.length}

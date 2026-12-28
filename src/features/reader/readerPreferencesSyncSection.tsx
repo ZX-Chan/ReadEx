@@ -473,11 +473,8 @@ export function ReaderPreferencesSyncSection({ l, editor }: ReaderPreferencesSyn
         <div className="flex items-center justify-between gap-x-4 gap-y-2 py-3 max-md:flex-wrap">
           <div className="min-w-0">
             <label htmlFor="pref-gh-sync-repo" className="text-pq-base font-medium text-[var(--pq-text)]">
-              {l('私有仓库（owner/repo）', 'Private Repository (owner/repo)')}
+              {l('仓库地址', 'Repository')}
             </label>
-            <div className="text-pq-sm text-[var(--pq-text-muted)]">
-              {l('建议新建一个专用 Private 仓库，例如 your-name/readex-sync', 'Use a dedicated private repo, e.g. your-name/readex-sync')}
-            </div>
           </div>
           <input
             id="pref-gh-sync-repo"
@@ -485,7 +482,7 @@ export function ReaderPreferencesSyncSection({ l, editor }: ReaderPreferencesSyn
             value={repoInput}
             disabled={isBusy}
             onChange={event => change('repoInput', event.target.value)}
-            placeholder="owner/readex-sync"
+            placeholder="owner/repo"
             className="pq-input h-8 max-w-full shrink-0 w-64 px-2.5 text-pq-base"
           />
         </div>
@@ -497,8 +494,8 @@ export function ReaderPreferencesSyncSection({ l, editor }: ReaderPreferencesSyn
             </label>
             <div className="text-pq-sm text-[var(--pq-text-muted)]">
               {config?.tokenConfigured
-                ? l('已保存本地令牌（需具备目标仓库 Contents: Read and write 权限）', 'Token saved locally (requires Contents: Read and write)')
-                : l('在 GitHub Settings → Fine-grained tokens 创建，授予目标仓库 Contents 读写权限', 'Create a Fine-grained token with Contents: Read and write')}
+                ? l('已保存在本机', 'Saved locally')
+                : l('需要仓库内容读写权限', 'Requires read and write access to Contents')}
             </div>
           </div>
           <div className="flex items-center gap-1.5">
@@ -561,11 +558,8 @@ export function ReaderPreferencesSyncSection({ l, editor }: ReaderPreferencesSyn
         <div className="flex items-center justify-between gap-x-4 gap-y-2 py-3 max-md:flex-wrap">
           <div>
             <label htmlFor="pref-gh-sync-startup" className="text-pq-base font-medium text-[var(--pq-text)]">
-              {l('启动 ReadEx 时自动双向同步', 'Auto-Sync on Startup')}
+              {l('启动时双向同步', 'Auto-Sync on Startup')}
             </label>
-            <div className="text-pq-sm text-[var(--pq-text-muted)]">
-              {l('启动后自动拉取并上传更改，与定时同步分别控制', 'Pull and push at launch independently of the interval')}
-            </div>
           </div>
           <SyncSwitch
             id="pref-gh-sync-startup"
@@ -578,11 +572,8 @@ export function ReaderPreferencesSyncSection({ l, editor }: ReaderPreferencesSyn
         <div className="flex items-center justify-between gap-x-4 gap-y-2 py-3 max-md:flex-wrap">
           <div>
             <label htmlFor="pref-gh-sync-interval" className="text-pq-base font-medium text-[var(--pq-text)]">
-              {l('后台定时自动同步', 'Periodic Background Sync')}
+              {l('定时双向同步', 'Scheduled sync')}
             </label>
-            <div className="text-pq-sm text-[var(--pq-text-muted)]">
-              {l('按设定间隔自动执行增量双向同步', 'Automatically runs incremental two-way sync on an interval')}
-            </div>
           </div>
           <select
             id="pref-gh-sync-interval"
@@ -602,16 +593,13 @@ export function ReaderPreferencesSyncSection({ l, editor }: ReaderPreferencesSyn
         </div>
       </div>
       <h3 className="text-pq-base font-semibold">{l('同步内容', 'Sync scope')}</h3>
-      <p className="text-pq-sm text-[var(--pq-text-muted)]">{l('默认同步论文信息、笔记、批注和图谱关系。下列内容可单独选择。', 'Papers, notes, annotations and graph relationships sync by default. Choose any extras below.')}</p>
+      <p className="text-pq-sm text-[var(--pq-text-muted)]">{l('默认同步题录、笔记、批注和图谱关系。', 'Metadata, notes, annotations and graph links sync by default.')}</p>
       <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
         <div className="flex items-center justify-between gap-x-4 gap-y-2 py-3 max-md:flex-wrap">
           <div>
             <label htmlFor="pref-gh-sync-pdfs" className="text-pq-base font-medium text-[var(--pq-text)]">
-              {l('同步 PDF 原文（Release Assets 去重）', 'Sync PDF Files (Release Assets Deduplicated)')}
+              {l('同步 PDF 原文', 'Sync PDFs')}
             </label>
-            <div className="text-pq-sm text-[var(--pq-text-muted)]">
-              {l('关闭后仅同步轻量元数据、笔记、批注与知识图谱', 'When off, only metadata, notes, annotations, and graph sync')}
-            </div>
           </div>
           <SyncSwitch
             id="pref-gh-sync-pdfs"
@@ -626,9 +614,6 @@ export function ReaderPreferencesSyncSection({ l, editor }: ReaderPreferencesSyn
             <label htmlFor="pref-gh-sync-derived" className="text-pq-base font-medium text-[var(--pq-text)]">
               {l('同步翻译与摘要缓存', 'Sync Translation & Summary Caches')}
             </label>
-            <div className="text-pq-sm text-[var(--pq-text-muted)]">
-              {l('同步已生成的单篇翻译与 AI 摘要 JSON，避免换机重复消耗模型额度', 'Avoids regenerating translations and AI summaries on other devices')}
-            </div>
           </div>
           <SyncSwitch
             id="pref-gh-sync-derived"

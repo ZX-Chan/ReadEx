@@ -3,6 +3,19 @@ type Save = () => void | boolean | Promise<void | boolean>;
 const pending = new Set<Promise<unknown>>();
 const saves = new Set<Save>();
 
+// These drafts exist only in memory. Track the affected editors, not their text.
+const unsent = new Set<symbol>();
+
+export function registerUnsentBuddyDraft() {
+  const editor = Symbol();
+  unsent.add(editor);
+  return () => { unsent.delete(editor); };
+}
+
+export function hasUnsentBuddyDrafts() {
+  return unsent.size > 0;
+}
+
 export function registerInstallSave(save: Save) {
   saves.add(save);
   return () => { saves.delete(save); };

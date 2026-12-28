@@ -158,7 +158,7 @@ export function TimelineView({
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={l('筛选标题、作者、标签…', 'Filter title, author, tag…')}
+              placeholder={l('搜索文献', 'Search papers')}
               className="min-w-0 flex-1 bg-transparent text-pq-sm text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
             />
             {search ? (

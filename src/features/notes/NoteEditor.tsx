@@ -2346,7 +2346,7 @@ export function NoteEditor({
               });
             }
           }}
-          placeholder="支持 Markdown 与 LaTeX 公式：$E=mc^2$、$$...$$、\begin{align}...\end{align}"
+          placeholder={l('写笔记', 'Write a note')}
           className="h-full min-h-0 w-full flex-1 resize-none border-0 bg-transparent px-4 py-3 font-mono text-pq-base leading-[1.7] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]"
         />
       )}

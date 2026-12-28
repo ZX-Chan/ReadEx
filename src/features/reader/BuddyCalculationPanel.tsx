@@ -105,7 +105,7 @@ export function BuddyCalculationPanel({ draft, onChange, onClose, onAttach }: {
         </div>
         <div className="rx-calc-options">
           <label>{l('同一指标', 'Metric')}
-            <input data-metric-name value={data.metric} maxLength={80} placeholder={l('如召回率', 'e.g. Recall')}
+            <input data-metric-name value={data.metric} maxLength={80} placeholder={l('指标名称', 'Metric name')}
               onChange={e => update({ metric: e.target.value })} />
           </label>
           <label>{l('单位', 'Unit')}
@@ -135,8 +135,7 @@ export function BuddyCalculationPanel({ draft, onChange, onClose, onAttach }: {
               <strong>{result.relative === null ? '—' : displayChange(result.relative, true) + '%'}</strong></div>
           </div>
           {result.relative === null && <p>{l('基准不大于 0，只展示差值。', 'For nonpositive baselines, only the difference is shown.')}</p>}
-        </section> : <p>{l('请确认两列来自同一任务和评测设置。百分比按 0–100 填写，例如 69%。',
-          'Check that both values use the same task and evaluation settings. Enter percentages on a 0–100 scale, e.g. 69%.')}</p>}
+        </section> : data.unit === '%' && <p>{l('百分比范围 0–100', 'Percentage range 0–100')}</p>}
         {error && <p role="alert">{error}</p>}
       </main>
       <footer>

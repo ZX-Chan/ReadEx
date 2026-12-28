@@ -1,6 +1,7 @@
 const path = require('node:path');
 const { app, BrowserWindow, clipboard, ipcMain, nativeTheme, shell } = require('electron');
 const { bindWindowControls, handleWindowControl } = require('./windowControls.cjs');
+const { startPrimary } = require('./instance.cjs');
 const { createBackend } = require('./backend.cjs');
 const { applyAppProxySettings } = require('./backend/networkFetch.cjs');
 const { readJson } = require('./backend/utils.cjs');
@@ -11,6 +12,8 @@ const {
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
 let backend = null;
+
+if (!startPrimary(app, process.platform, () => BrowserWindow.getAllWindows()[0])) return;
 
 registerLocalPdfProtocolScheme();
 

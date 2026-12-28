@@ -344,7 +344,7 @@ function QuickNoteField({ paper, notes }: { paper: LiteraturePaper; notes: Quick
           notes.flush(id);
         }}
         rows={3}
-        placeholder={l('记下阅读重点、公式推导或对比基线…', 'Jot down reading highlights or takeaways…')}
+        placeholder={l('添加备注', 'Add a note')}
         className="pq-soft-block w-full resize-y px-3.5 py-2.5 text-pq-base leading-[1.6] text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)] focus:bg-[var(--pq-surface-1)] focus:shadow-[0_0_0_3px_var(--pq-focus-ring)]"
       />
     </section>
@@ -761,7 +761,7 @@ export default function LiteraturePaperDetails({
                         autoFocus
                         value={newTagInput}
                         onChange={(event) => setNewTagInput(event.target.value)}
-                        placeholder={l('输入新标签或筛选...', 'New or filter tags...')}
+                        placeholder={l('搜索或新建标签', 'Find or create a tag')}
                         className="pq-input h-7 min-w-0 flex-1 px-2 text-pq-sm"
                       />
                       <button
@@ -968,7 +968,7 @@ export default function LiteraturePaperDetails({
                   <FieldLabel>{l('标签', 'Tags')}</FieldLabel>
                   <TextInput
                     value={draft.tags}
-                    placeholder={l('逗号分隔，例如：综述, 待读', 'Comma separated')}
+                    placeholder={l('逗号分隔', 'Comma-separated')}
                     onChange={(value) => patchDraft({ tags: value })}
                   />
                 </label>

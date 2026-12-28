@@ -2653,8 +2653,8 @@ export function ChatWorkspacePanel({
                         : chosenSections?.length
                           ? l('围绕选中的章节提问…', 'Ask about the selected section…')
                           : buddyControls?.scope === 'passage'
-                            ? l('问问这一段，不带对话历史…', 'Ask about this passage without history…')
-                            : l('问问这一页，或追问刚才的回答…', 'Ask about this page or follow up…')
+                            ? l('问问这一段', 'Ask about this passage')
+                            : l('问 Buddy', 'Ask Buddy')
                   : l('打开 PDF 后提问…', 'Open a PDF first…')
               }
               aria-label={l('向 Buddy 提问', 'Ask Buddy')}
@@ -2835,8 +2835,7 @@ export function ChatWorkspacePanel({
               type="search"
               value={historyQuery}
               onChange={event => { setHistoryQuery(event.target.value); setDeletingSession(''); }}
-              placeholder={draftsOnly && draftCount ? l('搜草稿、附件名或引用页码', 'Search drafts, files or pages')
-                : l('搜问题、回答、草稿或页码', 'Search chats, drafts or pages')}
+              placeholder={draftsOnly && draftCount ? l('搜索草稿', 'Search drafts') : l('搜索对话', 'Search chats')}
               aria-label={l('搜索本文对话', 'Search chats in this paper')}
             />
           </label>

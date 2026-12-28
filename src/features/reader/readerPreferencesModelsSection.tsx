@@ -387,7 +387,7 @@ export function ReaderPreferencesModelsSection({
                           onChange={(event) =>
                             onModelProviderChange(provider.id, { name: event.target.value })
                           }
-                          placeholder={isLocalCli ? cliKind : 'OpenAI / DeepSeek / OpenRouter'}
+                          placeholder={isLocalCli ? cliKind : l('服务商名称', 'Provider name')}
                         />
                       </label>
 
@@ -466,14 +466,6 @@ export function ReaderPreferencesModelsSection({
                             }
                             placeholder={detectedCli?.path || l('自动探测 PATH', 'Auto-detect from PATH')}
                           />
-                          {cliKind === 'agy' || cliKind === 'claude' || cliKind === 'codex' ? (
-                            <div className="text-pq-xs text-[var(--pq-text-faint)]">
-                              {l(
-                                '已启用长驻会话模式：同一篇论文的连续追问直接复用会话，避免重复冷启动与重复发送全文。',
-                                'Persistent session enabled: follow-up turns on the same paper reuse the active session without cold starts.',
-                              )}
-                            </div>
-                          ) : null}
                         </label>
                       ) : (
                         <>
@@ -590,10 +582,7 @@ export function ReaderPreferencesModelsSection({
 
                       {provider.models.length === 0 ? (
                         <div className="rounded-[var(--pq-radius-sm)] border border-dashed border-[var(--pq-border)] px-2.5 py-2 text-pq-sm text-[var(--pq-text-faint)]">
-                          {l(
-                            '尚未启用任何模型。可点击上方「拉取模型」勾选，或在下方手动输入模型 ID。',
-                            'No models enabled yet. Click "Fetch Models" to pick, or type a model ID below.',
-                          )}
+                          {l('未启用模型', 'No models enabled')}
                         </div>
                       ) : (
                         <div className="space-y-1">
@@ -672,11 +661,7 @@ export function ReaderPreferencesModelsSection({
                               handleManualModelAdd(provider.id);
                             }
                           }}
-                          placeholder={
-                            isLocalCli
-                              ? l('手动添加模型 ID（如 claude-sonnet-4-6）', 'Add model ID manually')
-                              : l('手动添加模型 ID（如 gpt-5.4 / deepseek-chat）', 'Add model ID manually')
-                          }
+                          placeholder={l('模型 ID', 'Model ID')}
                           className="flex-1"
                         />
                         <button
@@ -695,8 +680,8 @@ export function ReaderPreferencesModelsSection({
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-pq-xs font-medium text-[var(--pq-text-muted)]">
                               {l(
-                                `远端可用模型 (${loadedModels.length}) · 点击勾选启用`,
-                                `Available models (${loadedModels.length}) · click to toggle`,
+                                `远端可用模型 (${loadedModels.length})`,
+                                `Available models (${loadedModels.length})`,
                               )}
                             </span>
                             <button

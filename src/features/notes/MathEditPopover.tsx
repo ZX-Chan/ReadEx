@@ -97,7 +97,7 @@ export function MathEditPopover({
             handleCommit();
           }
         }}
-        placeholder="例如：E = mc^2 或 \frac{a}{b}"
+        placeholder="LaTeX"
         className="w-full resize-y rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] px-2.5 py-1.5 font-mono text-pq-base leading-[1.55] text-[var(--pq-text)] outline-none focus:border-[var(--pq-accent)]"
       />
 

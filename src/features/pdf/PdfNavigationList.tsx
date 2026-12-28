@@ -61,7 +61,7 @@ export function PdfNavigationList({
   ).sort((a, b) => a.pageIndex - b.pageIndex || a.createdAt - b.createdAt);
   const count = outline ? visible.length : marks.length + notes.length;
   const total = outline ? sections.length : bookmarks.length + annotations.length;
-  const placeholder = outline ? l('查找章节或页码', 'Find a section or page') : l('查找书签、批注或页码', 'Find a bookmark, mark or page');
+  const placeholder = outline ? l('搜索目录', 'Search outline') : l('搜索书签与批注', 'Search bookmarks and annotations');
 
   useEffect(() => {
     input.current?.focus({ preventScroll: true });

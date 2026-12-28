@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from 'react';
 import { getGithubSyncLiveState } from './githubSync';
 import { flushForInstall } from './pendingWrites';
-import { createUpdateSchedule, startupCheckDelay, type CheckRecord } from './updateSchedule';
+import { createUpdateSchedule, startupCheckDelay } from './updateSchedule';
 import { invoke } from '../platform/electron/core';
 import { listen } from '../platform/electron/event';
 
 export const APP_UPDATE_PROGRESS_EVENT = 'paperquay://app-update-progress';
 export const APP_UPDATE_STATUS_CHANGED_EVENT = 'readex:app-update-status-changed';
+type CheckRecord = { version: string; checkedAt: number; latest: string };
 const LAST_CHECK = 'readex-successful-app-check-v2';
 
 export interface AppUpdateProgress {
@@ -35,7 +36,8 @@ export interface AppUpdateStatus {
   lastSuccessfulCheckAtMs?: number;
   checking: boolean;
   saving?: boolean;
-  postponed?: boolean;
+  offer?: boolean;
+  retryAtMs?: number;
   downloading: boolean;
   downloaded: boolean;
   installing: boolean;
@@ -88,9 +90,7 @@ export function getAppUpdateStatus() {
       if (snapshot) return snapshot;
       const record = previousCheck();
       if (!status.checking && !status.downloading && record?.version === status.currentVersion && !status.checkedAtMs && record.checkedAt <= Date.now()) {
-        const current = record.latest === status.currentVersion && startupCheckDelay(Date.now(), status.currentVersion, record) > 4000;
-        return publish({ ...status, lastSuccessfulCheckAtMs: record.checkedAt,
-          ...(current ? { latestVersion: record.latest, checkStatus: 'up-to-date' as const } : {}) });
+        return publish({ ...status, lastSuccessfulCheckAtMs: record.checkedAt });
       }
       return publish(status);
     }).finally(() => { initialRead = undefined; });
@@ -110,10 +110,11 @@ function didCheck(status: AppUpdateStatus) {
   return status.checkStatus === 'update-available' || status.checkStatus === 'up-to-date';
 }
 
-export function checkAppUpdate() {
+export function checkAppUpdate(automatic = false) {
   return single('check', async () => {
     const prior = await getAppUpdateStatus();
-    publish({ ...prior, checking: true, checkStatus: 'checking', error: '' });
+    if ((prior.retryAtMs ?? 0) > Date.now()) return prior;
+    publish({ ...prior, checking: true, checkStatus: 'checking', error: '', offer: false });
     let next: AppUpdateStatus;
     try {
       next = await invoke<AppUpdateStatus>('app_update_check');
@@ -129,10 +130,10 @@ export function checkAppUpdate() {
         }));
       } catch { /* Storage is optional. */ }
     }
-    schedule?.result(success);
+    schedule?.result(success, next.retryAtMs);
     return publish({
       ...next, lastSuccessfulCheckAtMs: checkedAt,
-      postponed: prior.postponed && prior.latestVersion === next.latestVersion && next.downloaded,
+      offer: automatic && success && next.hasUpdate,
     });
   });
 }
@@ -157,19 +158,42 @@ export function downloadAppUpdate() {
   });
 }
 
-export function postponeAppUpdate() {
-  if (snapshot?.downloaded && !active) publish({ ...snapshot, postponed: true });
+export async function cancelAppUpdateDownload() {
+  if (!snapshot?.downloading) return;
+  // Completion is published by the original request, including after reload.
+  await invoke('app_update_cancel_download');
+}
+
+const PROMPTS = 'readex-update-prompts';
+let reminders: boolean | undefined;
+
+function readReminders() {
+  if (reminders === undefined) {
+    try { reminders = window.localStorage.getItem(PROMPTS) !== 'off'; }
+    catch { reminders = true; }
+  }
+  return reminders;
+}
+
+export function useUpdateReminders() {
+  return useSyncExternalStore(subscribe, readReminders);
+}
+
+export function setUpdateReminders(enabled: boolean) {
+  reminders = enabled;
+  try { window.localStorage.setItem(PROMPTS, enabled ? 'on' : 'off'); } catch { /* Session only. */ }
+  for (const subscriber of subscribers) subscriber();
 }
 
 export function installAppUpdate(saveFailed: string, syncing: string) {
   return single('install', async () => {
     const prior = await getAppUpdateStatus();
-    publish({ ...prior, error: '', saving: true, postponed: false });
+    publish({ ...prior, error: '', saving: true });
     try {
       if (getGithubSyncLiveState().running) throw new Error(syncing);
       await flushForInstall().catch(() => { throw new Error(saveFailed); });
       if (getGithubSyncLiveState().running) throw new Error(syncing);
-      publish({ ...prior, installing: true, error: '', postponed: false });
+      publish({ ...prior, installing: true, error: '' });
       return publish(await invoke<AppUpdateStatus>('app_update_install'));
     } catch (error) {
       return failUpdate(prior, error);
@@ -190,7 +214,7 @@ export function startAppUpdates() {
     check: async () => {
       if (!navigator.onLine || snapshot?.checking || snapshot?.downloading || snapshot?.installing) return false;
       if (active && active.kind !== 'check') return false;
-      return didCheck(await checkAppUpdate());
+      return didCheck(await checkAppUpdate(true));
     },
   });
   schedule = current;
@@ -202,11 +226,15 @@ export function startAppUpdates() {
     if (!active && (status.checking || status.downloading)) {
       const settled = await invoke<AppUpdateStatus>('app_update_get_status', { waitForIdle: true });
       if (schedule !== current || active) return;
-      status = publish(settled);
-      current.result(didCheck(status));
+      status = publish({ ...settled, offer: status.checking && didCheck(settled) && settled.hasUpdate });
+      current.result(didCheck(status), status.retryAtMs);
       return;
     }
-    current.start(startupCheckDelay(Date.now(), status.currentVersion, previousCheck()));
+    if (status.checkStatus === 'error') {
+      current.result(false, status.retryAtMs);
+    } else {
+      current.start(startupCheckDelay(Date.now(), status.checkedAtMs));
+    }
   }).catch(reason => {
     if (schedule !== current) return;
     if (!active && snapshot && (snapshot.checking || snapshot.downloading)) {

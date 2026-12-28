@@ -44,8 +44,7 @@
 .rx-comparison-list article + article { border-top: 1px solid var(--pq-border-subtle); }
 .rx-comparison-list article:hover { background: var(--pq-hover); }
 .rx-comparison-list p { padding: 14px 4px; color: var(--pq-text-muted); }
-.rx-compare-meta, .rx-compare-info { font-size: .74rem; color: var(--pq-text-muted); }
-.rx-compare-info { line-height: 1.5; padding: 8px 4px 1px; border-top: 1px solid var(--pq-border-subtle); }
+.rx-compare-meta { font-size: .74rem; color: var(--pq-text-muted); }
 .rx-comparison-list .pq-button, .rx-saved-question .pq-button, .rx-delete-chat .pq-button {
   flex-shrink: 0;
   height: 26px;

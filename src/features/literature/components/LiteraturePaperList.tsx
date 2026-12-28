@@ -1717,7 +1717,7 @@ export default function LiteraturePaperList({
                             autoFocus
                             value={savingViewName}
                             onChange={(event) => setSavingViewName(event.target.value)}
-                            placeholder={l('视图名称，如 近3年CCF A', 'View name…')}
+                            placeholder={l('视图名称', 'View name')}
                             className="pq-input h-7 min-w-0 flex-1 px-2 text-pq-sm"
                           />
                           <button

@@ -96,15 +96,15 @@ export function BuddyComparisonPicker({ workspaceId, title, onClose, onAttach, o
       <label className="pq-history-search">
         <Search size={14} />
         <input autoFocus type="search" aria-label={l('搜索对比文献', 'Find a comparison paper')}
-          placeholder={l('标题、作者、年份、标签或 DOI', 'Title, author, year, tag or DOI')}
+          placeholder={l('搜索文献', 'Search papers')}
           value={query} onChange={event => { setQuery(event.target.value); setLimit(12); }} />
       </label>
       <div className="rx-comparison-list" data-wheel-scroll-target key={query}>
         {failed ? <div role="alert" className="py-3">{l('读取文库失败。', 'Could not load the library. ')}
           <button className="underline" type="button" onClick={() => setRetry(value => value + 1)}>{l('重试', 'Retry')}</button></div>
           : !papers ? <p role="status">{l('正在读取本机文库…', 'Reading local library…')}</p>
-          : otherClips && !clips?.length ? <p role="status">{l('先在本文选中文字并高亮或加下划线，再来选择另一篇。', 'Highlight or underline a passage in this paper first.')}</p>
-          : !rows.length && otherClips && !query.trim() ? <p role="status">{l('其他文库论文还没有文字高亮。给另一篇标一段原文后，就可以在这里对读。', 'Mark a passage in a second library paper to compare it here.')}</p>
+          : otherClips && !clips?.length ? <p role="status">{l('本文还没有文字高亮', 'No text highlights in this paper')}</p>
+          : !rows.length && otherClips && !query.trim() ? <p role="status">{l('其他论文还没有文字高亮', 'No highlights in other papers')}</p>
           : !rows.length ? <p role="status">{query ? l('未找到，试试作者或 DOI。', 'No matches. Try an author or DOI.')
             : l('文库中还没有其他论文。', 'No other papers in the library.')}</p>
           : rows.slice(0, limit).map((paper, index) => {
@@ -140,9 +140,6 @@ export function BuddyComparisonPicker({ workspaceId, title, onClose, onAttach, o
           {l(`再看 ${Math.min(12, rows.length - limit)} 篇`, `Show ${Math.min(12, rows.length - limit)} more`)}
         </button>}
       </div>
-      <div className="rx-compare-info">{otherClips
-        ? l('每篇选一段。起草时自动切到「仅附件」。', 'Pick one passage per paper. The draft will use attachments only.')
-        : l('仅附题录和已有摘要或概览片段。发送前可编辑。', 'Attaches metadata and available excerpts. Edit before sending.')}</div>
     </div>
   );
 }

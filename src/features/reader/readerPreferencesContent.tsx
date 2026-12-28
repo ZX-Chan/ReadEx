@@ -455,12 +455,6 @@ function FulltextIndexPrefsGroup({ l }: { l: (zh: string, en: string) => string 
         ) : statusText ? (
           <div className="text-pq-sm text-[var(--pq-success)]">{statusText}</div>
         ) : null}
-        <div className="text-pq-xs text-[var(--pq-text-faint)]">
-          {l(
-            '打开 PDF 时也会自动后台写入本地 SQLite FTS5，搜索栏 / 可直接检索正文片段。',
-            'Opened PDFs are also indexed automatically into local SQLite FTS5 for instant / body search.',
-          )}
-        </div>
       </div>
     </CollapsiblePrefsGroup>
   );
@@ -799,7 +793,7 @@ function LibraryColumnsEditor({
             <input
               value={newName}
               onChange={(event) => setNewName(event.target.value)}
-              placeholder={l('字段名，如：复现状态', 'Field name')}
+              placeholder={l('字段名', 'Field name')}
               className="h-7 min-w-[140px] flex-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm text-[var(--pq-text)] outline-none"
             />
             <select
@@ -820,8 +814,8 @@ function LibraryColumnsEditor({
               onChange={(event) => setNewOptionsText(event.target.value)}
               placeholder={
                 newType === 'select'
-                  ? l('可选分类（逗号分隔），如：未复现, 复现中, 已复现', 'Options, comma-separated')
-                  : l('预设标签（可留空，后续慢慢添加）', 'Optional preset tags, comma-separated')
+                  ? l('选项（逗号分隔）', 'Options, comma-separated')
+                  : l('预设标签（可选）', 'Preset tags (optional)')
               }
               className="h-7 w-full rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] px-2 text-pq-sm text-[var(--pq-text)] outline-none"
             />
@@ -1170,7 +1164,7 @@ export function ReaderPreferencesContent({
               <SystemFontPicker
                 value={settings.uiFontFamily}
                 onChange={(nextValue) => onSettingChange('uiFontFamily', nextValue)}
-                placeholder={l('系统默认（点击选择或搜索）', 'System default (click to pick)')}
+                placeholder={l('系统默认', 'System default')}
                 defaultLabel={l('系统默认', 'System default')}
               />
             </div>
@@ -1245,10 +1239,10 @@ export function ReaderPreferencesContent({
                   id="pref-http-proxy"
                   value={settings.httpProxyUrl}
                   onChange={(event) => onSettingChange('httpProxyUrl', event.target.value)}
-                  placeholder={l('留空跟随系统，填端口如 7897', 'Empty = system, or port e.g. 7897')}
+                  placeholder={l('跟随系统', 'System proxy')}
                   title={l(
-                    '支持只填端口（如 7897）、host:port 或完整 URL（http:// / socks5://）',
-                    'Accepts a port (7897), host:port, or full URL (http:// / socks5://)',
+                    '端口、主机名:端口或代理地址',
+                    'Port, host:port or proxy URL',
                   )}
                   className="pq-input h-8 w-56 px-2.5 font-mono text-pq-sm"
                 />
@@ -1532,8 +1526,7 @@ export function ReaderPreferencesContent({
       {activeSection === 'models' && (
         <div className="border-y border-[var(--pq-border-subtle)]">
           <PreferenceToggle id="pref-prewarm-reader-cli" label={l('本地问答预热', 'Warm up local chat')}
-              description={l('阅读时提前准备所选的 Codex 或 agy，空闲后自动释放。预热不发送问题和论文。',
-                'Prepare Codex or agy while reading. Warm-up sends no questions or papers and stops when idle.')}
+              description={l('预热 Codex 或 agy，不发送论文。', 'Prepare Codex or agy without sending paper content.')}
               checked={settings.prewarmReaderCli} onChange={next => onSettingChange('prewarmReaderCli', next)} />
         </div>
       )}
@@ -1564,7 +1557,6 @@ export function ReaderPreferencesContent({
               checked={settings.invertPdfInDarkMode} onChange={next => onSettingChange('invertPdfInDarkMode', next)} />
           <ReadingGuidePreferences theme={resolved} inverted={resolved === 'dark' && settings.invertPdfInDarkMode} />
           <PreferenceToggle id="pref-selection" label={l('划词工具栏', 'Selection toolbar')}
-              description={l('选中 PDF 原文后，可翻译、溯源或向 Buddy 提问。', 'Select PDF text to translate it, trace its source or ask Buddy.')}
               checked={settings.enableSelectionTranslation} onChange={next => onSettingChange('enableSelectionTranslation', next)} />
           <PreferenceToggle id="pref-auto-select" label={l('选中即自动翻译', 'Auto-translate on select')}
               disabled={!settings.enableSelectionTranslation}
@@ -1710,7 +1702,7 @@ export function ReaderPreferencesContent({
                         setCustomOverviewLangOpen(false);
                       }
                     }}
-                    placeholder={l('如：日本語 / Français', 'e.g. Japanese / French')}
+                    placeholder={l('语言名称', 'Language name')}
                     className="w-44"
                   />
                 ) : null}
@@ -1718,7 +1710,7 @@ export function ReaderPreferencesContent({
             </div>
 
             <PreferenceToggle id="pref-auto-overview" label={l('自动生成概览', 'Auto-generate overview')}
-              description={l('仅这台设备。为工作区里缺少概览的 PDF 调用模型，会使用额度。批量补全请到文库。', 'This device only. Uses your model for workspace PDFs without an overview. Run batches from the library.')}
+              description={l('仅本机，生成概览会使用模型额度。', 'Uses model credits on this device.')}
               checked={settings.autoGenerateSummary} onChange={next => onSettingChange('autoGenerateSummary', next)} />
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
               <span className="text-pq-base font-medium text-[var(--pq-text)]">

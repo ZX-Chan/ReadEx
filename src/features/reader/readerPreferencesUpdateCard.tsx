@@ -1,133 +1,191 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
+import { ArrowRight, CheckCircle2, Download, ExternalLink, Loader2, RefreshCw, X } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { useAppLocale, useLocaleText } from '../../i18n/uiLanguage';
 import { desktopErrorMessage } from '../../platform/electron/core';
-import { CheckCircle2, Download, ExternalLink, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
-  checkAppUpdate, downloadAppUpdate, getAppUpdateStatus, installAppUpdate,
-  openAppUpdateReleasePage, postponeAppUpdate, useAppUpdateStatus,
+  cancelAppUpdateDownload, checkAppUpdate, downloadAppUpdate, getAppUpdateStatus, installAppUpdate,
+  openAppUpdateReleasePage, setUpdateReminders, useAppUpdateStatus, useUpdateReminders, type AppUpdateStatus,
 } from '../../services/appUpdate';
+import { hasUnsentBuddyDrafts } from '../../services/pendingWrites';
+import { releaseNotes } from '../../services/releaseNotes';
 import { getGithubSyncLiveState, subscribeGithubSyncState } from '../../services/githubSync';
 import type { ReaderPreferencesLocalizer } from './readerPreferencesTypes';
+import './updates.css';
 
-interface ReaderPreferencesUpdateCardProps {
-  l: ReaderPreferencesLocalizer;
+const button = 'pq-button h-8 gap-1.5 whitespace-nowrap px-3 text-pq-base';
+const primary = 'pq-button-primary h-8 whitespace-nowrap px-3 text-pq-base';
+const busy = (s?: AppUpdateStatus | null) => Boolean(s?.checking || s?.downloading || s?.saving || s?.installing);
+
+function size(bytes: number) {
+  if (!bytes) return '';
+  return bytes < 1048576 ? Math.ceil(bytes / 1024) + ' KB' : (bytes / 1048576).toFixed(1) + ' MB';
 }
 
-function formatSize(bytes: number): string {
-  if (!bytes || bytes <= 0) return '';
-  const mb = bytes / (1024 * 1024);
-  if (mb >= 1) return `${mb.toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
+const ReleasePreview = memo(function ReleasePreview({ notes }: { notes: string }) {
+  const body = releaseNotes(notes, useAppLocale() === 'en-US');
+  if (!body) return null;
+  return (
+    <div className="rx-update-notes" data-wheel-scroll-target tabIndex={0}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+        img: () => null,
+        a: ({ href, children }) => href && /^https:\/\//i.test(href)
+          ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>,
+      }}>{body}</ReactMarkdown>
+    </div>
+  );
+});
 
-const button = 'pq-button inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--pq-radius-sm)] px-3 text-pq-base disabled:opacity-50';
-const primary = 'inline-flex min-h-8 items-center justify-center gap-1.5 rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-button-bg)] px-3 py-1.5 text-pq-base font-medium text-[var(--pq-accent-button-text)] hover:bg-[var(--pq-accent-button-bg-hover)] disabled:opacity-50';
-
-export function ReaderPreferencesUpdateCard({ l }: ReaderPreferencesUpdateCardProps) {
-  const status = useAppUpdateStatus();
-  const [sync, setSync] = useState(getGithubSyncLiveState);
+function useOperation() {
   const [error, setError] = useState('');
-  useEffect(() => {
-    void getAppUpdateStatus().catch(reason => setError(desktopErrorMessage(reason)));
-    return subscribeGithubSyncState(setSync);
-  }, []);
   const act = (operation: () => Promise<unknown>) => {
     setError('');
     void operation().catch(reason => setError(desktopErrorMessage(reason)));
   };
-  const busy = Boolean(status?.checking || status?.downloading || status?.saving || status?.installing);
-  const progress = status?.downloadProgress;
-  const successAt = status?.lastSuccessfulCheckAtMs;
-  const pct = Math.max(0, Math.min(100, progress?.percent || 0));
-  const restart = Boolean(status?.autoUpdateSupported && /\.exe$/i.test(status.assetName));
-  const syncMessage = l('正在同步，结束后即可安装。', 'Wait for sync to finish before installing.');
-  const message = error || status?.error;
+  return { act, error };
+}
 
+function UpdateProgress({ status }: { status: AppUpdateStatus }) {
+  const progress = status.downloadProgress;
+  const pct = Math.round(Math.max(0, Math.min(100, progress?.percent || 0)));
+  const l = useLocaleText();
+  return (
+    <div className="space-y-1.5 text-pq-sm tabular-nums">
+      <div className="flex items-center justify-between gap-2">
+        <span>{size(progress?.transferred || 0) || l('正在连接…', 'Connecting…')}{progress?.total ? ' / ' + size(progress.total) : ''}</span>
+        <span>{progress?.bytesPerSecond ? size(progress.bytesPerSecond) + '/s' : ''}{progress?.total ? '  ' + pct + '%' : ''}</span>
+      </div>
+      <div role="progressbar" aria-label={l('下载更新', 'Download update')} aria-valuenow={progress?.total ? pct : undefined}
+        className="h-1.5 overflow-hidden rounded-full bg-[var(--pq-surface-3)]">
+        <div className="h-full bg-[var(--pq-accent)]" style={{ width: pct + '%' }} />
+      </div>
+    </div>
+  );
+}
+
+export function UpdateOffer({ status: s, dismiss }: { status: AppUpdateStatus; dismiss?: () => void }) {
+  const l = useLocaleText();
+  const [sync, setSync] = useState(getGithubSyncLiveState);
+  useEffect(() => subscribeGithubSyncState(setSync), []);
+  const enabled = useUpdateReminders();
+  const { act, error } = useOperation();
+  const [confirmVersion, setConfirmVersion] = useState('');
+  const warn = s.downloaded && confirmVersion === s.latestVersion;
+  const installing = s.saving || s.installing;
+  const restart = s.autoUpdateSupported && /\.exe$/i.test(s.assetName);
+  const syncMessage = l('同步中，暂时无法安装', 'Sync in progress');
+  const problem = error || (s.checkStatus !== 'error' ? s.error : '');
+  const install = () => {
+    if (restart && !warn && hasUnsentBuddyDrafts()) {
+      setConfirmVersion(s.latestVersion);
+      return;
+    }
+    setConfirmVersion('');
+    act(() => installAppUpdate(l('保存失败，已暂停安装', 'Could not save changes. Installation paused.'), syncMessage));
+  };
+  const title = s.downloaded ? l('更新已就绪', 'Update ready')
+    : s.downloading ? l('正在下载更新', 'Downloading update')
+    : l('发现新版本', 'Update available');
+
+  return (
+    <div data-update-prompt={dismiss ? '' : undefined} className={dismiss ? 'space-y-4 p-5' : 'space-y-3 border-t border-[var(--pq-border)] pt-3'}>
+      <div className="flex items-start gap-3">
+        {dismiss && <span className="rx-update-symbol">{s.downloaded ? <CheckCircle2 size={21} /> : <Download size={21} />}</span>}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5">
+          <h3 className={dismiss ? 'w-full text-[16px] font-semibold' : 'font-semibold'}>{title}</h3>
+          <span className="inline-flex items-center gap-1.5 text-pq-sm text-[var(--pq-text-muted)]">
+            {dismiss && <>ReadEx v{s.currentVersion}<ArrowRight size={13} /></>}
+            <span className="font-medium text-[var(--pq-text)]">v{s.latestVersion}</span>
+          </span>
+        </div>
+        {dismiss && <button type="button" className="pq-icon-button -mr-1 -mt-1 h-7 w-7" aria-label={l('关闭', 'Close')}
+          disabled={installing} onClick={dismiss}><X size={16} /></button>}
+      </div>
+      {warn ? <p data-draft-warning role="alert">{l('重启会清除未发送的 Buddy 草稿。', 'Restarting will discard unsent Buddy drafts.')}</p>
+        : <ReleasePreview notes={s.releaseNotes || ''} />}
+      {s.downloading && <UpdateProgress status={s} />}
+      {s.downloaded && sync.running && <div role="status" className="text-pq-sm text-[var(--pq-text-muted)]">{syncMessage}</div>}
+      {problem && !busy(s) && <div className="rx-update-error" role="alert">{desktopErrorMessage(problem)}</div>}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {dismiss && !s.downloading && !warn && <label className="mr-auto inline-flex items-center gap-1.5 text-pq-sm text-[var(--pq-text-muted)]">
+          <input type="checkbox" checked={!enabled} onChange={event => setUpdateReminders(!event.target.checked)} />
+          {l('不再自动提示', 'Don’t show again')}
+        </label>}
+        {warn ? <button type="button" className={button} onClick={() => setConfirmVersion('')}>{l('取消', 'Cancel')}</button>
+          : dismiss && <button type="button" className={button} disabled={installing} onClick={dismiss}>
+          {s.downloading ? l('后台下载', 'Background') : l('稍后', 'Later')}
+        </button>}
+        {s.downloading ? <button type="button" className={button} onClick={() => act(cancelAppUpdateDownload)}>
+          {l('取消下载', 'Cancel download')}
+        </button> : s.downloaded ? (
+          <button type="button" className={primary} disabled={busy(s) || sync.running || !s.canInstall}
+            onClick={install}>
+            {installing && <Loader2 size={14} className="animate-spin" />}
+            {s.saving ? l('正在保存…', 'Saving…') : s.installing ? l('正在安装…', 'Installing…')
+              : warn ? l('仍然重启', 'Restart anyway') : restart ? l('保存并重启', 'Save and restart') : l('打开安装包', 'Open installer')}
+          </button>
+        ) : s.canDownload ? (
+          <button type="button" className={primary} disabled={busy(s)} onClick={() => act(downloadAppUpdate)}>
+            {l('下载更新', 'Download update')}{s.assetSize ? ' · ' + size(s.assetSize) : ''}
+          </button>
+        ) : dismiss ? (
+          <button type="button" className={primary} onClick={() => act(openAppUpdateReleasePage)}>
+            {l('查看发布页', 'View release')}<ExternalLink size={13} />
+          </button>
+        ) : <span className="text-pq-sm text-[var(--pq-text-muted)]">{l('暂无可校验的安装包', 'No verified installer available')}</span>}
+      </div>
+    </div>
+  );
+}
+
+export function ReaderPreferencesUpdateCard({ l }: { l: ReaderPreferencesLocalizer }) {
+  const status = useAppUpdateStatus();
+  const enabled = useUpdateReminders();
+  const { act, error } = useOperation();
+  const [now, setNow] = useState(Date.now);
+  const retryAt = status?.retryAtMs || 0;
+  useEffect(() => {
+    if (retryAt <= Date.now()) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), retryAt - Date.now() + 50);
+    return () => window.clearTimeout(timer);
+  }, [retryAt]);
+  useEffect(() => { act(getAppUpdateStatus); }, []);
+  const message = error || (status?.checkStatus === 'error' ? status.error : '');
+  const waiting = retryAt > now;
   return (
     <div className="space-y-3 text-pq-base" id="pref-update" data-update-card>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="flex flex-wrap items-center gap-2 font-semibold">
             ReadEx {status?.currentVersion ? 'v' + status.currentVersion : ''}
-            {status?.checkStatus === 'up-to-date' && (
-              <span className="inline-flex items-center gap-1 text-pq-sm font-normal text-[var(--pq-success)]">
-                <CheckCircle2 size={14} />{l('已是最新', 'Up to date')}
-              </span>
-            )}
+            {status?.checkStatus === 'up-to-date' && <span className="inline-flex items-center gap-1 text-pq-sm font-normal text-[var(--pq-success)]">
+              <CheckCircle2 size={14} />{l('已是最新', 'Up to date')}
+            </span>}
           </h3>
-          <p className="mt-1 text-pq-sm text-[var(--pq-text-muted)]" role="status">
-            {status?.checking ? l('正在检查新版本…', 'Checking for updates…')
-              : successAt ? l('上次成功检查 ', 'Last checked ') + new Date(successAt).toLocaleString()
-              : status?.checkStatus === 'error' ? l('检查失败，会自动重试', 'Check failed. Retrying automatically.')
-              : l('尚未检查更新', 'No successful check yet')}
-          </p>
+          <div className="mt-1 text-pq-sm text-[var(--pq-text-muted)]" role="status">
+            {status?.checking ? l('正在检查…', 'Checking…') : status?.lastSuccessfulCheckAtMs
+              ? l('上次检查 ', 'Last checked ') + new Date(status.lastSuccessfulCheckAtMs).toLocaleString() : null}
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} disabled={busy} onClick={() => act(checkAppUpdate)}>
-            <RefreshCw size={14} className={status?.checking ? 'animate-spin' : ''} />
-            {l('检查更新', 'Check for updates')}
+          <button type="button" className={button} disabled={busy(status) || waiting} onClick={() => act(checkAppUpdate)}>
+            <RefreshCw size={14} className={status?.checking ? 'animate-spin' : ''} />{l('检查更新', 'Check for updates')}
           </button>
           <button type="button" className={button} onClick={() => act(openAppUpdateReleasePage)}>
             {l('发布页', 'Releases')}<ExternalLink size={13} />
           </button>
         </div>
       </div>
-      {message && !busy && (
-        <div role="alert" className="flex items-start gap-2 rounded-[var(--pq-radius-sm)] bg-[var(--pq-error-bg)] p-2.5 text-pq-sm text-[var(--pq-error)]">
-          <ShieldAlert className="mt-0.5 shrink-0" size={15} />
-          <span className="break-words">{desktopErrorMessage(message)}</span>
-        </div>
-      )}
-      {status?.hasUpdate && (
-        <div className="space-y-3 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-1)] p-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold">{l('新版本', 'New release')} v{status.latestVersion}</span>
-            {status.downloaded && <span className="inline-flex items-center gap-1 text-pq-sm text-[var(--pq-success)]">
-              <CheckCircle2 size={14} />{l('已下载并校验', 'Downloaded and verified')}</span>}
-          </div>
-          {status.releaseNotes && <p className="max-h-44 select-text overflow-auto whitespace-pre-wrap break-words leading-5 text-[var(--pq-text-muted)]">{status.releaseNotes}</p>}
-          {status.downloading && (
-            <div className="space-y-1">
-              <div className="flex flex-wrap justify-between gap-1 text-pq-sm tabular-nums">
-                <span>{formatSize(progress?.transferred || 0)} {progress?.total ? '/ ' + formatSize(progress.total) : ''}</span>
-                <span>{progress?.bytesPerSecond ? formatSize(progress.bytesPerSecond) + '/s · ' : ''}{progress?.total ? Math.round(pct) + '%' : ''}</span>
-              </div>
-              <div role="progressbar" aria-label={l('下载安装包', 'Download installer')} aria-valuenow={progress?.total ? Math.round(pct) : undefined}
-                className="h-1.5 overflow-hidden rounded-full bg-[var(--pq-surface-3)]">
-                <div className="h-full bg-[var(--pq-accent)]" style={{ width: pct + '%' }} />
-              </div>
-            </div>
-          )}
-          {status.downloaded ? (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                <button type="button" className={primary} disabled={busy || sync.running || !status.canInstall}
-                  onClick={() => act(() => installAppUpdate(
-                    l('有更改未保存。请检查笔记或设置后重试，应用会保持打开。', 'Some changes could not be saved. Check notes or settings before retrying.'),
-                    syncMessage,
-                  ))}>
-                  {(status.saving || status.installing) && <Loader2 size={14} className="animate-spin" />}
-                  {status.saving ? l('正在保存…', 'Saving…') : status.installing ? l('正在安装…', 'Installing…')
-                    : restart ? l('保存并重启', 'Save and restart') : l('打开安装包', 'Open installer')}
-                </button>
-                {!status.postponed && <button type="button" className={button} disabled={busy} onClick={postponeAppUpdate}>{l('稍后', 'Later')}</button>}
-              </div>
-              <p role="status" className="text-pq-sm text-[var(--pq-text-muted)]">
-                {sync.running ? syncMessage : status.postponed ? l('已保留安装包。本次使用期间不再提醒。', 'Installer retained. Reminders are muted for this session.')
-                  : restart ? l('安装前会保存笔记和阅读位置，再次校验安装包后重启。', 'Notes and reading positions will be saved and the installer verified again before restart.')
-                  : l('打开前会再次校验本地安装包。', 'The local installer will be verified again before opening.')}
-              </p>
-            </>
-          ) : status.canDownload ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className={primary} disabled={busy} onClick={() => act(downloadAppUpdate)}>
-                {status.downloading ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                {status.downloading ? l('下载中…', 'Downloading…') : l('下载安装包', 'Download installer') + (status.assetSize ? ' · ' + formatSize(status.assetSize) : '')}
-              </button>
-              <span className="text-pq-sm text-[var(--pq-text-muted)]">{l('下载后由你决定何时安装。', 'Choose when to install after downloading.')}</span>
-            </div>
-          ) : <p className="text-pq-sm text-[var(--pq-text-muted)]">{l('没有可自动校验的安装包，请到发布页查看。', 'No verifiable installer found. See the release page.')}</p>}
-        </div>
-      )}
+      {message && !busy(status) && <div role="alert" className="rx-update-error">
+        {desktopErrorMessage(message)}
+        {waiting && ' · ' + new Date(retryAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + l(' 重试', ' retry')}
+      </div>}
+      <label className="inline-flex items-center gap-2">
+        <input id="pref-update-prompts" type="checkbox" checked={enabled} onChange={e => setUpdateReminders(e.target.checked)} />
+        {l('发现新版本时弹窗', 'Show a dialog for new versions')}
+      </label>
+      {status?.hasUpdate && <UpdateOffer status={status} />}
     </div>
   );
 }

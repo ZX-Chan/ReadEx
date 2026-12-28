@@ -96,8 +96,7 @@ export function HeySearchComposer({ inputRef, value, onChange, busy, followUp, m
             }
           }}
           value={value} onChange={event => { setActive(-1); onChange(event.target.value); }} disabled={busy}
-          placeholder={followUp ? l('继续补充线索，Enter 发送…', 'Add a clue, press Enter…')
-            : l('输入线索，Enter 询问 Buddy…', 'Type a clue, press Enter to ask Buddy…')}
+          placeholder={followUp ? l('补充线索', 'Add a clue') : l('问 Buddy', 'Ask Buddy')}
           className="h-8 w-full rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] pl-2.5 pr-9 text-pq-base text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)] focus:border-[var(--pq-accent)] disabled:opacity-60" />
         {!!value.trim() && !busy && (
           <button type="button" aria-label={ask} title={ask} disabled={composing} onClick={onSend}

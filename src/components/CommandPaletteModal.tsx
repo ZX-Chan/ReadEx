@@ -231,12 +231,12 @@ export function CommandPaletteModal({
     actions: l('快捷操作', 'Commands'), scenes: l('风景', 'Scenes'),
   };
   const hint: Record<PaletteScope, string> = {
-    all: l('搜索论文、笔记、标签页或快捷操作…', 'Search papers, notes, tabs, or commands…'),
-    papers: l('标题、作者、标签、会议或 DOI…', 'Title, author, tag, venue, or DOI…'),
-    notes: l('搜索笔记标题、标签或正文…', 'Search note titles, tags, or contents…'),
-    tabs: l('切换到已打开的标签页…', 'Switch to an open tab…'),
-    actions: l('找一个操作…', 'Find a command…'),
-    scenes: l('按名称找风景，方向键预览…', 'Find a scene and preview with arrow keys…'),
+    all: l('搜索', 'Search'),
+    papers: l('搜索文献', 'Search papers'),
+    notes: l('搜索笔记', 'Search notes'),
+    tabs: l('搜索标签页', 'Search tabs'),
+    actions: l('搜索操作', 'Search commands'),
+    scenes: l('搜索风景', 'Search scenes'),
   };
   const failed = (scope === 'all' ? missing : missing.filter(group => group === labels[scope])).join(' · ');
   const actionLabel = selected?.scene ? l('选用', 'Apply') : selected?.paper

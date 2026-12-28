@@ -171,7 +171,7 @@ export default function ReaderPreferencesWindow({
                 setResultIndex((resultIndex + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length);
               }
             }}
-            placeholder={l('搜索设置，如自定义列、预热、阅读灯', 'Search settings, e.g. custom columns or reading light')}
+            placeholder={l('搜索设置', 'Search settings')}
             className="min-w-0 flex-1 bg-transparent text-pq-sm text-[var(--pq-text)] outline-none placeholder:text-[var(--pq-text-faint)]" />
           {searchQuery ? (
             <>
