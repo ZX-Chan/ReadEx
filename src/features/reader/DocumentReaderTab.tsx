@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { registerInstallSave } from '../../services/pendingWrites';
 import ReaderWorkspace from './ReaderWorkspace';
 import type { ImmersiveControls } from './useReaderPanels';
 import { AnnotationUndo } from './AnnotationUndo';
@@ -58,8 +59,12 @@ import { readerPrompt } from './buddyPrompts';
 import type { ReadingPosition } from './buddyContext';
 import { excerptAttachedPdf } from './buddyIndex';
 import { useBuddyReading } from './useBuddyReading';
+import { useReadingQuestions } from './useReadingQuestions';
+import { ReadingQuestions } from './ReadingQuestions';
+import { questionAttachment } from './buddyQuestions';
 import type { ReadingMaterial } from './readingNote';
 import { hasNoteEditorDraft } from '../notes/noteEditorUtils';
+import { prepareOverview } from './prepareOverview';
 import { summarizeDocumentOpenAICompatible } from '../../services/summary';
 import {
   emitJumpToNoteAnchor,
@@ -276,6 +281,9 @@ interface DocumentReaderTabProps {
   onQaActivePresetChange: (presetId: string) => void;
   onDocumentResolved: (item: WorkspaceItem) => void;
   onLibraryPreviewSync: (payload: LibraryPreviewSyncPayload) => void;
+  onPersistOverview: (item: WorkspaceItem, summary: PaperSummary, sourceKey: string) => Promise<void>;
+  librarySummary?: PaperSummary | null;
+  librarySummaryKey?: string;
   onOpenPreferences: () => void;
   onOpenStandalonePdf: () => void;
   onBridgeStateChange: (tabId: string, bridge: ReaderTabBridgeState | null) => void;
@@ -327,6 +335,9 @@ function DocumentReaderTab({
   onQaActivePresetChange,
   onDocumentResolved,
   onLibraryPreviewSync,
+  onPersistOverview,
+  librarySummary,
+  librarySummaryKey,
   onOpenPreferences,
   onOpenStandalonePdf,
   onBridgeStateChange,
@@ -399,7 +410,7 @@ function DocumentReaderTab({
   const selectedQaSessionIdRef = useRef(selectedQaSessionId);
   const selectedQaPresetIdRef = useRef(selectedQaPresetId);
   const autoTranslatedSelectionKeyRef = useRef('');
-  const autoSummarySourceKeyRef = useRef('');
+  const historicalSummary = useRef<{ key: string; summary: PaperSummary } | null>(null);
   const pendingHistoryActiveBlockIdRef = useRef<string | null>(null);
   const localeRef = useRef(locale);
   const lRef = useRef(l);
@@ -662,8 +673,8 @@ function DocumentReaderTab({
         readingViewMode,
         selectedQaPresetId: selectedQaPresetIdRef.current,
         selectedQaSessionId: selectedQaSessionIdRef.current || null,
-        paperSummary,
-        paperSummarySourceKey,
+        paperSummary: paperSummary ?? historicalSummary.current?.summary ?? null,
+        paperSummarySourceKey: paperSummarySourceKey || historicalSummary.current?.key || '',
         workspaceNoteMarkdown: '',
         annotations,
         qaSessions: qaSessionsRef.current,
@@ -904,7 +915,8 @@ function DocumentReaderTab({
     setPaperSummaryError('');
     setPaperSummarySourceKey('');
     setLibraryOperation(null);
-    autoSummarySourceKeyRef.current = '';
+    summaryRequestIdRef.current++;
+    historicalSummary.current = null;
     setSelectedAnnotationId(null);
     setCapturingScreenshot(false);
     setSelectedExcerpt(null);
@@ -1798,9 +1810,10 @@ function DocumentReaderTab({
     onCrop: requestCrop, inspectReference,
   });
 
+  const questions = useReadingQuestions(currentDocument.workspaceId, isActive, buddyIndex, controls.viewport);
   const buddyControls = useMemo(() => ({
-    ...controls, pickHighlights: clips.length ? openPicker : undefined,
-  }), [controls, clips.length, openPicker]);
+    ...controls, questions: questions.controls, pickHighlights: clips.length ? openPicker : undefined,
+  }), [controls, questions.controls, clips.length, openPicker]);
 
   const handleReadingPosition = useCallback((position: ReadingPosition) => {
     currentPdfPageRef.current = position.page;
@@ -1839,8 +1852,14 @@ function DocumentReaderTab({
     summaryBlockInputs,
   ]);
 
+  const prepareCurrentOverview = useCallback(async () => {
+    if (!summaryModelPreset) return null;
+    const content = await resolveSummaryRequest();
+    return prepareOverview(currentDocument, summaryModelPreset, settings, content, pdfPath);
+  }, [currentDocument, pdfPath, resolveSummaryRequest, settings, summaryModelPreset]);
+
   const handleGeneratePaperSummary = useCallback(
-    async (openPreferencesOnMissingKey = true) => {
+    async (replaceExisting = false) => {
       if (paperSummaryLoading || isPaperTaskRunning(libraryOperation, 'overview')) {
         return;
       }
@@ -1850,7 +1869,6 @@ function DocumentReaderTab({
       }
 
       if (!pdfSource) {
-        setPaperSummary(null);
         const message = lRef.current(
           '请先加载 PDF，再生成概览。',
           'Load a PDF before generating an overview.',
@@ -1862,7 +1880,6 @@ function DocumentReaderTab({
       }
 
       if (!summaryModelPreset || !isModelPresetConfigured(summaryModelPreset)) {
-        setPaperSummary(null);
         const message = lRef.current(
           '请先在设置中配置概览模型或本地 CLI。',
           'Configure the overview model or a local CLI in Settings first.',
@@ -1871,9 +1888,7 @@ function DocumentReaderTab({
         setStatusMessage(lRef.current('缺少概览模型配置', 'Missing overview model'));
         updateLibraryOperation('overview', 'error', message, 100, 100);
 
-        if (openPreferencesOnMissingKey) {
-          onOpenPreferences();
-        }
+        onOpenPreferences();
 
         return;
       }
@@ -1888,8 +1903,10 @@ function DocumentReaderTab({
       updateLibraryOperation('overview', 'running', runningMessage, 25, 100);
 
       try {
-        const summaryRequest = await resolveSummaryRequest();
-        const cachedSummary = await tryLoadSavedSummary(currentDocument, paperSummaryNextSourceKey);
+        const prepared = await prepareCurrentOverview();
+        if (!prepared || summaryRequestIdRef.current !== requestId) return;
+        const { sourceKey } = prepared;
+        const cachedSummary = replaceExisting ? null : await tryLoadSavedSummary(currentDocument, sourceKey);
 
         if (cachedSummary) {
           if (summaryRequestIdRef.current !== requestId) {
@@ -1897,41 +1914,28 @@ function DocumentReaderTab({
           }
 
           setPaperSummary(cachedSummary);
-          setPaperSummarySourceKey(paperSummaryNextSourceKey);
+          setPaperSummarySourceKey(sourceKey);
           const successMessage = lRef.current('已从本地缓存恢复论文概览', 'Restored the paper overview from the local cache');
           setStatusMessage(successMessage);
           updateLibraryOperation('overview', 'success', successMessage, 100, 100);
           return;
         }
 
-        const summary = await summarizeDocumentOpenAICompatible({
-          baseUrl: summaryModelPreset.baseUrl,
-          apiKey: summaryModelPreset.apiKey.trim(),
-          model: summaryModelPreset.model,
-          apiMode: summaryModelPreset.apiMode,
-          cliKind: summaryModelPreset.cliKind,
-          cliPath: summaryModelPreset.cliPath,
-          temperature: getModelRuntimeConfig(settings, 'summary').temperature,
-          reasoningEffort: getModelRuntimeConfig(settings, 'summary').reasoningEffort,
-          reasoningMode: summaryModelPreset.reasoningMode,
-          reasoningMeta: summaryModelPreset.reasoningMeta,
-          title: currentDocument.title,
-          authors: currentDocument.creators || undefined,
-          year: currentDocument.year || undefined,
-          outputLanguage: resolveSummaryOutputLanguage(settings),
-          blocks: summaryRequest.blocks,
-          documentText: summaryRequest.documentText,
-        });
+        if (summaryRequestIdRef.current !== requestId) return;
+        const summary = await summarizeDocumentOpenAICompatible(
+          prepared.options, { ...prepared.job, force: replaceExisting },
+        );
 
         if (summaryRequestIdRef.current !== requestId) {
           return;
         }
 
+        // Persist the explicit replacement before changing the visible version.
+        await onPersistOverview(currentDocument, summary, sourceKey);
+        await saveSummaryCache(currentDocument, sourceKey, summary).catch(() => undefined);
+        if (summaryRequestIdRef.current !== requestId) return;
         setPaperSummary(summary);
-        setPaperSummarySourceKey(paperSummaryNextSourceKey);
-        await saveSummaryCache(currentDocument, paperSummaryNextSourceKey, summary).catch(
-          () => undefined,
-        );
+        setPaperSummarySourceKey(sourceKey);
         const successMessage = lRef.current('论文概览已生成', 'Paper overview generated');
         setStatusMessage(successMessage);
         updateLibraryOperation('overview', 'success', successMessage, 100, 100);
@@ -1940,7 +1944,6 @@ function DocumentReaderTab({
           return;
         }
 
-        setPaperSummary(null);
         const message =
           nextError instanceof Error
             ? nextError.message
@@ -1958,14 +1961,10 @@ function DocumentReaderTab({
       currentDocument,
       libraryOperation,
       onOpenPreferences,
-      paperSummaryNextSourceKey,
+      onPersistOverview,
       paperSummaryLoading,
-      resolveSummaryRequest,
+      prepareCurrentOverview,
       saveSummaryCache,
-      settings.summaryOutputLanguage,
-      settings.summarySourceMode,
-      settings.uiLanguage,
-      summaryBlockInputs.length,
       summaryModelPreset,
       tryLoadSavedSummary,
       updateLibraryOperation,
@@ -4190,8 +4189,9 @@ function DocumentReaderTab({
 
     setWorkspaceStage(history.workspaceStage);
     setReadingViewMode('pdf-only');
-    setPaperSummary(history.paperSummary);
-    setPaperSummarySourceKey(history.paperSummarySourceKey);
+    historicalSummary.current = history.paperSummary
+      ? { key: history.paperSummarySourceKey, summary: history.paperSummary }
+      : null;
     setAnnotations(history.annotations);
 
     if (history.paperSummary || history.annotations.length > 0) {
@@ -4407,7 +4407,9 @@ function DocumentReaderTab({
   useEffect(() => {
     const handleBeforeUnload = () => forceSaveCurrentPaperHistoryRef.current();
     window.addEventListener('beforeunload', handleBeforeUnload);
+    const unregister = registerInstallSave(handleBeforeUnload);
     return () => {
+      unregister();
       window.removeEventListener('beforeunload', handleBeforeUnload);
       forceSaveCurrentPaperHistoryRef.current();
     };
@@ -4639,36 +4641,34 @@ function DocumentReaderTab({
     void openDocumentItem();
   }, [document.attachmentKey, document.workspaceId, openDocumentItem]);
 
+  // Automatic requests belong to the shared library queue. Read-only restoration
+  // in each tab must never submit another model call or write back old history.
   useEffect(() => {
-    if (!currentDocument || !paperSummaryNextSourceKey) {
-      return;
-    }
-
-    if (
-      !settings.autoGenerateSummary ||
-      !summaryConfigured ||
-      paperSummaryLoading ||
-      paperSummarySourceKey === paperSummaryNextSourceKey
-    ) {
-      return;
-    }
-
-    if (autoSummarySourceKeyRef.current === paperSummaryNextSourceKey) {
-      return;
-    }
-
-    autoSummarySourceKeyRef.current = paperSummaryNextSourceKey;
-
-    void handleGeneratePaperSummary(false);
-  }, [
-    currentDocument,
-    handleGeneratePaperSummary,
-    paperSummaryLoading,
-    paperSummaryNextSourceKey,
-    paperSummarySourceKey,
-    settings.autoGenerateSummary,
-    summaryConfigured,
-  ]);
+    // Wait until the overview is visible. Opening a PDF must let PDF.js attach
+    // first instead of starting an independent full-file read for a cache key.
+    if (workspaceStage !== 'overview' || !isVisible) return;
+    if (!paperSummaryNextSourceKey || !summaryModelPreset || paperSummaryLoading) return;
+    if (!librarySummary && !historicalSummary.current && !settings.mineruCacheDir.trim()) return;
+    const ticket = summaryRequestIdRef.current;
+    let cancelled = false;
+    void (async () => {
+      const prepared = await prepareCurrentOverview();
+      if (!prepared || cancelled || ticket !== summaryRequestIdRef.current) return;
+      const { sourceKey } = prepared;
+      if (paperSummary && paperSummarySourceKey === sourceKey && librarySummary === paperSummary) return;
+      const historical = historicalSummary.current;
+      const restored = await tryLoadSavedSummary(currentDocument, sourceKey)
+        ?? (librarySummary && librarySummaryKey === sourceKey ? librarySummary : null)
+        ?? (historical?.key === sourceKey ? historical.summary : null);
+      if (cancelled || ticket !== summaryRequestIdRef.current || !restored) return;
+      setPaperSummary(restored);
+      setPaperSummarySourceKey(sourceKey);
+      setPaperSummaryError('');
+    })().catch(() => { /* Cache misses stay local. The manual action surfaces extraction errors. */ });
+    return () => { cancelled = true; };
+  }, [currentDocument, librarySummary, librarySummaryKey, paperSummary, paperSummaryLoading,
+    paperSummaryNextSourceKey, paperSummarySourceKey, prepareCurrentOverview, settings.mineruCacheDir,
+    summaryModelPreset, tryLoadSavedSummary, workspaceStage, isVisible]);
 
   useEffect(() => {
     if (
@@ -4934,7 +4934,7 @@ function DocumentReaderTab({
         paperSummary={paperSummary}
         paperSummaryLoading={paperSummaryLoading}
         paperSummaryError={paperSummaryError}
-        onGenerateSummary={() => void handleGeneratePaperSummary()}
+        onGenerateSummary={() => void handleGeneratePaperSummary(Boolean(paperSummary))}
         qaSessions={qaSessions}
         selectedQaSessionId={selectedQaSessionId}
         qaMessages={qaMessages}
@@ -4952,7 +4952,10 @@ function DocumentReaderTab({
         onSaveQaSessionAsNote={handleSaveQaSessionAsNote}
         onQaEditUserMessage={(messageId: string, newContent: string) => void handleEditUserMessage(messageId, newContent)}
         onQaRegenerateAssistantMessage={(messageId: string) => void handleRegenerateAssistantMessage(messageId)}
-        onAddAttachment={handleAddCustomAttachment}
+        onAddAttachment={attachment => {
+          handleAddCustomAttachment(attachment);
+          setAssistantActivePanel('chat');
+        }}
         onJumpToPdfPage={handleJumpToPdfPage}
         onQaPresetChange={handleQaPresetChange}
         onQaRagEnabledChange={setQaRagEnabled}
@@ -4991,6 +4994,33 @@ function DocumentReaderTab({
         onAttachAssistant={handleAttachAssistant}
         showLibraryToggle={false}
       />
+      {questions.entry && (
+        <ReadingQuestions book={questions}
+          model={qaConfigured ? activeQaPreset?.model || activeQaPreset?.label : undefined}
+          busy={selectedQaSessionLoading}
+          systemPrompt={systemPromptFor('attachments')}
+          lens={resolveReaderLensPrompt(readerLens, settings.uiLanguage, settings.buddyPrompts?.lenses)}
+          onConfigure={onOpenPreferences}
+          onStatus={setStatusMessage}
+          onJump={quote => handleQuoteAttachmentClick(questionAttachment(quote, 'locate'))}
+          onSend={pair => {
+            if (!activeQaSession || !activeQaPreset || !qaConfigured || selectedQaSessionLoading ||
+                pendingQaTurns.current.has(activeQaSession.id)) return;
+            const message = createChatMessage('user', pair.question, {
+              modelId: activeQaPreset.id,
+              modelLabel: activeQaPreset.label,
+              attachments: pair.attachments,
+              qaContext: { ...buildQaContext({ origin: 'pdf-text' }), reading: pair.reading },
+            });
+            // A separately previewed turn never mutates the composer or its scope.
+            questions.close();
+            setAssistantActivePanel('chat');
+            void runQaStreamTurn(activeQaSession, [...activeQaSession.messages, message], {
+              previousSession: activeQaSession, clearComposer: false,
+            });
+          }}
+        />
+      )}
       {isActive && removal && (
         <AnnotationUndo key={removal.mark.id} page={removal.mark.pageIndex + 1}
           onDismiss={dismissRemoval}

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { findTermOccurrences, type BuddyIndex } from './buddyIndex';
 import { createPortal } from 'react-dom';
-import { BookA, Image as ImageIcon, X } from 'lucide-react';
+import { BookA, Image as ImageIcon, MoreHorizontal, X } from 'lucide-react';
 import { matchAcronym, paperAcronyms, type PaperAcronym } from './paperAcronyms';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import type { ClientAnchorRect, SelectedExcerpt } from '../../types/reader';
@@ -138,6 +138,9 @@ export interface SelectionQuickActionsProps {
   autoTranslateSelection: boolean;
   onAppendSelectedExcerptToQa: () => void;
   onCreatePostcard: () => void;
+  onLeaveQuestion?: () => void;
+  onCalculate?: () => void;
+  pickingCell?: 'baseline' | 'comparison';
   onOpenAcronyms: () => void;
   onInspectAcronym: (row: PaperAcronym) => void;
   onAddSelectionToNote: () => void;
@@ -159,6 +162,9 @@ export function SelectionQuickActions({
   onAppendSelectedExcerptToQa,
   onAddSelectionToNote,
   onCreatePostcard,
+  onLeaveQuestion,
+  onCalculate,
+  pickingCell,
   onOpenAcronyms,
   onInspectAcronym,
   onMarkSelection,
@@ -171,7 +177,10 @@ export function SelectionQuickActions({
   const l = useLocaleText();
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const [showTerm, setShowTerm] = useState(false);
+  const [more, setMore] = useState(false);
+  useEffect(() => { setMore(false); }, [selectedExcerpt]);
   const term = selectedExcerpt?.text.trim() ?? '';
+  const numeric = Boolean(pickingCell || /\d/.test(term) && term.length < 70);
   const penNames = useMemo(() => selectedExcerpt ? readPenNames() : {}, [selectedExcerpt]);
   const underline = l('下划线标记', 'Underline') + (penNames.underline ? ' · ' + penNames.underline : '');
   useEffect(() => setShowTerm(false), [selectedExcerpt]);
@@ -225,7 +234,12 @@ export function SelectionQuickActions({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
-        if (showTerm) {
+        if (more) {
+          event.preventDefault();
+          event.stopPropagation();
+          setMore(false);
+          popoverRef.current?.querySelector<HTMLButtonElement>('[data-more-selection]')?.focus();
+        } else if (showTerm) {
           event.preventDefault();
           event.stopPropagation();
           setShowTerm(false);
@@ -241,7 +255,7 @@ export function SelectionQuickActions({
       document.removeEventListener('click', handleDocumentClick);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [onClearSelectedExcerpt, selectedExcerpt, showTerm]);
+  }, [onClearSelectedExcerpt, selectedExcerpt, showTerm, more]);
 
   useLayoutEffect(() => {
     if (!selectedExcerpt || !popoverRef.current) {
@@ -452,7 +466,11 @@ export function SelectionQuickActions({
         ) : null}
 
         <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[var(--pq-border-subtle)] pt-2">
-          {onJumpToTerm && buddyIndex && term.length > 0 && term.length <= 100 && (
+          {onCalculate && numeric && (
+            <button type="button" className="pq-button h-7 px-2 text-pq-sm" data-calculate aria-haspopup="dialog"
+              onClick={onCalculate}>{pickingCell ? l('填入 ', 'Set ') + (pickingCell === 'baseline' ? 'A' : 'B') : l('验算', 'Compare')}</button>
+          )}
+          {onJumpToTerm && buddyIndex && term.length > 0 && term.length <= 100 && !/^[-−+.\d\s,%％]+$/.test(term) && (
             <button type="button" className="pq-button h-7 px-2 text-pq-sm" aria-expanded={showTerm}
               data-term-trace title={l('在本文查缩写、首次出现和定义', 'Find abbreviations, first use and definitions in this paper')}
               onClick={() => setShowTerm(v => !v)}>{l('溯源', 'Trace')}</button>
@@ -464,6 +482,10 @@ export function SelectionQuickActions({
           >
             {l('引用至 Buddy', 'Ask Buddy')}
           </button>
+          {onLeaveQuestion && (
+            <button type="button" className="pq-button h-7 px-2 text-pq-sm" data-leave-question aria-haspopup="dialog"
+              onClick={onLeaveQuestion}>{l('留个问题', 'Ask later')}</button>
+          )}
           <button
             type="button"
             onClick={onAddSelectionToNote}
@@ -471,6 +493,16 @@ export function SelectionQuickActions({
           >
             {l('记笔记', 'Note')}
           </button>
+          <button type="button" onClick={onTranslateSelectedExcerpt} className="pq-button h-7 px-2 text-pq-sm">
+            {selectedExcerptTranslation.trim() ? l('重译', 'Retry') : l('翻译', 'Translate')}
+          </button>
+          <button type="button" data-more-selection aria-expanded={more} onClick={() => setMore(!more)}
+            title={l('更多划词操作', 'More selection actions')} aria-label={l('更多划词操作', 'More selection actions')}
+            className="pq-button ml-auto h-7 w-7"><MoreHorizontal size={15} /></button>
+        </div>
+        {more && <div className="mt-2 flex flex-wrap gap-1.5">
+          {onCalculate && !numeric && <button type="button" className="pq-button h-7 px-2 text-pq-sm"
+            onClick={onCalculate} data-calculate>{l('验算', 'Compare')}</button>}
           <button type="button" onClick={onCreatePostcard} className="pq-button h-7 gap-1 px-2.5 text-pq-sm"
             data-create-postcard title={l('制作带出处的摘录明信片', 'Make a postcard with the source')} aria-haspopup="dialog">
             <ImageIcon size={14} />{l('明信片', 'Postcard')}
@@ -487,16 +519,7 @@ export function SelectionQuickActions({
               {l('相关解读', 'Related reply')}
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={onTranslateSelectedExcerpt}
-            className="pq-button ml-auto h-7 px-2.5 text-pq-sm"
-          >
-            {selectedExcerptTranslation.trim()
-              ? l('重译', 'Retry')
-              : l('翻译', 'Translate')}
-          </button>
-        </div>
+        </div>}
       </div>
     </div>
   );

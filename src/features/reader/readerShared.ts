@@ -1692,6 +1692,7 @@ export interface BatchProgressState {
   failed: number;
   currentLabel: string;
   lastError?: string;
+  failedIds?: string[];
 }
 
 export interface MineruCacheManifest {

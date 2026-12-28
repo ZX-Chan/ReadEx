@@ -69,7 +69,7 @@ export function BuddyReadingBar({ controls, hasAttachments }: {
   const trigger = useRef<HTMLButtonElement | null>(null);
   const { preview, scope, pinned, togglePin, fullTokens, currentPage } = controls;
   const info = preview?.reading;
-  const page = info?.page ?? currentPage;
+  const page = controls.pinnedPage ?? currentPage;
   const compare = controls.sections.length === 2;
   const options = [
     ...(controls.sections.length ? [{ id: 'sections', icon: ListTree,
@@ -81,17 +81,18 @@ export function BuddyReadingBar({ controls, hasAttachments }: {
       disabled: !controls.index?.pages.has(controls.pinned ? page : currentPage) },
     { id: 'page', icon: FileText, name: l('当前页', 'Page'), description: l('只取阅读页的正文', 'Text of the focused page') },
     { id: 'section', icon: ListTree, name: l('当前章节', 'Section'),
-      description: preview?.hasSection ? info?.heading : l('未识别到章节标题', 'No section detected'), disabled: !preview?.hasSection },
+      description: controls.focusHeading || l('未识别到章节标题', 'No section detected'), disabled: !controls.focusHeading },
     { id: 'attachments', icon: Paperclip, name: l('仅附件', 'Attachments'),
       description: hasAttachments ? l('仅提问和本轮附件，忽略历史', 'Question and attachments only') : l('请先引用原文或添加文件', 'Add a quote or file first'), disabled: !hasAttachments },
     { id: 'full', icon: BookOpen, name: l('全文', 'Full text'),
       description: fullTokens ? l('本轮发送全文，约 ', 'This turn only, ~') + compact(fullTokens) + ' tokens' : l('本轮发送完整文本', 'Entire text for one turn') },
   ];
   const active = options.find(o => o.id === (info?.scope ?? scope)) ?? options[0];
-  const position = (info?.source === 'previous' ? l('沿用 ', 'Follow-up ') :
-    info?.source === 'attachment' ? l('选区 ', 'Selection ') :
-    info?.source === 'viewport' && controls.viewport?.guided && !pinned ? l('尺内 ', 'Guide ') : '') +
+  const position = (pinned ? l('固定 ', 'Pinned ') :
+    controls.viewport?.guided ? l('尺内 ', 'Guide ') : l('正在读', 'Reading ')) +
     l('第 ' + page + ' 页', 'p.' + page);
+  const pinLabel = pinned ? l('取消固定，跟随阅读位置', 'Unpin and follow reading position')
+    : l(`固定当前阅读位置 · 第 ${currentPage} 页`, `Pin reading position · p.${currentPage}`);
   const showPage = active.id !== 'attachments' && active.id !== 'sections';
   const textShare = fullTokens && info && info.paperTokens
     ? Math.ceil(100 * info.paperTokens / fullTokens) : 0;
@@ -113,7 +114,7 @@ export function BuddyReadingBar({ controls, hasAttachments }: {
   return (
     <div className="pq-reading-bar">
       <button type="button" data-buddy-scope={active.id} className="pq-scope-button"
-        title={l('选择提问范围', 'Choose context') + (info?.heading ? ' · ' + info.heading : '')}
+        title={l('选择提问范围', 'Choose context') + (controls.focusHeading ? ' · ' + controls.focusHeading : '')}
         aria-expanded={Boolean(menu && !menu.usage)} aria-haspopup="menu"
         onClick={e => openMenu(e.currentTarget, false)}>
         <active.icon size={14} strokeWidth={1.8} />
@@ -123,10 +124,7 @@ export function BuddyReadingBar({ controls, hasAttachments }: {
       </button>
       {showPage && (
         <button type="button" className="pq-reading-pin" aria-pressed={pinned}
-          aria-label={pinned ? l('取消固定，跟随阅读位置', 'Unpin and follow reading position') : l('固定当前阅读位置', 'Pin reading position')}
-          onClick={togglePin}
-          title={pinned ? l('取消固定，跟随阅读位置', 'Unpin and follow reading position') :
-            l('固定当前阅读位置', 'Pin reading position') + ' · p.' + page}>
+          aria-label={pinLabel} onClick={togglePin} title={pinLabel}>
           {pinned ? <PinOff size={13} /> : <Pin size={13} />}
         </button>
       )}
@@ -198,19 +196,42 @@ export function BuddyReadingBar({ controls, hasAttachments }: {
 
 export function BuddyReferenceLinks({ controls }: { controls: BuddyControls }) {
   const l = useLocaleText();
-  const refs = controls.preview?.references;
-  if (!refs?.length || controls.scope !== 'auto') return null;
+  const { preview, currentPage, pinnedPage } = controls;
+  if (!preview || controls.scope !== 'auto' || preview.issue) return null;
+  const { references: refs, reading } = preview;
+  const offPage = reading.page !== currentPage || (pinnedPage && pinnedPage !== currentPage);
+  if (!refs.length && !offPage && reading.source !== 'previous' && reading.source !== 'explicit') return null;
+  const pages = [...new Set(reading.pages)].sort((a, b) => a - b);
+  if (!pages.length) return null;
+  const pageList = (items: number[]) => l(`第 ${items.join('、')} 页`, 'p.' + items.join(', '));
+  const detail = reading.source === 'previous' ? l('沿用上轮位置', 'Follow-up')
+    : reading.source === 'attachment' ? l('跟随选区', 'Selection') : '';
   return (
-    <div className="pq-buddy-references" aria-label={l('匹配的论文编号', 'Matched references')} role="group">
+    <div className="pq-buddy-references" aria-label={l('本轮引用', 'Sources for this turn')} role="group">
+      <span title={pageList(pages)} className="rx-buddy-pages">
+        {pinnedPage && pinnedPage !== currentPage ? l(`正在读第 ${currentPage} 页 · `, `Reading p.${currentPage} · `) : ''}
+        {detail && detail + ' · '}{l('本轮引用 ', 'Using ')}
+        {pageList(pages.slice(0, 5))}{pages.length > 5 ? ` +${pages.length - 5}` : ''}
+        {!reading.imageCount && !preview.attachments.length && l(' · 仅文字', ' · Text only')}
+      </span>
       {refs.map(item => {
-        const label = referenceLabel(item, l('zh', 'en') === 'en') + ' · p.' + item.page;
-        return <button key={item.page + '-' + item.offset} type="button" data-buddy-reference={item.kind}
-          onClick={() => controls.inspectReference(item)}
-          title={l('预览原页', 'Preview source') + ' · ' + label + '\n' + item.text.slice(0, 180)}>
-          {label}<ArrowUpRight size={12} aria-hidden />
-        </button>;
+        const name = referenceLabel(item, l('zh', 'en') === 'en');
+        const label = name + ' · p.' + item.page;
+        const pin = l('固定', 'Pin ') + name;
+        return <div className="rx-buddy-ref-pair" key={item.page + '-' + item.offset}>
+          <button type="button" data-buddy-reference={item.kind} onClick={() => controls.inspectReference(item)}
+            title={l('预览原页', 'Preview source') + ' · ' + label + '\n' + item.text.slice(0, 180)}>
+            {label}<ArrowUpRight size={12} aria-hidden />
+          </button>
+          <button type="button" data-pin-reference={item.kind} title={pin + ' · p.' + item.page}
+            onClick={() => {
+              const target = controls.index && fragmentAt(controls.index, item.page, item.offset);
+              controls.pinFragment(target?.current ?? { page: item.page, start: item.offset, text: item.text });
+            }}>
+            <Pin size={11} />{pin}
+          </button>
+        </div>;
       })}
-      <span>{l('仅引用文字', 'Text only')}</span>
     </div>
   );
 }
@@ -298,7 +319,7 @@ export function BuddyStarter({ controls, sessions, onFill, onResume }: {
   const scene = useThemeStore(state => state.scene);
   const night = useThemeStore(state => state.resolved === 'dark');
   const info = controls.preview?.reading;
-  const page = controls.pinned ? info?.page ?? controls.currentPage : controls.currentPage;
+  const page = controls.pinnedPage ?? controls.currentPage;
   const selected = controls.scope === 'sections' && controls.sections.length > 0;
   const comparing = selected && controls.sections.length === 2;
   const previous = selected ? undefined : previousPageAnswer(sessions, page, undefined, controls.scope === 'passage' ? info : undefined);
@@ -311,7 +332,7 @@ export function BuddyStarter({ controls, sessions, onFill, onResume }: {
       question: l('这篇论文的核心结论有哪些实验证据？请区分作者报告的结果、你的推断和仍然缺少的证据。', 'Which experiments support the main claims? Separate reported findings, inferences and gaps.') },
   ];
   const heading = selected ? controls.sections.map(item => item.title).join(' · ') :
-    info?.page === page && info.heading ? info.heading : '';
+    controls.focusHeading ?? '';
   if (/experiment|result|evaluat|ablation|实验|消融|结果/i.test(heading)) {
     prompts[1] = { icon: Waypoints, name: l('看懂实验设计', 'Unpack the experiment'),
       question: l('这组实验改变了什么，控制了什么？列出对比基线、指标和关键数字，标出证据。', 'Which variables change, and which stay fixed? Cite baselines, metrics and key numbers.') };

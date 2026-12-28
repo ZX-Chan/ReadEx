@@ -2,18 +2,20 @@
 
 ## 本次更新
 
-- **书架与阅读清单**。在列表和书架之间切换，用风景或论文图表做书衣，点页码回原图。用「稍后读」、带页码的便签和回想卡接续阅读，还能在卡册中搜索和编辑摘录明信片。
-- **主题与专注**。八幅昼夜风景支持自选每日轮换，也可从纯色恢复原有搭配。四位陪读伙伴可自定义昵称，专注钟可配合本机合成的环境声使用。
-- **PDF 精读与批注**。沉浸阅读、阅读尺、可固定的图表对照窗和「本文缩写」帮助定位原文。高亮笔可命名、按色筛选，批注可换色、写短注和撤销删除。高亮和下划线可写进另存的 PDF 副本。
-- **文库与启动**。可为已有题录关联 PDF，按 DOI、arXiv 或 ACL Anthology 编号区分题录匹配和正文提及。文库按需加载 PDF 阅读器和笔记编辑器，阅读器与本地索引可复用已经打开的 PDF。
+- **带着问题往下读**。在 PDF 里划一句话，点「留个问题」。遇到相关图号或术语，Buddy 会提示线索。可以自己标记解决，也可以预览后选「只问这两处」，原来的草稿和待发附件会保留。
+- **回到原文核对**。当前阅读位置、固定位置与本轮引用分开显示。选中回答中的句子可核对出处、页码和数字。选中实验数据可在本机验算相对变化与百分点差值。
+- **少发重复请求**。阅读器与文库共用概览队列和缓存。关闭自动概览后，已发出的请求会完成，后续任务停止。重新生成前会确认，失败保留原版。自动概览和自动翻译由每台设备单独开启。
+- **文库和设置**。设置可直接搜索并定位到具体选项。批量补全概览与元数据移到文库，支持按勾选项、筛选结果或全库处理，可暂停或只重试失败项。检查器拖动线已对齐，窗口按钮能区分最大化、还原与退出全屏。
+- **同步与更新**。两台设备都改过同一条论文备注时，可对照版本并手动合并，草稿保留在本机。自动同步支持暂停。顶栏和设置共用更新状态，下载安装包后再决定何时安装。
 
-**Windows x64** 用户在 Assets 下载 `.exe` 或 `.msi` 安装包，任选一种即可。文件校验值见 `SHA256SUMS.txt`。
+**Windows x64** 用户可在 Assets 选择 `.exe` 或 `.msi` 安装包。文件校验值见 `SHA256SUMS.txt`。
 
 ## What’s new
 
-- **Shelf and reading list.** Switch between list and shelf views, use a scene or a paper figure as a cover, and jump directly to the figure's page. Pick up where you left off with Read Later, page-linked notes, recall cards, and a searchable album for excerpt postcards.
-- **Themes and focus.** Rotate through a selection of eight scenes, pair day and night scenes, or restore your setup after switching to solid colors. Name one of four reading companions and start a focus timer with optional locally generated ambience.
-- **Close reading and annotations.** Use immersive mode, a reading guide, pinned figures, and a paper's abbreviation index. Name and filter highlights by color, edit annotations, undo deletions, and save highlights and underlines into a separate PDF copy.
-- **Library and startup.** Attach a PDF to an existing record, and use DOI, arXiv, or ACL Anthology identifiers to distinguish record matches from mentions in indexed PDFs. The app loads the reader and note editor on demand and can reuse the open PDF for local indexing.
+- **Ask later.** Select a passage in a PDF and save a question. Buddy can point out related figure numbers or terms as you read. Mark the question resolved or preview both passages and ask about them together. Your draft and pending attachments stay intact.
+- **Check the evidence.** The reader distinguishes your current page, pinned location and references for this turn. Select a sentence to check its source, page and numbers. Compare experimental results locally, including relative changes and percentage points.
+- **Fewer repeat requests.** The reader and library share an overview queue and cache. Turning off automatic overviews stops unsent jobs. Regeneration asks for confirmation and keeps the previous overview if the request fails. Automatic overviews and translation are set per device.
+- **Library and settings.** Search Settings to jump directly to a control. Run batch overviews and metadata checks on selected papers, filtered results or the whole library. Pause or retry failed items. The inspector divider now lines up with the panel, and the window buttons distinguish maximize, restore and exit full screen.
+- **Sync and updates.** Compare conflicting paper remarks, merge them manually and keep the draft on this device. Pause automatic sync when needed. The title bar and Settings share update status. Choose when to install a downloaded update.
 
 **Windows x64** · Choose either the `.exe` or `.msi` installer in Assets. Verify your download against `SHA256SUMS.txt`.

@@ -4,6 +4,7 @@ import { cn } from '../../utils/cn';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
+  'summary',
   'button:not([disabled])',
   'input:not([disabled])',
   'select:not([disabled])',
@@ -31,6 +32,11 @@ export interface ModalProps {
   ariaLabel?: string;
   ariaModal?: boolean;
   children: ReactNode;
+}
+
+export function topModal() {
+  const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+  return dialogs[dialogs.length - 1];
 }
 
 export function Modal({
@@ -68,9 +74,11 @@ export function Modal({
     const handleTabKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
       const panel = panelRef.current;
-      if (!panel) return;
+      if (!panel || document.querySelector('dialog[open]')) return;
+      const top = topModal();
+      if (top && top !== panel) return;
       const focusables = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-        (el) => el.offsetParent !== null || el === document.activeElement,
+        (el) => el.getClientRects().length > 0 || el === document.activeElement,
       );
       if (focusables.length === 0) {
         event.preventDefault();
@@ -98,7 +106,7 @@ export function Modal({
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       if (prev && prev.isConnected) {
-        prev.focus();
+        prev.focus({ preventScroll: true });
       }
     };
   }, [open]);
@@ -106,7 +114,11 @@ export function Modal({
   useEffect(() => {
     if (!open || !closeOnEscape || !onClose) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+        if (document.querySelector('dialog[open]')) return;
+        const top = topModal();
+        if (top && top !== panelRef.current) return;
+        event.preventDefault();
         event.stopPropagation();
         onClose();
       }

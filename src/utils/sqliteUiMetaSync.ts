@@ -1,3 +1,4 @@
+import { registerInstallSave, trackPendingWrite } from '../services/pendingWrites';
 import { getLibraryUiMeta, setLibraryUiMeta } from '../services/library';
 import {
   CATEGORY_COLORS_STORAGE_KEY,
@@ -81,7 +82,7 @@ export function startSqliteUiMetaSync(): () => void {
     if (persistTimer !== null) window.clearTimeout(persistTimer);
     persistTimer = window.setTimeout(() => {
       persistTimer = null;
-      void setLibraryUiMeta(SQLITE_UI_META_KEY, collectLocalPayload());
+      void trackPendingWrite(setLibraryUiMeta(SQLITE_UI_META_KEY, collectLocalPayload())).catch(() => {});
     }, 450);
   };
 
@@ -128,12 +129,19 @@ export function startSqliteUiMetaSync(): () => void {
     }
   })();
 
+  const unregister = registerInstallSave(async () => {
+    if (persistTimer === null) return;
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+    await setLibraryUiMeta(SQLITE_UI_META_KEY, collectLocalPayload());
+  });
   window.addEventListener(CUSTOM_FIELD_VALUES_UPDATED_EVENT, schedulePersist);
   window.addEventListener(SAVED_VIEWS_UPDATED_EVENT, schedulePersist);
   window.addEventListener(CATEGORY_COLORS_UPDATED_EVENT, schedulePersist);
   window.addEventListener(CITATIONS_CACHE_UPDATED_EVENT, schedulePersist);
 
   return () => {
+    unregister();
     syncStarted = false;
     if (persistTimer !== null) window.clearTimeout(persistTimer);
     window.removeEventListener(CUSTOM_FIELD_VALUES_UPDATED_EVENT, schedulePersist);

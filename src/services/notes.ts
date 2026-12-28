@@ -1,4 +1,5 @@
 import { invoke } from '../platform/electron/core';
+import { trackPendingWrite } from './pendingWrites';
 import { emitNoteChanged } from '../app/appEvents';
 import type {
   CreateNoteRequest,
@@ -67,7 +68,7 @@ export async function updateNote(
   options: NoteMutationOptions = {},
 ): Promise<Note> {
   try {
-    const note = await invoke<Note>('notes_update', { id, patch });
+    const note = await trackPendingWrite(invoke<Note>('notes_update', { id, patch }));
     if (!options.silent) {
       emitNoteChanged({
         action: 'updated',

@@ -200,7 +200,9 @@ export interface AssignPaperCategoryRequest {
 }
 
 export interface UpdatePaperRequest {
+  onlyIfSummaryMissing?: boolean;
   expectedUpdatedAt?: number;
+  expectedUserNote?: string;
   paperId: string;
   title?: string | null;
   translatedTitle?: string | null;

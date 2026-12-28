@@ -12,7 +12,7 @@ export function CompanionOptions({ current }: { current: Scene }) {
   const scene = current === 'classic' ? 'pine' : current;
   const name = companionName.trim();
   return (
-    <details className="rx-desk-options rx-companion-options"
+    <details id="pref-companion" className="rx-desk-options rx-companion-options"
       onToggle={event => {
         const panel = event.currentTarget;
         if (panel.open) panel.scrollIntoView({ block: 'nearest' });

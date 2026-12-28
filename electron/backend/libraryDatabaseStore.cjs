@@ -909,6 +909,11 @@ function createLibraryDatabaseStore(appPaths, helpers) {
       return saved;
     },
 
+    listIndexedTextLengths() {
+      const rows = db.prepare('SELECT paper_id, char_count FROM paper_fulltext').all();
+      return Object.fromEntries(rows.map(row => [row.paper_id, row.char_count]));
+    },
+
     listIndexedPaperIds() {
       return db.prepare('SELECT paper_id FROM paper_fulltext').all().map((row) => row.paper_id);
     },

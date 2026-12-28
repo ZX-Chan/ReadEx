@@ -257,14 +257,30 @@ function pendingCleanupFilePath(app) {
   return '';
 }
 
-async function recordPendingInstallerCleanup(app, installerPath, targetVersion) {
+function stagedInstallerPath(app, version, name, digest) {
+  const root = app?.getPath?.('userData') || require('node:os').tmpdir();
+  return path.join(root, 'readex-updates', version + '-' + digest.slice(0, 16), safeDownloadFileName(name));
+}
+
+async function checkStagingFolder(file) {
+  const folder = path.dirname(file);
+  // A user can move a directory and leave a junction in its place.
+  for (const dir of [path.dirname(folder), folder]) {
+    const stat = await fsp.lstat(dir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('更新缓存目录不可用，请检查应用数据目录。');
+  }
+}
+
+async function recordPendingInstallerCleanup(app, installerPath, targetVersion, sha256) {
   const metaPath = pendingCleanupFilePath(app);
-  if (!metaPath || !installerPath) return;
+  if (!metaPath || !installerPath || !parseSha256Digest(sha256)) return;
+  const name = path.basename(installerPath);
+  if (stagedInstallerPath(app, cleanVersion(targetVersion), name, sha256) !== installerPath) return;
   try {
     await fsp.mkdir(path.dirname(metaPath), { recursive: true });
     await fsp.writeFile(
       metaPath,
-      JSON.stringify({ installerPath, targetVersion: cleanVersion(targetVersion), createdAtMs: Date.now() }),
+      JSON.stringify({ name, sha256, targetVersion: cleanVersion(targetVersion) }),
       'utf8',
     );
   } catch {
@@ -278,20 +294,29 @@ async function cleanupPendingInstaller(app) {
   try {
     const raw = await fsp.readFile(metaPath, 'utf8');
     const record = JSON.parse(raw);
-    const installerPath = String(record?.installerPath || '').trim();
-    const targetVersion = cleanVersion(record?.targetVersion || '');
-    const createdAtMs = Number(record?.createdAtMs) || 0;
+    const targetVersion = cleanVersion(record?.targetVersion);
     const currentVersion = cleanVersion(app?.getVersion?.() || '0.0.0');
-    const upgraded = targetVersion ? compareVersions(currentVersion, targetVersion) >= 0 : false;
-    const expired = createdAtMs > 0 && Date.now() - createdAtMs > 30 * 60 * 1000;
+    if (!targetVersion || compareVersions(currentVersion, targetVersion) < 0) return false;
 
-    if (upgraded || expired) {
-      if (installerPath) {
-        await fsp.rm(installerPath, { force: true }).catch(() => {});
+    // Legacy markers contain an absolute path, sometimes in Downloads. Retire
+    // the marker without touching that path, even if it still exists.
+    const name = String(record?.name || '');
+    const digest = parseSha256Digest(record?.sha256);
+    if (digest && /\.exe$/i.test(name) && name === safeDownloadFileName(name)) {
+      const file = stagedInstallerPath(app, targetVersion, name, digest);
+      try {
+        await checkStagingFolder(file);
+        const stat = await fsp.lstat(file);
+        if (stat.isFile() && await hashFileSha256(file) === digest) {
+          await fsp.unlink(file);
+          await fsp.rmdir(path.dirname(file)).catch(() => {});
+        }
+      } catch (error) {
+        if (error.code !== 'ENOENT') return false;
       }
-      await fsp.rm(metaPath, { force: true }).catch(() => {});
-      return true;
     }
+    await fsp.rm(metaPath, { force: true });
+    return true;
   } catch {
     // No pending cleanup marker or unreadable
   }
@@ -303,7 +328,7 @@ function createUpdateCommands(context) {
   const fetchImpl = context.fetchImpl || resolveDefaultFetch();
 
   // Clean up previous installer automatically after a successful upgrade
-  void cleanupPendingInstaller(app);
+  const cleanup = cleanupPendingInstaller(app);
 
   const getShell = () => {
     if (context.shell) return context.shell;
@@ -330,6 +355,7 @@ function createUpdateCommands(context) {
     assetSize: 0,
     downloadedPath: '',
     checkedAtMs: 0,
+    lastSuccessfulCheckAtMs: 0,
     checking: false,
     downloading: false,
     downloaded: false,
@@ -344,364 +370,369 @@ function createUpdateCommands(context) {
   };
 
   function emitProgress(sender, payload) {
-    if (!sender || typeof sender.send !== 'function') return;
+    if (!sender || sender.isDestroyed?.() || typeof sender.send !== 'function') return;
     sender.send('paperquay:event', UPDATE_PROGRESS_EVENT, payload);
   }
 
-  return {
-    app_update_get_status() {
-      return { ...state };
-    },
+  let active = null;
+  function exclusive(kind, run) {
+    if (active) {
+      if (active.kind === kind) return active.result;
+      if (kind === 'check') return Promise.resolve({ ...state });
+      return Promise.reject(new Error('更新任务正在进行，请稍后再试。'));
+    }
+    if (state.installing) return Promise.resolve({ ...state });
+    const result = run().finally(() => { active = null; });
+    active = { kind, result };
+    return result;
+  }
 
-    async app_update_check() {
-      const currentVersion = cleanVersion(app?.getVersion?.() || state.currentVersion);
-      state = {
-        ...state,
-        currentVersion,
-        checkStatus: 'checking',
-        checking: true,
-        error: '',
-      };
+  async function checkRelease() {
+    const currentVersion = cleanVersion(app?.getVersion?.() || state.currentVersion);
+    state = {
+      ...state,
+      currentVersion,
+      checkStatus: 'checking',
+      checking: true,
+      error: '',
+    };
 
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12000);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
 
-      try {
-        const response = await fetchImpl(latestReleaseApiUrl(), {
-          method: 'GET',
-          headers: {
-            Accept: 'application/vnd.github+json',
-            'X-GitHub-Api-Version': '2022-11-28',
-            'User-Agent': `ReadEx/${currentVersion}`,
-          },
-          signal: controller.signal,
-        });
+    try {
+      const response = await fetchImpl(latestReleaseApiUrl(), {
+        method: 'GET',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': `ReadEx/${currentVersion}`,
+        },
+        signal: controller.signal,
+      });
 
-        if (!response.ok) {
-          if (response.status === 403) {
-            throw new Error('GitHub API 请求频率受限 (HTTP 403)，请稍后再试或点击「发布页」手动查看。');
-          }
-          if (response.status === 404) {
-            throw new Error('未在 GitHub 找到已发布的正式版本 (HTTP 404)。');
-          }
-          throw new Error(`连接 GitHub 检查更新失败 (HTTP ${response.status})。`);
+      if (!response.ok) {
+        if (response.status === 403) {
+          throw new Error('GitHub API 请求频率受限 (HTTP 403)，请稍后再试或点击「发布页」手动查看。');
         }
-
-        const data = await response.json();
-        const latestVersion = cleanVersion(data?.tag_name || data?.name || '');
-        if (!latestVersion) {
-          throw new Error('未能解析 GitHub 最新版本号，请点击「发布页」手动确认。');
+        if (response.status === 404) {
+          throw new Error('未在 GitHub 找到已发布的正式版本 (HTTP 404)。');
         }
-        const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
-        const releaseAssets = Array.isArray(data?.assets) ? data.assets : [];
-        const matchedAsset = selectPlatformReleaseAsset(releaseAssets);
-        const rawDownloadUrl = matchedAsset?.browser_download_url || '';
-        const trustedDownloadUrl = rawDownloadUrl && isTrustedReleaseDownloadUrl(rawDownloadUrl)
-          ? rawDownloadUrl
-          : '';
-        let assetSha256 = matchedAsset ? parseSha256Digest(matchedAsset.digest) : '';
-        if (!assetSha256 && matchedAsset && trustedDownloadUrl) {
-          const checksumAsset = releaseAssets.find(
-            (item) =>
-              item &&
-              typeof item.name === 'string' &&
-              item.name.toLowerCase() === 'sha256sums.txt' &&
-              isTrustedReleaseDownloadUrl(item.browser_download_url),
-          );
-          if (checksumAsset) {
-            try {
-              const sumRes = await fetchImpl(checksumAsset.browser_download_url, {
-                method: 'GET',
-                headers: {
-                  Accept: 'text/plain',
-                  'User-Agent': `ReadEx/${currentVersion}`,
-                },
-                redirect: 'follow',
-                signal: controller.signal,
-              });
-              if (sumRes.ok) {
-                const sumText = await sumRes.text();
-                assetSha256 = parseSha256SumsText(sumText, matchedAsset.name);
-              }
-            } catch {
-              // Keep assetSha256 empty so download stays safely blocked.
-            }
-          }
-        }
-        const safeReleaseUrl = isTrustedReleasePageUrl(data?.html_url)
-          ? String(data.html_url)
-          : defaultReleasesPageUrl();
-
-        state = {
-          ...state,
-          currentVersion,
-          latestVersion,
-          hasUpdate,
-          checkStatus: hasUpdate ? 'update-available' : 'up-to-date',
-          releaseUrl: safeReleaseUrl,
-          releaseName: String(data?.name || `ReadEx v${latestVersion}`),
-          releaseNotes: String(data?.body || ''),
-          publishedAt: String(data?.published_at || ''),
-          assetName: matchedAsset?.name || '',
-          assetDownloadUrl: trustedDownloadUrl,
-          assetSha256,
-          assetSize: Number(matchedAsset?.size) || 0,
-          canDownload: Boolean(hasUpdate && trustedDownloadUrl && assetSha256),
-          checkedAtMs: Date.now(),
-          checking: false,
-          error: '',
-        };
-        return { ...state };
-      } catch (error) {
-        const rawMessage = error instanceof Error ? error.message : String(error);
-        const isNetworkError = /fetch failed|ECONNREFUSED|ENOTFOUND|ECONNRESET|ETIMEDOUT|network/i.test(rawMessage);
-        const message = error?.name === 'AbortError'
-          ? '连接 GitHub 超时（12 秒），请检查网络或代理设置。'
-          : isNetworkError
-            ? `无法连接 GitHub（网络异常或代理未生效）：${rawMessage}`
-            : rawMessage;
-        state = {
-          ...state,
-          checkStatus: 'error',
-          checking: false,
-          checkedAtMs: Date.now(),
-          error: message,
-        };
-        return { ...state };
-      } finally {
-        clearTimeout(timeout);
-      }
-    },
-
-    async app_update_download(_args, event) {
-      if (!state.assetDownloadUrl) {
-        throw new Error('未找到适用于当前系统的安装包链接，请前往 Release 页面手动下载。');
-      }
-      if (!isTrustedReleaseDownloadUrl(state.assetDownloadUrl)) {
-        throw new Error('安装包下载域名不受信任，已中止自动下载，请前往 GitHub 发布页手动下载。');
-      }
-      if (!state.assetSha256) {
-        throw new Error('该版本安装包缺少 SHA-256 校验信息，为安全起见已取消自动下载与安装，请前往 GitHub 发布页手动核验下载。');
-      }
-      if (state.downloading) {
-        return { ...state };
+        throw new Error(`连接 GitHub 检查更新失败 (HTTP ${response.status})。`);
       }
 
-      state = {
-        ...state,
-        downloading: true,
-        downloaded: false,
-        error: '',
-        downloadProgress: { transferred: 0, total: state.assetSize || 0, percent: 0, bytesPerSecond: 0 },
-      };
-
-      const downloadsDir = app?.getPath ? app.getPath('downloads') : require('node:os').tmpdir();
-      await fsp.mkdir(downloadsDir, { recursive: true });
-      const fileName = safeDownloadFileName(state.assetName);
-      const destPath = path.join(downloadsDir, fileName);
-      const tmpPath = `${destPath}.part`;
-
-      try {
-        let total = state.assetSize || 0;
-        let transferred = 0;
-        const maxDownloadAttempts = 2;
-        let lastDownloadErr = null;
-
-        for (let attempt = 1; attempt <= maxDownloadAttempts; attempt += 1) {
-          const controller = new AbortController();
-          let stallTimer = setTimeout(() => controller.abort(), 25000);
-          const resetStallTimer = () => {
-            clearTimeout(stallTimer);
-            stallTimer = setTimeout(() => controller.abort(), 25000);
-          };
-
+      const data = await response.json();
+      const latestVersion = cleanVersion(data?.tag_name || data?.name || '');
+      if (!latestVersion) {
+        throw new Error('未能解析 GitHub 最新版本号，请点击「发布页」手动确认。');
+      }
+      const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
+      const releaseAssets = Array.isArray(data?.assets) ? data.assets : [];
+      const matchedAsset = selectPlatformReleaseAsset(releaseAssets);
+      const rawDownloadUrl = matchedAsset?.browser_download_url || '';
+      const trustedDownloadUrl = rawDownloadUrl && isTrustedReleaseDownloadUrl(rawDownloadUrl)
+        ? rawDownloadUrl
+        : '';
+      let assetSha256 = matchedAsset ? parseSha256Digest(matchedAsset.digest) : '';
+      if (!assetSha256 && matchedAsset && trustedDownloadUrl) {
+        const checksumAsset = releaseAssets.find(
+          (item) =>
+            item &&
+            typeof item.name === 'string' &&
+            item.name.toLowerCase() === 'sha256sums.txt' &&
+            isTrustedReleaseDownloadUrl(item.browser_download_url),
+        );
+        if (checksumAsset) {
           try {
-            const response = await fetchImpl(state.assetDownloadUrl, {
+            const sumRes = await fetchImpl(checksumAsset.browser_download_url, {
               method: 'GET',
               headers: {
-                Accept: 'application/octet-stream',
-                'User-Agent': `ReadEx/${state.currentVersion}`,
+                Accept: 'text/plain',
+                'User-Agent': `ReadEx/${currentVersion}`,
               },
               redirect: 'follow',
               signal: controller.signal,
             });
-
-            if (!response.ok || !response.body) {
-              throw new Error(`下载安装包失败 (HTTP ${response.status})`);
+            if (sumRes.ok) {
+              const sumText = await sumRes.text();
+              assetSha256 = parseSha256SumsText(sumText, matchedAsset.name);
             }
+          } catch {
+            // Keep assetSha256 empty so download stays safely blocked.
+          }
+        }
+      }
+      const safeReleaseUrl = isTrustedReleasePageUrl(data?.html_url)
+        ? String(data.html_url)
+        : defaultReleasesPageUrl();
 
-            total = Number(response.headers.get('content-length')) || state.assetSize || 0;
-            transferred = 0;
-            let lastEmit = 0;
-            let speedWindowStart = Date.now();
-            let speedWindowBytes = 0;
-            let bytesPerSecond = 0;
+      const canDownload = Boolean(hasUpdate && trustedDownloadUrl && assetSha256);
+      let downloadedPath = '';
+      if (canDownload && app?.getPath) {
+        await cleanup;
+        const candidate = stagedInstallerPath(app, latestVersion, matchedAsset.name, assetSha256);
+        try {
+          await checkStagingFolder(candidate);
+          const stat = await fsp.lstat(candidate);
+          if (stat.isFile() && (!matchedAsset.size || stat.size === Number(matchedAsset.size)) &&
+              await hashFileSha256(candidate) === assetSha256) downloadedPath = candidate;
+        } catch { /* No complete local copy. */ }
+      }
+      const checkedAtMs = Date.now();
+      state = {
+        ...state,
+        currentVersion,
+        latestVersion,
+        hasUpdate,
+        checkStatus: hasUpdate ? 'update-available' : 'up-to-date',
+        releaseUrl: safeReleaseUrl,
+        releaseName: String(data?.name || `ReadEx v${latestVersion}`),
+        releaseNotes: String(data?.body || ''),
+        publishedAt: String(data?.published_at || ''),
+        assetName: matchedAsset?.name || '',
+        assetDownloadUrl: trustedDownloadUrl,
+        assetSha256,
+        assetSize: Number(matchedAsset?.size) || 0,
+        canDownload,
+        downloadedPath,
+        canInstall: Boolean(downloadedPath),
+        downloaded: Boolean(downloadedPath),
+        downloadProgress: null,
+        checkedAtMs,
+        lastSuccessfulCheckAtMs: checkedAtMs,
+        checking: false,
+        error: '',
+      };
+      return { ...state };
+    } catch (error) {
+      const rawMessage = error instanceof Error ? error.message : String(error);
+      const isNetworkError = /fetch failed|ECONNREFUSED|ENOTFOUND|ECONNRESET|ETIMEDOUT|network/i.test(rawMessage);
+      const message = error?.name === 'AbortError'
+        ? '连接 GitHub 超时（12 秒），请检查网络或代理设置。'
+        : isNetworkError
+          ? `无法连接 GitHub（网络异常或代理未生效）：${rawMessage}`
+          : rawMessage;
+      state = {
+        ...state,
+        checkStatus: 'error',
+        checking: false,
+        checkedAtMs: Date.now(),
+        error: message,
+      };
+      return { ...state };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
 
-            const reader = response.body.getReader();
-            const fileStream = fs.createWriteStream(tmpPath);
-            const hasher = crypto.createHash('sha256');
+  async function download(event) {
+    if (!state.hasUpdate) throw new Error('没有可下载的新版本。');
+    if (state.downloaded && state.downloadedPath) return { ...state };
+    if (!state.assetDownloadUrl) {
+      throw new Error('未找到适用于当前系统的安装包链接，请前往 Release 页面手动下载。');
+    }
+    if (!isTrustedReleaseDownloadUrl(state.assetDownloadUrl)) {
+      throw new Error('安装包下载域名不受信任，已中止自动下载，请前往 GitHub 发布页手动下载。');
+    }
+    if (!state.assetSha256) {
+      throw new Error('该版本安装包缺少 SHA-256 校验信息，为安全起见已取消自动下载与安装，请前往 GitHub 发布页手动核验下载。');
+    }
+    const destPath = stagedInstallerPath(app, state.latestVersion, state.assetName, state.assetSha256);
+    const tmpPath = destPath + '.part-' + crypto.randomUUID();
+    state = {
+      ...state,
+      downloading: true,
+      downloaded: false,
+      error: '',
+      downloadProgress: { transferred: 0, total: state.assetSize || 0, percent: 0, bytesPerSecond: 0 },
+    };
+    try {
+      const root = path.dirname(path.dirname(destPath));
+      await fsp.mkdir(root, { recursive: true });
+      if ((await fsp.lstat(root)).isSymbolicLink()) throw new Error('更新缓存目录不可用，请检查应用数据目录。');
+      await fsp.mkdir(path.dirname(destPath), { recursive: true });
+      await checkStagingFolder(destPath);
+      let total = state.assetSize || 0;
+      let transferred = 0;
+      const maxDownloadAttempts = 2;
+      let lastDownloadErr = null;
 
-            try {
-              while (true) {
-                resetStallTimer();
-                const { done, value } = await reader.read();
-                if (done) break;
-                if (value) {
-                  const chunkBuf = Buffer.from(value);
-                  hasher.update(chunkBuf);
-                  transferred += chunkBuf.byteLength;
-                  speedWindowBytes += chunkBuf.byteLength;
-                  if (!fileStream.write(chunkBuf)) {
-                    await new Promise((resolve) => fileStream.once('drain', resolve));
-                  }
-                  const nowMs = Date.now();
-                  const elapsedMs = nowMs - speedWindowStart;
-                  if (elapsedMs >= 500) {
-                    bytesPerSecond = Math.round((speedWindowBytes * 1000) / elapsedMs);
-                    speedWindowStart = nowMs;
-                    speedWindowBytes = 0;
-                  }
-                  if (nowMs - lastEmit >= 120 || (total > 0 && transferred >= total)) {
-                    lastEmit = nowMs;
-                    const percent = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 0;
-                    state.downloadProgress = { transferred, total, percent, bytesPerSecond };
-                    emitProgress(event?.sender, state.downloadProgress);
-                  }
+      for (let attempt = 1; attempt <= maxDownloadAttempts; attempt += 1) {
+        const controller = new AbortController();
+        let stallTimer = setTimeout(() => controller.abort(), 25000);
+        const resetStallTimer = () => {
+          clearTimeout(stallTimer);
+          stallTimer = setTimeout(() => controller.abort(), 25000);
+        };
+
+        try {
+          const response = await fetchImpl(state.assetDownloadUrl, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/octet-stream',
+              'User-Agent': `ReadEx/${state.currentVersion}`,
+            },
+            redirect: 'follow',
+            signal: controller.signal,
+          });
+
+          if (!response.ok || !response.body) {
+            throw new Error(`下载安装包失败 (HTTP ${response.status})`);
+          }
+
+          total = Number(response.headers.get('content-length')) || state.assetSize || 0;
+          transferred = 0;
+          let lastEmit = 0;
+          let speedWindowStart = Date.now();
+          let speedWindowBytes = 0;
+          let bytesPerSecond = 0;
+
+          const reader = response.body.getReader();
+          const file = await fsp.open(tmpPath, 'w');
+          const hasher = crypto.createHash('sha256');
+          try {
+            while (true) {
+              resetStallTimer();
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                const chunkBuf = Buffer.from(value);
+                hasher.update(chunkBuf);
+                transferred += chunkBuf.byteLength;
+                speedWindowBytes += chunkBuf.byteLength;
+                await file.writeFile(chunkBuf);
+                const nowMs = Date.now();
+                const elapsedMs = nowMs - speedWindowStart;
+                if (elapsedMs >= 500) {
+                  bytesPerSecond = Math.round((speedWindowBytes * 1000) / elapsedMs);
+                  speedWindowStart = nowMs;
+                  speedWindowBytes = 0;
+                }
+                if (nowMs - lastEmit >= 120 || (total > 0 && transferred >= total)) {
+                  lastEmit = nowMs;
+                  const percent = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 0;
+                  state.downloadProgress = { transferred, total, percent, bytesPerSecond };
+                  emitProgress(event?.sender, state.downloadProgress);
                 }
               }
-              await new Promise((resolve, reject) => {
-                fileStream.on('error', reject);
-                fileStream.end(resolve);
-              });
-            } catch (err) {
-              fileStream.destroy();
-              await fsp.rm(tmpPath, { force: true }).catch(() => {});
-              throw err;
-            }
-
-            if (state.assetSize > 0 && transferred !== state.assetSize) {
-              await fsp.rm(tmpPath, { force: true }).catch(() => {});
-              throw new Error(`安装包大小校验失败（期望 ${state.assetSize} 字节，实际 ${transferred} 字节），已删除临时文件。`);
-            }
-            const actualSha256 = hasher.digest('hex');
-            if (actualSha256 !== state.assetSha256) {
-              await fsp.rm(tmpPath, { force: true }).catch(() => {});
-              const hashError = new Error('安装包 SHA-256 校验失败，文件可能已损坏或被篡改，已删除临时文件并中止安装。');
-              hashError.nonRetryable = true;
-              throw hashError;
-            }
-
-            lastDownloadErr = null;
-            break;
-          } catch (err) {
-            if (err?.nonRetryable) {
-              lastDownloadErr = err;
-              break;
-            }
-            lastDownloadErr = err?.name === 'AbortError'
-              ? new Error('下载安装包超时卡顿（25 秒无响应），请检查网络或代理后重试。')
-              : err;
-            if (attempt < maxDownloadAttempts) {
-              await new Promise((resolve) => setTimeout(resolve, 1000));
             }
           } finally {
-            clearTimeout(stallTimer);
+            await file.close();
+            reader.releaseLock();
           }
-        }
 
-        if (lastDownloadErr) {
-          throw lastDownloadErr;
-        }
-
-        await fsp.rm(destPath, { force: true }).catch(() => {});
-        await fsp.rename(tmpPath, destPath);
-
-        state = {
-          ...state,
-          downloading: false,
-          downloaded: true,
-          downloadedPath: destPath,
-          canInstall: true,
-          downloadProgress: { transferred, total: total || transferred, percent: 100 },
-        };
-        emitProgress(event?.sender, state.downloadProgress);
-
-        const isWindowsPackagedExe = process.platform === 'win32'
-          && Boolean(app?.isPackaged)
-          && destPath.toLowerCase().endsWith('.exe');
-
-        if (isWindowsPackagedExe) {
-          state = { ...state, installing: true };
-          await recordPendingInstallerCleanup(app, destPath, state.latestVersion);
-          await launchWindowsNsisInstaller(destPath, { shell: getShell() });
-          setTimeout(() => {
-            try {
-              app.quit();
-            } catch {
-              // ignore quit error
-            }
-          }, 350);
-        } else {
-          const electronShell = getShell();
-          if (electronShell?.openPath) {
-            const openError = await electronShell.openPath(destPath);
-            if (openError) {
-              throw new Error(`安装包已下载，但自动打开失败：${openError}`);
-            }
+          if (state.assetSize > 0 && transferred !== state.assetSize) {
+            await fsp.rm(tmpPath, { force: true }).catch(() => {});
+            throw new Error(`安装包大小校验失败（期望 ${state.assetSize} 字节，实际 ${transferred} 字节），已删除临时文件。`);
           }
+          const actualSha256 = hasher.digest('hex');
+          if (actualSha256 !== state.assetSha256) {
+            await fsp.rm(tmpPath, { force: true }).catch(() => {});
+            const hashError = new Error('安装包 SHA-256 校验失败，文件可能已损坏或被篡改，已删除临时文件并中止安装。');
+            hashError.nonRetryable = true;
+            throw hashError;
+          }
+
+          lastDownloadErr = null;
+          break;
+        } catch (err) {
+          if (err?.nonRetryable) {
+            lastDownloadErr = err;
+            break;
+          }
+          lastDownloadErr = err?.name === 'AbortError'
+            ? new Error('下载安装包超时卡顿（25 秒无响应），请检查网络或代理后重试。')
+            : err;
+          if (attempt < maxDownloadAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+        } finally {
+          clearTimeout(stallTimer);
         }
+      }
 
-        return { ...state };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        state = {
-          ...state,
-          downloading: false,
-          installing: false,
-          error: message,
-        };
-        throw error;
+      if (lastDownloadErr) {
+        throw lastDownloadErr;
       }
-    },
 
-    async app_update_install() {
-      if (!state.downloadedPath) {
-        throw new Error('安装包尚未下载。');
-      }
-      if (!state.assetSha256) {
-        throw new Error('缺少安装包 SHA-256 校验信息，已中止安装。');
-      }
-      const actualSha256 = await hashFileSha256(state.downloadedPath);
-      if (actualSha256 !== state.assetSha256) {
-        await fsp.rm(state.downloadedPath, { force: true }).catch(() => {});
+      await fsp.rm(destPath, { force: true }).catch(() => {});
+      await fsp.rename(tmpPath, destPath);
+
+      state = {
+        ...state,
+        downloading: false,
+        downloaded: true,
+        downloadedPath: destPath,
+        canInstall: true,
+        downloadProgress: { transferred, total: total || transferred, percent: 100 },
+      };
+      emitProgress(event?.sender, state.downloadProgress);
+      return { ...state };
+    } catch (error) {
+      await fsp.rm(tmpPath, { force: true }).catch(() => {});
+      state = {
+        ...state, downloading: false, downloadProgress: null,
+        error: error instanceof Error ? error.message : String(error),
+      };
+      throw error;
+    }
+  }
+
+  async function install() {
+    if (context.isSyncRunning?.()) throw new Error('正在同步，请在同步结束后再安装。');
+    if (!state.hasUpdate || !state.downloaded || !state.downloadedPath || !state.canInstall) {
+      throw new Error('安装包尚未下载。');
+    }
+    if (!state.assetSha256) throw new Error('缺少安装包 SHA-256 校验信息，已中止安装。');
+    context.updateInstalling = true;
+    state = { ...state, installing: true, error: '' };
+    try {
+      let actual;
+      try {
+        await checkStagingFolder(state.downloadedPath);
+        const stat = await fsp.lstat(state.downloadedPath);
+        if (!stat.isFile()) throw new Error('invalid path');
+        actual = await hashFileSha256(state.downloadedPath);
+      } catch {
         state = { ...state, downloaded: false, downloadedPath: '', canInstall: false };
-        throw new Error('安装包 SHA-256 校验失败，文件可能已被修改或损坏，已中止安装。');
+        throw new Error('无法读取安装包，请重新下载。');
       }
-      const isWindowsPackagedExe = process.platform === 'win32'
-        && Boolean(app?.isPackaged)
-        && state.downloadedPath.toLowerCase().endsWith('.exe');
-      if (isWindowsPackagedExe) {
-        state = { ...state, installing: true };
-        await recordPendingInstallerCleanup(app, state.downloadedPath, state.latestVersion);
+      if (actual !== state.assetSha256) {
+        state = { ...state, downloaded: false, downloadedPath: '', canInstall: false };
+        throw new Error('安装包 SHA-256 校验失败，已中止安装。请重新下载。');
+      }
+      if (support.supported && state.downloadedPath.toLowerCase().endsWith('.exe')) {
         await launchWindowsNsisInstaller(state.downloadedPath, { shell: getShell() });
-        setTimeout(() => {
-          try {
-            app.quit();
-          } catch {
-            // ignore quit error
-          }
-        }, 350);
-        return { ...state };
+        await recordPendingInstallerCleanup(app, state.downloadedPath, state.latestVersion, actual);
+        setTimeout(() => app.quit(), 350);
+      } else {
+        const shell = getShell();
+        if (!shell?.openPath) throw new Error('当前环境无法打开安装包。');
+        const error = await shell.openPath(state.downloadedPath);
+        if (error) throw new Error('打开安装包失败：' + error);
+        state = { ...state, installing: false };
       }
-      const electronShell = getShell();
-      if (electronShell?.openPath) {
-        const openError = await electronShell.openPath(state.downloadedPath);
-        if (openError) {
-          throw new Error(`打开安装包失败：${openError}`);
-        }
+      return { ...state };
+    } catch (error) {
+      state = { ...state, installing: false, error: error instanceof Error ? error.message : String(error) };
+      throw error;
+    } finally {
+      context.updateInstalling = state.installing;
+    }
+  }
+
+  return {
+    app_update_get_status: (options) => {
+      // A renderer reload loses the original invoke promise. Let the new
+      // renderer observe its completion without starting another transfer.
+      if (options?.waitForIdle && active) {
+        return active.result.catch(() => undefined).then(() => ({ ...state }));
       }
       return { ...state };
     },
+    app_update_check: () => exclusive('check', checkRelease),
+    app_update_download: (_args, event) => exclusive('download', () => download(event)),
+    app_update_install: () => exclusive('install', install),
 
     async app_update_open_release_page() {
       const electronShell = getShell();

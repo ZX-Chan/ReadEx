@@ -63,7 +63,7 @@ export interface UseReaderLibraryActionsResult {
   batchSummaryPaused: boolean;
   batchSummaryProgress: BatchProgressState;
   batchSummaryRunning: boolean;
-  handleBatchGenerateSummaries: (options?: { auto?: boolean }) => Promise<void>;
+  handleBatchGenerateSummaries: (options: { auto: true } | { paperIds: string[] }) => Promise<void>;
   handleBatchMineruParse: (options?: { auto?: boolean }) => Promise<void>;
   handleCancelBatchMineru: () => void;
   handleCancelBatchSummary: () => void;

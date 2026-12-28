@@ -603,6 +603,25 @@ test('runGithubSync resolves PDFs via originalPath/relativePath fallback and war
   await fs.rm(tmpRoot, { recursive: true, force: true });
 });
 
+test('settings sync never enables automatic AI jobs or changes their providers on another device', () => {
+  const automatic = {
+    autoGenerateSummary: true,
+    autoTranslateSelection: true,
+    autoTranslateImportedTitles: true,
+    translationProvider: 'openai-compatible',
+    selectionTranslationProvider: 'openai-compatible',
+  };
+  const portable = sanitizeSettingsForSync({ settings: { ...automatic, uiFontSize: 15 } }, {});
+  assert.deepEqual(portable.readerSettings, { uiFontSize: 15 });
+  const local = { autoGenerateSummary: false, autoTranslateSelection: false, translationProvider: 'microsoft' };
+  for (const mode of ['sync', 'pull']) {
+    const result = mergeSyncedSettings({ settings: local }, {}, {
+      updatedAtMs: 5000, readerSettings: { ...automatic, uiFontSize: 16 },
+    }, mode);
+    assert.deepEqual(result.nextConfig.settings, { ...local, uiFontSize: 16 });
+  }
+});
+
 test('sanitizeSettingsForSync strips API keys, tokens, proxy, and local paths while keeping Buddy prompts & UI prefs', () => {
   const localConfig = {
     version: 3,

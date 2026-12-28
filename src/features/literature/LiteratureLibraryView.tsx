@@ -37,6 +37,8 @@ import type { Note } from '../../types/notes';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { useAppLocale, useLocaleText } from '../../i18n/uiLanguage';
 import { loadPaperHistoryMap } from '../../utils/paperHistory';
+import { notifyGithubRemarkConflict } from '../../services/githubSync';
+import { registerInstallSave } from '../../services/pendingWrites';
 import { createQuickNotes } from './quickNotes';
 import { collectPaperResumes, type DiscussionLink, type PaperResume } from './readingResume';
 import { EnqueueSelection } from '../desk/ReadingDeskPanel';
@@ -115,6 +117,7 @@ import {
 import type { ImportDraftItem } from './importTypes';
 import LiteratureCategorySidebar from './components/LiteratureCategorySidebar';
 import LiteraturePaperDetails from './components/LiteraturePaperDetails';
+import type { OverviewBatch } from './components/LibraryBatchTools';
 import LiteraturePaperList, {
   type LiteraturePaperListStatus,
   type TitleDisplayMode,
@@ -127,7 +130,6 @@ import {
 import {
   emitLibrarySettingsUpdated,
   LIBRARY_DATA_UPDATED_EVENT,
-  LIBRARY_METADATA_ENRICH_REQUEST_EVENT,
   LIBRARY_SETTINGS_UPDATED_EVENT,
   ZOTERO_IMPORT_REQUEST_EVENT,
   type LibrarySettingsUpdatedEventDetail,
@@ -175,6 +177,7 @@ interface LiteratureLibraryViewProps {
   onTranslateTitle?: (title: string) => Promise<string>;
   onTranslateTitlesBatch?: (items: Array<{ paperId: string; title: string }>) => Promise<Record<string, string>>;
   onGenerateSummary?: (paper: LiteraturePaper) => void;
+  overviewBatch?: OverviewBatch;
 }
 
 interface NativeSummaryUpdatedEventDetail {
@@ -263,6 +266,50 @@ function forgetRemovedRecords(ids: string[]) {
   useTabsStore.getState().forgetPapers(documents);
 }
 
+function LibraryDivider({ label, width, reverse, active, reset, limit, onResize, onStart }: {
+  label: string;
+  width: number;
+  reverse?: boolean;
+  active: boolean;
+  reset: number;
+  limit: number;
+  onResize: (value: number) => void;
+  onStart: (event: ReactPointerEvent<HTMLDivElement>) => void;
+}) {
+  const clamp = reverse ? clampDetailsPanelWidth : clampCategorySidebarWidth;
+  // Occupy no flex space. The live boundary, including during width transitions,
+  // is the center of both the hit area and the visible rule.
+  return (
+    <div className="relative z-40 h-full w-0 shrink-0">
+      <div
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-label={label}
+        aria-valuenow={width}
+        aria-valuemin={clamp(0)}
+        aria-valuemax={clamp(limit)}
+        aria-valuetext={width + ' px'}
+        title={label}
+        onPointerDown={onStart}
+        onDoubleClick={() => onResize(reset)}
+        onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const delta = (event.key === 'ArrowLeft' ? -1 : 1) * (reverse ? -1 : 1);
+          onResize(event.key === 'Home' ? reset : clamp(Math.min(limit, width + delta * (event.shiftKey ? 32 : 12))));
+        }}
+        className="group absolute inset-y-0 left-0 w-3 -translate-x-1/2 cursor-col-resize touch-none"
+      >
+        <div className={`mx-auto h-full w-[2px] transition-colors ${active
+          ? 'bg-[var(--pq-accent)]'
+          : 'bg-transparent group-hover:bg-[var(--pq-accent-border-strong)] group-focus-visible:bg-[var(--pq-accent)]'}`} />
+      </div>
+    </div>
+  );
+}
+
 export default function LiteratureLibraryView({
   revealPaper,
   onRevealHandled,
@@ -283,6 +330,7 @@ export default function LiteratureLibraryView({
   onTranslateTitle,
   onTranslateTitlesBatch,
   onGenerateSummary,
+  overviewBatch,
 }: LiteratureLibraryViewProps) {
   const l = useLocaleText();
   const locale = useAppLocale();
@@ -296,12 +344,14 @@ export default function LiteratureLibraryView({
     setPageIds(previous => previous.length === ids.length && previous.every((id, i) => id === ids[i]) ? previous : ids);
   }, []);
   const papers = useVenueVerification(paperRecords, demoMode || !active, pageIds);
-  const quickNotes = useMemo(() => demoMode ? null : createQuickNotes(async (paperId, value) => {
-    const saved = await updateLibraryPaper({ paperId, userNote: value.trim() || null });
+  const quickNotes = useMemo(() => demoMode ? null : createQuickNotes(async (paperId, value, expectedUserNote) => {
+    const saved = await updateLibraryPaper({ paperId, userNote: value.trim() || null, expectedUserNote });
+    if (saved.remarkConflict) notifyGithubRemarkConflict();
     setPapers(current => current.map(paper =>
       paper.id === paperId ? { ...paper, userNote: saved.userNote } : paper,
     ));
   }), [demoMode]);
+  useEffect(() => quickNotes ? registerInstallSave(quickNotes.flushAll) : undefined, [quickNotes]);
   const [paperStatuses, setPaperStatuses] = useState<Record<string, LiteraturePaperListStatus>>({});
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
@@ -1019,12 +1069,16 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     document.body.style.cursor = 'col-resize';
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    window.addEventListener('blur', handlePointerUp);
 
     return () => {
       document.body.style.userSelect = previousUserSelect;
       document.body.style.cursor = previousCursor;
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+      window.removeEventListener('blur', handlePointerUp);
     };
   }, [detailsPanelResizing]);
 
@@ -1050,16 +1104,21 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     document.body.style.cursor = 'col-resize';
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    window.addEventListener('blur', handlePointerUp);
 
     return () => {
       document.body.style.userSelect = previousUserSelect;
       document.body.style.cursor = previousCursor;
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+      window.removeEventListener('blur', handlePointerUp);
     };
   }, [categorySidebarResizing]);
 
   const handleStartCategorySidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     event.preventDefault();
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -1067,12 +1126,13 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     }
     categorySidebarResizeStartRef.current = {
       clientX: event.clientX,
-      width: categorySidebarWidth,
+      width: effectiveCategoryWidth,
     };
     setCategorySidebarResizing(true);
   };
 
   const handleStartDetailsPanelResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     event.preventDefault();
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -1080,7 +1140,7 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
     }
     detailsPanelResizeStartRef.current = {
       clientX: event.clientX,
-      width: detailsPanelWidth,
+      width: effectiveDetailsWidth,
     };
     setDetailsPanelResizing(true);
   };
@@ -1905,52 +1965,6 @@ function writeCitationsCache(next: Record<string, CitationCacheEntry>) {
       setWorking(false);
     }
   };
-
-  const handleEnrichAllMetadata = async () => {
-    if (demoMode) {
-      showDemoLockedMessage();
-      return;
-    }
-
-    if (bulkMetadataWorking || resolvingVenues) {
-      return;
-    }
-
-    setBulkMetadataWorking(true);
-    setError('');
-
-    try {
-      setStatusMessage(l('正在核对文库的 DOI、作者和收录信息…', 'Checking DOI, authors and venues across the library…'));
-      const result = await resolveLibraryVenues({force: true});
-      setReviewPaperIds((prev) => updateReviewQueue(prev, result));
-      if (result.updated) await refreshAll();
-      setStatusMessage(l(
-        `已核对 ${result.checked} 篇，更新 ${result.updated} 篇，待核对 ${result.reviewPaperIds.length} 篇，未匹配 ${result.missed} 篇，查询失败 ${result.failed} 篇。`,
-        `Checked ${result.checked} papers. Updated ${result.updated}, review ${result.reviewPaperIds.length}, unmatched ${result.missed}, unavailable ${result.failed}.`,
-      ));
-    } catch (nextError) {
-        const message =
-          nextError instanceof Error
-            ? nextError.message
-            : l('批量解析文献元数据失败', 'Failed to parse metadata for all papers');
-      setError(message);
-      setStatusMessage(message);
-    } finally {
-      setBulkMetadataWorking(false);
-    }
-  };
-
-  useEffect(() => {
-    const handleMetadataEnrichRequest = () => {
-      void handleEnrichAllMetadata();
-    };
-
-    window.addEventListener(LIBRARY_METADATA_ENRICH_REQUEST_EVENT, handleMetadataEnrichRequest);
-
-    return () => {
-      window.removeEventListener(LIBRARY_METADATA_ENRICH_REQUEST_EVENT, handleMetadataEnrichRequest);
-    };
-  }, [handleEnrichAllMetadata]);
 
   const handleCreateCategory = (parentCategory?: LiteratureCategory | null) => {
     if (demoMode) {
@@ -3131,9 +3145,26 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
           </div>
         ) : null}
 
+        {showInlineCategorySidebar && (
+          <LibraryDivider label={l('拖动调整侧栏宽度', 'Drag to resize sidebar')}
+            width={effectiveCategoryWidth} limit={containerWidth < 1200 ? 220 : Math.round(containerWidth * 0.22)}
+            active={categorySidebarResizing} onResize={setCategorySidebarWidth} reset={220}
+            onStart={handleStartCategorySidebarResize} />
+        )}
+
         <div data-tour="paper-list" className="h-full min-h-0 min-w-0 flex-1 overflow-hidden">
           <LiteraturePaperList
             libraryStorageDir={libraryStorageDir}
+            batch={demoMode || !overviewBatch ? undefined : {
+              overview: overviewBatch,
+              setWorking: setBulkMetadataWorking,
+              lookup: async paperIds => {
+                const result = await resolveLibraryVenues({ paperIds, force: true });
+                setReviewPaperIds(current => updateReviewQueue(current, result));
+                return result;
+              },
+              refresh: async () => { await refreshAll(); },
+            }}
             reviewPaperIds={reviewPaperIds}
             onFilteredSelection={setSelectedPaperId}
             locate={locate}
@@ -3244,30 +3275,12 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
           />
         </div>
 
-        {showInlineCategorySidebar ? (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={l('拖动调整侧栏宽度', 'Drag to resize sidebar')}
-            title={l('拖动调整侧栏宽度', 'Drag to resize sidebar')}
-            onPointerDown={handleStartCategorySidebarResize}
-            onDoubleClick={() => setCategorySidebarWidth(220)}
-            className="group absolute bottom-0 top-0 z-40 w-3 -translate-x-1/2 cursor-col-resize touch-none"
-            style={{
-              left: effectiveCategoryWidth + 5,
-              touchAction: 'none',
-            }}
-          >
-            <div
-              className={[
-                'mx-auto my-3 h-[calc(100%-24px)] w-[2px] rounded-full transition-colors duration-[180ms]',
-                categorySidebarResizing
-                  ? 'bg-[var(--pq-accent)]'
-                  : 'bg-transparent group-hover:bg-[var(--pq-accent-border-strong)]',
-              ].join(' ')}
-            />
-          </div>
-        ) : null}
+        {showInlineDetailsPanel && (
+          <LibraryDivider reverse label={l('拖动调整检查器宽度', 'Drag to resize inspector')}
+            width={effectiveDetailsWidth} limit={containerWidth - (showInlineCategorySidebar ? effectiveCategoryWidth : 0) - 380}
+            active={detailsPanelResizing} onResize={setDetailsPanelWidth} reset={336}
+            onStart={handleStartDetailsPanelResize} />
+        )}
 
         {isWideLayout ? (
           <div
@@ -3291,30 +3304,6 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
           </div>
         ) : null}
 
-        {showInlineDetailsPanel ? (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={l('拖动调整检查器宽度', 'Drag to resize inspector')}
-            title={l('拖动调整检查器宽度', 'Drag to resize inspector')}
-            onPointerDown={handleStartDetailsPanelResize}
-            onDoubleClick={() => setDetailsPanelWidth(336)}
-            className="group absolute bottom-0 top-0 z-40 w-3 translate-x-1/2 cursor-col-resize touch-none"
-            style={{
-              right: effectiveDetailsWidth + 15,
-              touchAction: 'none',
-            }}
-          >
-            <div
-              className={[
-                'mx-auto my-3 h-[calc(100%-24px)] w-[2px] rounded-full transition-colors duration-[180ms]',
-                detailsPanelResizing
-                  ? 'bg-[var(--pq-accent)]'
-                  : 'bg-transparent group-hover:bg-[var(--pq-accent-border-strong)]',
-              ].join(' ')}
-            />
-          </div>
-        ) : null}
       </div>
 
       {undoBanner ? (

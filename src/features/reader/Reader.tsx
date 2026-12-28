@@ -46,7 +46,6 @@ import { useReaderPanels } from './useReaderPanels';
 import LiteratureLibraryView from '../literature/LiteratureLibraryView';
 import type { DiscussionLink } from '../literature/readingResume';
 import { DeskHost } from '../desk/ReadingDeskPanel';
-import { emitLibraryMetadataEnrichRequest } from '../literature/libraryEvents';
 import { useReaderLibraryActions } from './useReaderLibraryActions';
 import { useReaderLibraryPreview } from './useReaderLibraryPreview';
 import { useReaderSettings } from './useReaderSettings';
@@ -563,6 +562,7 @@ function Reader({ workspaceActive = true }: ReaderProps) {
     findExistingMineruJson,
     generateLibraryPreview,
     handleLibraryPreviewSync,
+    persistNativeLibraryOverview,
     itemParseStatusMap,
     libraryPreviewStates,
     libraryTranslationSnapshots,
@@ -590,7 +590,6 @@ function Reader({ workspaceActive = true }: ReaderProps) {
     batchMineruPaused,
     batchMineruProgress,
     batchMineruRunning,
-    batchSummaryPaused,
     batchSummaryProgress,
     batchSummaryRunning,
     handleBatchGenerateSummaries,
@@ -962,6 +961,16 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                   onRunMineruParse={handleNativeLibraryMineruParse}
                   onTranslatePaper={handleNativeLibraryTranslate}
                   onGenerateSummary={handleNativeLibraryGenerateSummary}
+                  overviewBatch={{
+                    configured: summaryConfigured,
+                    model: summaryModelPreset?.model || summaryModelPreset?.label || '',
+                    concurrency: settings.libraryBatchConcurrency,
+                    progress: batchSummaryProgress,
+                    start: paperIds => handleBatchGenerateSummaries({ paperIds }),
+                    pause: handleToggleBatchSummaryPause,
+                    cancel: handleCancelBatchSummary,
+                    configure: () => { setPreferredPreferencesSection('models'); setPreferencesOpen(true); },
+                  }}
                   paperActionStates={nativePaperActionStates}
                 />
               </div>
@@ -1069,6 +1078,9 @@ function Reader({ workspaceActive = true }: ReaderProps) {
                       onQaActivePresetChange={handleReaderQaActivePresetChange}
                       onDocumentResolved={handleWorkspaceItemResolved}
                       onLibraryPreviewSync={handleLibraryPreviewSync}
+                      onPersistOverview={persistNativeLibraryOverview}
+                      librarySummary={libraryPreviewStates[item.workspaceId]?.summary}
+                      librarySummaryKey={libraryPreviewStates[item.workspaceId]?.sourceKey}
                       onOpenPreferences={handleOpenPreferences}
                       onOpenStandalonePdf={handleReaderOpenStandalonePdf}
                       onBridgeStateChange={handleBridgeStateChange}
@@ -1224,7 +1236,6 @@ function Reader({ workspaceActive = true }: ReaderProps) {
             onSelectLocalZoteroDir={() => void handleSelectLocalZoteroDir()}
             onReloadLocalZotero={() => void handleReloadLocalZotero()}
             onImportLocalZotero={() => void handleImportLocalZoteroToNativeLibrary()}
-            onEnrichAllLibraryMetadata={emitLibraryMetadataEnrichRequest}
             onSelectMineruCacheDir={() => void handleSelectMineruCacheDir()}
             onSelectRemotePdfDownloadDir={() => void handleSelectRemotePdfDownloadDir()}
             onListLlmModels={handleListLlmModels}
@@ -1243,17 +1254,12 @@ function Reader({ workspaceActive = true }: ReaderProps) {
             onCancelTranslate={activeReaderBridge?.onCancelTranslate}
             onClearTranslations={activeReaderBridge?.onClearTranslations}
             onBatchMineruParse={() => void handleBatchMineruParse()}
-            onBatchGenerateSummaries={() => void handleBatchGenerateSummaries()}
             onToggleBatchMineruPause={handleToggleBatchMineruPause}
             onCancelBatchMineru={handleCancelBatchMineru}
-            onToggleBatchSummaryPause={handleToggleBatchSummaryPause}
-            onCancelBatchSummary={handleCancelBatchSummary}
             batchMineruRunning={batchMineruRunning}
             batchSummaryRunning={batchSummaryRunning}
             batchMineruPaused={batchMineruPaused}
-            batchSummaryPaused={batchSummaryPaused}
             batchMineruProgress={batchMineruProgress}
-            batchSummaryProgress={batchSummaryProgress}
           />
         </OnFirstUse>
       </div>

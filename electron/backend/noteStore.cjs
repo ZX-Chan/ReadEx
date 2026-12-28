@@ -889,6 +889,20 @@ function createNoteStore(appPaths) {
     return hydrateNotes(db, rows);
   }
 
+  // The UI cap excludes older notes and deletions. Use a deterministic keyset
+  // for sync and bound the number of IDs in each relation query.
+  function listNotesForSync() {
+    const page = db.prepare('SELECT * FROM notes WHERE id > ? ORDER BY id LIMIT 500');
+    const notes = [];
+    let after = '';
+    for (;;) {
+      const rows = page.all(after);
+      notes.push(...hydrateNotes(db, rows));
+      if (rows.length < 500) return notes;
+      after = rows[rows.length - 1].id;
+    }
+  }
+
   function listTags(request = {}) {
     const paperId = cleanString(request.paperId);
     const args = [];
@@ -1114,6 +1128,7 @@ function createNoteStore(appPaths) {
     },
     listFolders,
     listNotes,
+    listNotesForSync,
     listTags,
     restoreNote,
     saveFolders,

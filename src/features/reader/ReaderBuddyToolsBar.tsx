@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, ExternalLink, Eye, GitCompare, Loader2, Search, X } from 'lucide-react';
+import { BookOpen, ExternalLink, Eye, GitCompare, Loader2, MessageCircleQuestion, Search, X } from 'lucide-react';
 import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import { lookupLiteratureMetadata } from '../../services/metadata';
@@ -18,6 +18,7 @@ import {
 } from './readerBuddyTools';
 
 interface ReaderBuddyToolsBarProps {
+  questions?: import('./useReadingQuestions').QuestionControls;
   documentWorkspaceId: string;
   documentTitle: string;
   libraryPapers: LiteraturePaper[];
@@ -40,6 +41,7 @@ export function ReaderBuddyToolsBar({
   onReaderLensChange,
   onAddAttachment,
   onSubmitPrompt,
+  questions,
   onLoadPdfText,
   onOpenLibraryPaper,
   hasPdf,
@@ -149,7 +151,7 @@ export function ReaderBuddyToolsBar({
       : '';
 
   return (
-    <div ref={barRef} className="relative mb-1.5 flex items-center gap-1">
+    <div ref={barRef} className="relative mb-1.5 flex flex-wrap items-center gap-1">
       <button
         type="button"
         onClick={(event) => {
@@ -198,6 +200,21 @@ export function ReaderBuddyToolsBar({
         <Search className="h-3 w-3" strokeWidth={1.8} />
         <span>{l('查引用', 'Ref')}</span>
       </button>
+
+      {!!questions?.total && (
+        <button type="button" onClick={() => questions.open()} className="rx-question-trigger" data-questions
+          title={l('本文的问题', 'Reading questions')} aria-label={l('本文的问题', 'Reading questions')}>
+          <MessageCircleQuestion size={13} />{l('问题', 'Later')} {questions.pending || ''}
+        </button>
+      )}
+      {questions?.suggestion && (
+        <div className="rx-question-cue">
+          <button type="button" data-question-clue onClick={questions.showClue} title={questions.suggestion}>
+            <span>{l('这里可能有线索', 'Possible clue')}</span><b>{questions.suggestion}</b>
+          </button>
+          <button type="button" onClick={questions.dismiss} aria-label={l('忽略本页提示', 'Dismiss on this page')}><X size={13} /></button>
+        </div>
+      )}
 
       {openPanel === 'lens' ? (
         <FloatingMenuSurface

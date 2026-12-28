@@ -59,7 +59,6 @@ export interface ReaderPreferencesWindowProps {
   onSelectLocalZoteroDir: () => void;
   onReloadLocalZotero: () => void;
   onImportLocalZotero: () => void;
-  onEnrichAllLibraryMetadata: () => void;
   onSelectMineruCacheDir: () => void;
   onSelectRemotePdfDownloadDir: () => void;
   onListLlmModels: (preset: QaModelPreset) => Promise<OpenAICompatibleModelListResult>;
@@ -78,15 +77,10 @@ export interface ReaderPreferencesWindowProps {
   onCancelTranslate?: (() => void) | null;
   onClearTranslations?: (() => void) | null;
   onBatchMineruParse: () => void;
-  onBatchGenerateSummaries: () => void;
   onToggleBatchMineruPause: () => void;
   onCancelBatchMineru: () => void;
-  onToggleBatchSummaryPause: () => void;
-  onCancelBatchSummary: () => void;
   batchMineruRunning?: boolean;
   batchSummaryRunning?: boolean;
   batchMineruPaused?: boolean;
-  batchSummaryPaused?: boolean;
   batchMineruProgress: BatchProgressState;
-  batchSummaryProgress: BatchProgressState;
 }

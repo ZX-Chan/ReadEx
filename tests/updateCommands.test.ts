@@ -50,6 +50,7 @@ const {
     app: { getPath: (name: string) => string },
     installerPath: string,
     targetVersion: string,
+    sha256: string,
   ) => Promise<void>;
   selectPlatformReleaseAsset: (
     assets: Array<{ name: string; browser_download_url: string; size?: number; digest?: string }>,
@@ -348,7 +349,9 @@ test('app_update_download verifies SHA-256 and blocks tampered, missing-digest, 
     await validCmds.app_update_check();
     const okDownload = await validCmds.app_update_download();
     assert.equal(okDownload.downloaded, true);
-    assert.equal(openedPaths.length, 1);
+    assert.equal(openedPaths.length, 0);
+    await validCmds.app_update_install();
+    assert.deepEqual(openedPaths, [okDownload.downloadedPath]);
 
     await fs.writeFile(String(okDownload.downloadedPath), badBytes);
     await assert.rejects(() => validCmds.app_update_install(), /SHA-256 校验失败/);
@@ -437,10 +440,12 @@ test('launchWindowsNsisInstaller spawns installer directly and falls back to she
 
 test('cleanupPendingInstaller removes downloaded installer after upgrade succeeds', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'readex-update-cleanup-'));
-  const installerPath = path.join(tmpDir, 'ReadEx-1.2.4-win-x64.exe');
+  const sha256 = crypto.createHash('sha256').update('fake-installer').digest('hex');
+  const installerPath = path.join(tmpDir, 'readex-updates', '1.2.4-' + sha256.slice(0, 16), 'ReadEx-1.2.4-win-x64.exe');
+  await fs.mkdir(path.dirname(installerPath), { recursive: true });
   await fs.writeFile(installerPath, 'fake-installer');
 
-  await recordPendingInstallerCleanup({ getPath: () => tmpDir }, installerPath, '1.2.4');
+  await recordPendingInstallerCleanup({ getPath: () => tmpDir }, installerPath, '1.2.4', sha256);
 
   // Still on old version -> should NOT delete yet
   const cleanedOld = await cleanupPendingInstaller({ getPath: () => tmpDir, getVersion: () => '1.2.3' });
@@ -453,4 +458,147 @@ test('cleanupPendingInstaller removes downloaded installer after upgrade succeed
   await assert.rejects(() => fs.access(installerPath));
 
   await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+test('cleanup ignores legacy paths, keeps replacements and does not expire an upgrade that never finished', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'readex-update-ownership-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const targetVersion = '1.2.4';
+  const app = { getPath: () => root, getVersion: () => targetVersion };
+  const marker = path.join(root, 'pending-update-cleanup.json');
+  const filename = 'ReadEx-1.2.4-win-x64.exe';
+  const installerPath = path.join(root, 'Downloads', filename);
+  const content = 'imported installer';
+  const sha256 = crypto.createHash('sha256').update(content).digest('hex');
+  const staged = path.join(root, 'readex-updates', targetVersion + '-' + sha256.slice(0, 16), filename);
+  for (const file of [staged, installerPath]) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, content);
+  }
+
+  await fs.writeFile(marker, JSON.stringify({ installerPath, targetVersion, createdAtMs: 1 }));
+  await cleanupPendingInstaller(app);
+  assert.equal(await fs.readFile(installerPath, 'utf8'), content);
+  await recordPendingInstallerCleanup(app, staged, targetVersion, sha256);
+  const record = JSON.parse(await fs.readFile(marker, 'utf8'));
+  await fs.writeFile(marker, JSON.stringify({ ...record, createdAtMs: 1 }));
+  assert.equal(await cleanupPendingInstaller({ ...app, getVersion: () => '1.2.3' }), false);
+  assert.equal(await fs.readFile(staged, 'utf8'), content);
+  await fs.writeFile(staged, 'user replacement');
+  await cleanupPendingInstaller(app);
+  assert.equal(await fs.readFile(staged, 'utf8'), 'user replacement');
+});
+
+test('overlapping release checks share one request and a failed retry preserves the last successful time', async () => {
+  let reads = 0;
+  let offline = false;
+  const cmds = createUpdateCommands({
+    app: { getVersion: () => '1.4.0' },
+    fetchImpl: async () => {
+      reads++;
+      if (offline) throw Error('network');
+      return { ok: true, json: async () => ({ tag_name: 'app-v1.4.1' }) };
+    },
+  });
+  const [first, second] = await Promise.all([cmds.app_update_check(), cmds.app_update_check()]);
+  assert.equal(reads, 1);
+  assert.deepEqual(first, second);
+  offline = true;
+  const failed = await cmds.app_update_check();
+  assert.equal(failed.checkStatus, 'error');
+  assert.equal(failed.lastSuccessfulCheckAtMs, first.checkedAtMs);
+  assert.equal(failed.latestVersion, first.latestVersion);
+});
+
+async function localInstaller(t: import('node:test').TestContext) {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'readex-update-commands-'));
+  t.after(() => fs.rm(tmpDir, { recursive: true, force: true }));
+  const bytes = Buffer.from('this is an offline fixture');
+  const digest = crypto.createHash('sha256').update(bytes).digest('hex');
+  const counters = { opens: 0, downloads: 0, busy: false, version: '1.5.0' };
+  const context = {
+    app: { getVersion: () => '1.4.0', isPackaged: false, getPath: () => tmpDir },
+    shell: { openPath: async () => { counters.opens++; return ''; } },
+    isSyncRunning: () => counters.busy,
+    fetchImpl: async (url: string) => {
+      if (url.includes('/releases/latest')) {
+        const tag = 'app-v' + counters.version;
+        const assets = ['win-x64.exe', 'mac-x64.dmg', 'mac-arm64.dmg', 'linux-x64.AppImage'].map(suffix => {
+          const name = 'ReadEx-' + counters.version + '-' + suffix;
+          return { name, size: bytes.length, digest, browser_download_url: 'https://github.com/ZX-Chan/ReadEx/releases/download/' + tag + '/' + name };
+        });
+        return { ok: true, json: async () => ({ tag_name: tag, assets }) };
+      }
+      counters.downloads++;
+      return new Response(bytes);
+    },
+  };
+  const cmds = createUpdateCommands(context);
+  await cmds.app_update_check();
+  return { cmds, counters, tmpDir, context };
+}
+
+test('a reloaded renderer can join an already running check or download without starting another', async t => {
+  const { cmds, counters } = await localInstaller(t);
+  const check = cmds.app_update_check();
+  assert.equal(cmds.app_update_get_status().checking, true);
+  const settledCheck = await cmds.app_update_get_status({ waitForIdle: true });
+  assert.equal(settledCheck.checking, false);
+  assert.deepEqual(settledCheck, await check);
+  const download = cmds.app_update_download();
+  const settledDownload = await cmds.app_update_get_status({ waitForIdle: true });
+  assert.equal(settledDownload.downloading, false);
+  assert.equal(settledDownload.downloaded, true);
+  assert.deepEqual(settledDownload, await download);
+  assert.equal(counters.downloads, 1);
+  assert.equal(counters.opens, 0);
+});
+
+test('download, recheck and explicit install never fetch or launch twice', async t => {
+  const { cmds, counters } = await localInstaller(t);
+  const [a, b] = await Promise.all([cmds.app_update_download(), cmds.app_update_download()]);
+  assert.equal(counters.opens, 0);
+  assert.equal(counters.downloads, 1);
+  assert.equal(a.downloadedPath, b.downloadedPath);
+  const same = await cmds.app_update_check();
+  assert.equal(same.canInstall, true);
+  counters.busy = true;
+  await assert.rejects(() => cmds.app_update_install(), /同步/);
+  assert.equal(counters.opens, 0);
+  counters.busy = false;
+  await Promise.all([cmds.app_update_install(), cmds.app_update_install()]);
+  assert.equal(counters.opens, 1);
+  assert.equal(counters.downloads, 1);
+});
+
+test('missing installers become downloadable again, and changing releases invalidates an older download', async t => {
+  const { cmds, counters } = await localInstaller(t);
+  const result = await cmds.app_update_download();
+  await fs.unlink(String(result.downloadedPath));
+  await assert.rejects(() => cmds.app_update_install(), /重新下载/);
+  assert.equal(cmds.app_update_get_status().canInstall, false);
+  assert.equal(cmds.app_update_get_status().canDownload, true);
+  await cmds.app_update_download();
+  counters.version = '1.5.1';
+  const updated = await cmds.app_update_check();
+  assert.equal(updated.downloaded, false);
+  assert.equal(updated.downloadedPath, '');
+  assert.equal(updated.canInstall, false);
+  await assert.rejects(() => cmds.app_update_install(), /尚未下载/);
+  assert.equal(counters.opens, 0);
+});
+
+test('a verified download is reusable after relaunch and no update can be downloaded over the current version', async t => {
+  const { cmds, counters, context } = await localInstaller(t);
+  const first = await cmds.app_update_download();
+  const reopened = createUpdateCommands(context);
+  const status = await reopened.app_update_check();
+  assert.equal(status.canInstall, true);
+  assert.equal(status.downloadedPath, first.downloadedPath);
+  counters.version = '1.4.0';
+  const current = await reopened.app_update_check();
+  assert.equal(current.hasUpdate, false);
+  await assert.rejects(() => reopened.app_update_download(), /最新|新版本/);
+  assert.equal(counters.downloads, 1);
+  assert.equal(counters.opens, 0);
 });

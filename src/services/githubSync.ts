@@ -1,3 +1,4 @@
+import { createSyncSchedule, type SyncPlan } from './syncSchedule';
 import { invoke } from '../platform/electron/core';
 import { listen } from '../platform/electron/event';
 
@@ -17,7 +18,20 @@ export interface GithubSyncRuntimeState {
   startedAtMs?: number;
 }
 
+export interface GithubRemarkConflict {
+  paperId: string;
+  revision: string;
+  title: string;
+  local: string;
+  remote: string;
+  previous: string[];
+  detectedAt: number;
+  localAt?: number;
+  remoteAt?: number;
+}
+
 export interface GithubSyncSettingsView {
+  conflicts?: GithubRemarkConflict[];
   enabled: boolean;
   owner: string;
   repo: string;
@@ -27,6 +41,9 @@ export interface GithubSyncSettingsView {
   includePdfs: boolean;
   includeDerived: boolean;
   includeSettings: boolean;
+  autoSyncPaused?: boolean;
+  lastSuccessAtMs?: number;
+  lastSyncWarnings?: string[];
   autoSyncOnStartup: boolean;
   autoSyncIntervalMinutes: number;
   lastSyncedAtMs: number;
@@ -48,6 +65,7 @@ export interface GithubSyncSettingsPatch {
   includePdfs?: boolean;
   includeDerived?: boolean;
   includeSettings?: boolean;
+  autoSyncPaused?: boolean;
   autoSyncOnStartup?: boolean;
   autoSyncIntervalMinutes?: number;
 }
@@ -68,6 +86,7 @@ export interface GithubSyncProgressPayload {
   total: number;
   mode: GithubSyncMode;
   timestamp: number;
+  result?: GithubSyncRunResult;
 }
 
 export interface GithubSyncRunResult {
@@ -85,12 +104,16 @@ export interface GithubSyncRunResult {
   pdfDownloaded: number;
   pdfSkipped: number;
   derivedDownloaded: number;
+  conflictCount?: number;
   settingsPulled?: boolean;
   warnings: string[];
   message: string;
 }
 
 export interface GithubSyncLiveState {
+  plan: SyncPlan;
+  conflictRevision?: number;
+  issue: 'error' | 'partial' | 'conflict' | null;
   running: boolean;
   mode: GithubSyncMode | null;
   progress: GithubSyncProgressPayload | null;
@@ -99,6 +122,8 @@ export interface GithubSyncLiveState {
 }
 
 let liveState: GithubSyncLiveState = {
+  issue: null,
+  plan: { nextAt: 0, offline: false },
   running: false,
   mode: null,
   progress: null,
@@ -108,6 +133,7 @@ let liveState: GithubSyncLiveState = {
 
 const listeners = new Set<(state: GithubSyncLiveState) => void>();
 let globalProgressBound = false;
+let activeRun: { mode: GithubSyncMode; result: Promise<GithubSyncRunResult> } | undefined;
 
 function notifyLiveState() {
   const snapshot = { ...liveState };
@@ -125,21 +151,52 @@ function notifyWorkspaceDataRefreshed() {
   window.dispatchEvent(new CustomEvent(READER_SETTINGS_SYNCED_EVENT));
 }
 
+function finishSync(result: GithubSyncRunResult) {
+  liveState = {
+    ...liveState,
+    running: false,
+    mode: null,
+    lastResult: result,
+    issue: result.conflictCount ? 'conflict' : result.warnings?.length ? 'partial' : null,
+    lastError: '',
+  };
+  notifyLiveState();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(GITHUB_SYNC_COMPLETED_EVENT, { detail: result }));
+  }
+  notifyWorkspaceDataRefreshed();
+}
+
+function failSync(message: string) {
+  liveState = { ...liveState, running: false, mode: null, lastError: message, lastResult: null, issue: 'error' };
+  notifyLiveState();
+}
+
 function ensureGlobalProgressListener() {
   if (globalProgressBound || typeof window === 'undefined') return;
   globalProgressBound = true;
   void listen<GithubSyncProgressPayload>(GITHUB_SYNC_PROGRESS_EVENT, (event) => {
     const payload = event.payload;
     if (!payload) return;
+    if (payload.phase === 'failed' || (payload.phase === 'done' && payload.result)) {
+      // The caller will finish through invoke(). Only observers (including a
+      // reloaded renderer) need the terminal broadcast.
+      if (!activeRun && (liveState.running || !liveState.progress)) {
+        liveState = { ...liveState, progress: payload };
+        if (payload.result) finishSync(payload.result);
+        else failSync(payload.message);
+      }
+      return;
+    }
     liveState = {
       ...liveState,
-      running: payload.phase !== 'done',
+      running: Boolean(activeRun) || payload.phase !== 'done',
       mode: payload.mode || liveState.mode,
       progress: payload,
       lastError: payload.phase === 'start' ? '' : liveState.lastError,
     };
     notifyLiveState();
-    if (payload.phase === 'apply-local' || payload.phase === 'done') {
+    if (!activeRun && payload.phase === 'done') {
       notifyWorkspaceDataRefreshed();
     }
   }).catch(() => {
@@ -164,17 +221,72 @@ export function subscribeGithubSyncState(
 
 export async function getGithubSyncSettings(): Promise<GithubSyncSettingsView> {
   ensureGlobalProgressListener();
-  const view = await invoke<GithubSyncSettingsView>('github_sync_get_settings');
-  if (view.runtime) {
+  // A read must never publish a second completion to the same subscribers.
+  return invoke<GithubSyncSettingsView>('github_sync_get_settings');
+}
+
+export function notifyGithubRemarkConflict() {
+  liveState = { ...liveState, issue: 'conflict', conflictRevision: (liveState.conflictRevision ?? 0) + 1 };
+  notifyLiveState();
+}
+
+function issueFor(view: GithubSyncSettingsView): GithubSyncLiveState['issue'] {
+  if (view.conflicts?.length) return 'conflict';
+  if (!view.enabled) return null;
+  if (view.lastSyncStatus === 'error') return 'error';
+  return view.lastSyncStatus === 'warning' ? 'partial' : null;
+}
+
+export function installGithubSyncSchedule() {
+  let changed = false;
+  const schedule = createSyncSchedule({
+    now: Date.now,
+    busy: () => liveState.running,
+    online: () => navigator.onLine,
+    arm: (callback, delay) => {
+      const timer = window.setTimeout(callback, delay);
+      return () => window.clearTimeout(timer);
+    },
+    sync: () => { void runGithubSync('sync', { background: true }).catch(() => {}); },
+    publish: plan => { liveState = { ...liveState, plan }; notifyLiveState(); },
+  });
+  const onChange = (event: Event) => {
+    changed = true;
+    const settings = (event as CustomEvent<GithubSyncSettingsView>).detail;
+    if (!settings) return;
     liveState = {
-      ...liveState,
-      running: Boolean(view.runtime.running),
-      mode: view.runtime.running ? (view.runtime.mode || liveState.mode) : null,
-      progress: view.runtime.running ? (view.runtime.progress || liveState.progress) : liveState.progress,
+      ...liveState, issue: issueFor(settings),
+      ...(!settings.lastSyncedAtMs && !liveState.running ? { lastResult: null, progress: null } : {}),
+      ...(settings.lastSyncStatus !== 'error' ? { lastError: '' } : {}),
     };
+    schedule.configure(settings);
+  };
+  window.addEventListener(GITHUB_SYNC_SETTINGS_CHANGED_EVENT, onChange);
+  window.addEventListener('online', schedule.reconnect);
+  const initial = liveState;
+  void getGithubSyncSettings().then(settings => {
+    if (changed) return;
+    if (initial === liveState) {
+      const runtime = settings.runtime;
+      liveState = {
+        ...liveState, issue: issueFor(settings),
+        running: Boolean(runtime?.running),
+        mode: runtime?.running ? runtime.mode : null,
+        progress: runtime?.running ? runtime.progress : null,
+      };
+    }
+    schedule.configure(settings, !liveState.running && !liveState.lastResult);
+  }).catch(reason => {
+    if (changed) return;
+    liveState = { ...liveState, issue: 'error', lastError: String(reason) };
     notifyLiveState();
-  }
-  return view;
+  });
+  return () => {
+    changed = true;
+    window.removeEventListener(GITHUB_SYNC_SETTINGS_CHANGED_EVENT, onChange);
+    window.removeEventListener('online', schedule.reconnect);
+    schedule.dispose();
+  };
 }
 
 export async function updateGithubSyncSettings(
@@ -187,16 +299,39 @@ export async function updateGithubSyncSettings(
   return updated;
 }
 
+export async function resolveGithubRemarkConflict(
+  { paperId, revision }: GithubRemarkConflict,
+  text: string,
+): Promise<GithubRemarkConflict[]> {
+  const remaining = await invoke<GithubRemarkConflict[]>('github_sync_resolve_conflict', { paperId, revision, text });
+  window.dispatchEvent(new CustomEvent(LIBRARY_DATA_UPDATED_EVENT, { detail: { source: 'github-sync' } }));
+  liveState = { ...liveState, issue: remaining.length ? 'conflict' : 'partial' };
+  notifyLiveState();
+  return remaining;
+}
+
 export async function testGithubSyncConnection(): Promise<GithubSyncTestResult> {
   return invoke<GithubSyncTestResult>('github_sync_test_connection');
 }
 
-export async function runGithubSync(mode: GithubSyncMode = 'sync'): Promise<GithubSyncRunResult> {
+type RunOptions = { background?: boolean; confirmPublic?: string };
+
+export function runGithubSync(mode: GithubSyncMode = 'sync', options: RunOptions = {}): Promise<GithubSyncRunResult> {
+  if (activeRun) {
+    return mode === activeRun.mode ? activeRun.result : Promise.reject(new Error('已有其他同步任务正在运行。'));
+  }
+  const result = executeGithubSync(mode, options).finally(() => { activeRun = undefined; });
+  activeRun = { mode, result };
+  return result;
+}
+
+async function executeGithubSync(mode: GithubSyncMode, options: RunOptions): Promise<GithubSyncRunResult> {
   ensureGlobalProgressListener();
   liveState = {
     ...liveState,
     running: true,
     mode,
+    issue: null,
     lastError: '',
     progress: liveState.progress && liveState.running
       ? liveState.progress
@@ -212,29 +347,11 @@ export async function runGithubSync(mode: GithubSyncMode = 'sync'): Promise<Gith
   notifyLiveState();
 
   try {
-    const result = await invoke<GithubSyncRunResult>('github_sync_run', { mode });
-    liveState = {
-      ...liveState,
-      running: false,
-      mode: null,
-      lastResult: result,
-      lastError: '',
-    };
-    notifyLiveState();
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(GITHUB_SYNC_COMPLETED_EVENT, { detail: result }));
-    }
-    notifyWorkspaceDataRefreshed();
+    const result = await invoke<GithubSyncRunResult>('github_sync_run', { mode, ...options });
+    finishSync(result);
     return result;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    liveState = {
-      ...liveState,
-      running: false,
-      mode: null,
-      lastError: message,
-    };
-    notifyLiveState();
+    failSync(error instanceof Error ? error.message : String(error));
     throw error;
   }
 }

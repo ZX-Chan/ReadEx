@@ -9,6 +9,7 @@ interface PaperQuayBridge {
   ): Promise<() => void>;
   window: {
     minimize(): Promise<void>;
+    getMode(): Promise<'normal' | 'maximized' | 'fullscreen'>;
     toggleMaximize(): Promise<void>;
     close(): Promise<void>;
   };

@@ -8,7 +8,9 @@ import './buddyEvidence.css';
 
 interface EvidenceProps {
   items: BuddyEvidence[];
-  onCopy: () => Promise<void>;
+  onCopy?: () => Promise<void>;
+  onReviewClaims?: () => void;
+  focused?: boolean;
   review?: { index: number };
   messageId: string;
   onJump?: (target: QaPassageHoverPayload) => void;
@@ -16,10 +18,10 @@ interface EvidenceProps {
   onQuote?: (attachment: DocumentChatAttachment) => void;
 }
 
-export function BuddyEvidencePanel({ items, review, messageId, onJump, onQuote, onPage, onCopy }: EvidenceProps) {
+export function BuddyEvidencePanel({ items, review, messageId, onJump, onQuote, onPage, onCopy, onReviewClaims, focused }: EvidenceProps) {
   const l = useLocaleText();
   const id = useId();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!focused);
   const panel = useRef<HTMLDivElement>(null);
   const [copyState, setCopyState] = useState<'ready' | 'saved' | 'failed'>('ready');
   useEffect(() => {
@@ -42,7 +44,7 @@ export function BuddyEvidencePanel({ items, review, messageId, onJump, onQuote, 
     entry.scrollIntoView({ block: 'nearest' });
   }, [open, review]);
   const pending = items.some(item => item.status === 'pending');
-  if (!items.length) return null;
+  if (!items.length && !onReviewClaims) return null;
   const matched = items.filter(item => item.status === 'matched').length;
   const uncertain = items.length - matched;
 
@@ -67,7 +69,8 @@ export function BuddyEvidencePanel({ items, review, messageId, onJump, onQuote, 
 
   return (
     <div className="pq-evidence" data-uncertain={(!pending && uncertain > 0) || undefined}>
-      <button type="button" className="pq-evidence-toggle" aria-expanded={open}
+      {!focused && <div className="rx-source-tools">
+      {items.length > 0 && <button type="button" className="pq-evidence-toggle" aria-expanded={open}
         aria-controls={open ? id : undefined} onClick={() => setOpen(value => !value)}>
         <TextSearch size={14} strokeWidth={1.8} />
         <span>{l('核对原文', 'Check sources')}</span>
@@ -77,7 +80,13 @@ export function BuddyEvidencePanel({ items, review, messageId, onJump, onQuote, 
             : l(matched + ' 处引文匹配', matched + ' matched')}
         </span>
         <ChevronDown size={13} className={open ? 'rotate-180' : ''} />
-      </button>
+      </button>}
+      {onReviewClaims && (
+        <button type="button" data-review-claims aria-haspopup="dialog" onClick={onReviewClaims}>
+          {l('逐句核对', 'Review sentences')}
+        </button>
+      )}
+      </div>}
       {open && (
         <div ref={panel} id={id} className="pq-evidence-body">
           {items.map(({ anchor, status, excerpt, alternatives }, i) => {
@@ -120,7 +129,7 @@ export function BuddyEvidencePanel({ items, review, messageId, onJump, onQuote, 
               </div>
             );
           })}
-          <div className="pq-evidence-caption">
+          {onCopy && <div className="pq-evidence-caption">
             <span>{l('仅核对引文与页码，结论需结合上下文判断。', 'Text matches only. Check the context before relying on a claim.')}</span>
             <button type="button" className="pq-copy-sources" disabled={pending}
               onClick={() => void onCopy().then(() => setCopyState('saved'), () => setCopyState('failed'))}>
@@ -128,7 +137,7 @@ export function BuddyEvidencePanel({ items, review, messageId, onJump, onQuote, 
               <span aria-live="polite">{copyState === 'saved' ? l('已复制', 'Copied') : copyState === 'failed'
                 ? l('复制失败', 'Copy failed') : l('带出处复制', 'Copy with sources')}</span>
             </button>
-          </div>
+          </div>}
         </div>
       )}
     </div>

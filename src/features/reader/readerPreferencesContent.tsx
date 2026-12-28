@@ -19,6 +19,7 @@ import {
 import clsx from 'clsx';
 
 import { useThemeStore } from '../../stores/useThemeStore';
+import { ReadingGuidePreferences } from '../pdf/PdfReadingGuide';
 import { AppearancePanel } from '../appearance/AppearancePanel';
 import { Segmented, Switch } from '../../components/ui';
 import { loadPdfBinary, listSystemFonts } from '../../services/desktop';
@@ -33,23 +34,17 @@ import {
   buildPortableLibraryMetaBackup,
   downloadPortableLibraryMetaBackup,
 } from '../../utils/portableDataBackup';
-import { resolveSummaryOutputLanguage } from '../../services/summarySource';
 import { translateTextMicrosoftFree } from '../../services/translation';
 import type { LibraryImportMode, LibrarySettings } from '../../types/library';
 import type { ReaderSettings, TranslationProvider } from '../../types/reader';
 import {
   buildLanguageOptions,
-  buildQaSourceOptions,
-  buildRagSourceOptions,
   buildSummaryLanguageOptions,
-  buildSummarySourceOptions,
   DEFAULT_BUDDY_PROMPTS,
-  resolveModelPreset,
   type PreferencesSectionKey,
 } from './readerShared';
 import LibraryConfirmDialog from '../literature/components/LibraryConfirmDialog';
 import {
-  BatchProgressCard,
   SettingsInput,
   SettingsSelect,
 } from './readerPreferencesPrimitives';
@@ -58,7 +53,7 @@ import {
   ReaderPreferencesBuddyPrompts,
 } from './readerPreferencesBuddyPrompts';
 import { ReaderPreferencesModelsSection } from './readerPreferencesModelsSection';
-import { ReaderPreferencesSyncSection } from './readerPreferencesSyncSection';
+import { ReaderPreferencesSyncSection, type useSyncEditor } from './readerPreferencesSyncSection';
 import { ReaderPreferencesUpdateCard } from './readerPreferencesUpdateCard';
 import type {
   ReaderPreferencesLocalizer,
@@ -92,7 +87,6 @@ interface ReaderPreferencesContentProps
     | 'onSelectLocalZoteroDir'
     | 'onReloadLocalZotero'
     | 'onImportLocalZotero'
-    | 'onEnrichAllLibraryMetadata'
     | 'onSelectMineruCacheDir'
     | 'onSelectRemotePdfDownloadDir'
     | 'onListLlmModels'
@@ -108,19 +102,15 @@ interface ReaderPreferencesContentProps
     | 'onCancelTranslate'
     | 'onClearTranslations'
     | 'onBatchMineruParse'
-    | 'onBatchGenerateSummaries'
     | 'onToggleBatchMineruPause'
     | 'onCancelBatchMineru'
-    | 'onToggleBatchSummaryPause'
-    | 'onCancelBatchSummary'
     | 'batchMineruRunning'
     | 'batchSummaryRunning'
     | 'batchMineruPaused'
-    | 'batchSummaryPaused'
     | 'batchMineruProgress'
-    | 'batchSummaryProgress'
   > {
   activeSection: PreferencesSectionKey;
+  syncEditor: ReturnType<typeof useSyncEditor>;
   l: ReaderPreferencesLocalizer;
 }
 
@@ -154,28 +144,28 @@ export function buildReaderPreferencesSections(
     },
     {
       key: 'library',
-      title: l('文库与 Zotero', 'Library & Zotero'),
+      title: l('文库与导入', 'Library & import'),
       description: l('Zotero、本地路径和 PDF 来源', 'Zotero, local paths, and PDF sources'),
       icon: <Library className="h-4 w-4" strokeWidth={1.8} />,
     },
     {
       key: 'sync',
-      title: l('云同步 (GitHub)', 'Cloud Sync (GitHub)'),
+      title: l('同步与备份', 'Sync & backup'),
       description: l('多机同步文献、笔记、图谱与 PDF', 'Multi-device sync via GitHub private repo'),
       icon: <Cloud className="h-4 w-4" strokeWidth={1.8} />,
     },
     {
       key: 'translation',
-      title: l('翻译', 'Translation'),
+      title: l('阅读与划词', 'Reading & selection'),
       description: l(
-        '标题与划词翻译',
-        'Title and selection translation',
+        'PDF 显示与划词工具',
+        'PDF display and selection tools',
       ),
       icon: <Languages className="h-4 w-4" strokeWidth={1.75} />,
     },
     {
       key: 'models',
-      title: l('AI 模型', 'AI Models'),
+      title: l('模型与连接', 'Models & connections'),
       description: l(
         '模型预设与功能绑定',
         'Model presets and role bindings',
@@ -184,7 +174,7 @@ export function buildReaderPreferencesSections(
     },
     {
       key: 'summaryQa',
-      title: l('概览与问答', 'Overview & QA'),
+      title: l('Buddy 与概览', 'Buddy & overviews'),
       description: l(
         '概览语言与批量生成',
         'Overview language and batch generation',
@@ -193,7 +183,7 @@ export function buildReaderPreferencesSections(
     },
     {
       key: 'updates',
-      title: l('版本与更新', 'Version & Updates'),
+      title: l('网络与更新', 'Network & updates'),
       description: l(
         '检查 GitHub Releases 新版本与安装更新',
         'Check GitHub Releases and install updates',
@@ -430,7 +420,7 @@ function FulltextIndexPrefsGroup({ l }: { l: (zh: string, en: string) => string 
   };
 
   return (
-    <CollapsiblePrefsGroup title={l('PDF 正文离线索引（免 API）', 'Offline PDF Full-Text Index')}>
+    <CollapsiblePrefsGroup id="pref-index" title={l('PDF 正文离线索引（免 API）', 'Offline PDF Full-Text Index')}>
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-pq-sm text-[var(--pq-text-muted)]">
@@ -476,42 +466,23 @@ function FulltextIndexPrefsGroup({ l }: { l: (zh: string, en: string) => string 
   );
 }
 
-function CollapsiblePrefsGroup({
-  title,
-  summary,
-  defaultOpen = false,
-  children,
-}: {
+function CollapsiblePrefsGroup({ id, title, summary, children }: {
+  id: string;
   title: string;
   summary?: string;
-  defaultOpen?: boolean;
   children: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="border-t border-[var(--pq-border-subtle)] pt-2">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex h-9 w-full items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] px-1.5 text-left transition-colors hover:bg-[var(--pq-hover)]"
-      >
+    <details id={id} className="group/prefs border-t border-[var(--pq-border-subtle)] pt-2">
+      <summary className="flex min-h-9 cursor-pointer list-none items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] px-1.5 py-1.5 text-left hover:bg-[var(--pq-hover)]">
         <span className="flex min-w-0 items-center gap-1.5 text-pq-base font-medium text-[var(--pq-text)]">
-          <ChevronRight
-            className={clsx(
-              'h-3.5 w-3.5 shrink-0 text-[var(--pq-text-faint)] transition-transform duration-150',
-              open && 'rotate-90',
-            )}
-            strokeWidth={2}
-          />
-          <span className="truncate">{title}</span>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--pq-text-faint)] group-open/prefs:rotate-90" strokeWidth={2} />
+          {title}
         </span>
-        {summary ? (
-          <span className="shrink-0 truncate text-pq-sm text-[var(--pq-text-faint)]">{summary}</span>
-        ) : null}
-      </button>
-      {open ? <div className="pq-fade-in mt-2 space-y-3 pl-5 pr-1 pb-2">{children}</div> : null}
-    </div>
+        {summary && <span className="shrink-0 text-pq-sm text-[var(--pq-text-faint)]">{summary}</span>}
+      </summary>
+      <div className="mt-2 space-y-3 pb-2 pl-5 pr-1">{children}</div>
+    </details>
   );
 }
 
@@ -920,31 +891,33 @@ function LibraryColumnsEditor({
   );
 }
 
-function PrefSwitch({
-  id,
-  checked,
-  onChange,
-}: {
-  id?: string;
+function PreferenceToggle({ id, label, description, checked, disabled, onChange }: {
+  id: string;
+  label: string;
+  description?: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (next: boolean) => void;
 }) {
   return (
-    <button
-      id={id}
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className="pq-switch"
-    >
-      <span className="pq-switch-thumb" />
-    </button>
+    <label data-pref-row htmlFor={id} className={clsx('flex items-center justify-between gap-4 py-3', disabled ? 'cursor-default' : 'cursor-pointer')}>
+      <span className="min-w-0">
+        <span id={id + '-label'} className="block text-pq-base font-medium text-[var(--pq-text)]">{label}</span>
+        {description && <span id={id + '-hint'} className="mt-1 block text-pq-sm leading-5 text-[var(--pq-text-muted)]">{description}</span>}
+      </span>
+      <button type="button" role="switch" id={id} disabled={disabled} aria-labelledby={id + '-label'}
+        aria-describedby={description ? id + '-hint' : undefined} aria-checked={checked}
+        className="pq-switch shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
+        onClick={() => onChange(!checked)}>
+        <span className="pq-switch-thumb" />
+      </button>
+    </label>
   );
 }
 
 export function ReaderPreferencesContent({
   activeSection,
+  syncEditor,
   l,
   settings,
   librarySettings,
@@ -969,7 +942,6 @@ export function ReaderPreferencesContent({
   onSelectLocalZoteroDir,
   onReloadLocalZotero,
   onImportLocalZotero,
-  onEnrichAllLibraryMetadata,
   onSelectMineruCacheDir,
   onSelectRemotePdfDownloadDir,
   onListLlmModels,
@@ -985,31 +957,15 @@ export function ReaderPreferencesContent({
   onCancelTranslate,
   onClearTranslations,
   onBatchMineruParse,
-  onBatchGenerateSummaries,
   onToggleBatchMineruPause,
   onCancelBatchMineru,
-  onToggleBatchSummaryPause,
-  onCancelBatchSummary,
   batchMineruRunning = false,
   batchSummaryRunning = false,
   batchMineruPaused = false,
-  batchSummaryPaused = false,
   batchMineruProgress,
-  batchSummaryProgress,
 }: ReaderPreferencesContentProps) {
   const languageOptions = buildLanguageOptions(settings.uiLanguage);
   const summaryLanguageOptions = buildSummaryLanguageOptions(settings.uiLanguage);
-  const summarySourceOptions = buildSummarySourceOptions(settings.uiLanguage);
-  const qaSourceOptions = buildQaSourceOptions(settings.uiLanguage);
-  const ragSourceOptions = buildRagSourceOptions(settings.uiLanguage);
-  const resolvedSummaryLanguage = resolveSummaryOutputLanguage(settings);
-  const activeSummaryPreset = resolveModelPreset(
-    qaModelPresets,
-    settings.summaryModelPresetId,
-  );
-  const canTriggerTranslate = Boolean(onTranslate);
-  const canCancelTranslate = Boolean(onCancelTranslate);
-  const canClearTranslations = Boolean(onClearTranslations);
   const [msTestBusy, setMsTestBusy] = useState(false);
   const [msTestResult, setMsTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [backupStatus, setBackupStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -1037,29 +993,6 @@ export function ReaderPreferencesContent({
       setMsTestBusy(false);
     }
   };
-
-  const translationProviderOptions: Array<{
-    value: TranslationProvider;
-    title: string;
-    description: string;
-  }> = [
-    {
-      value: 'microsoft-free',
-      title: l('微软免费翻译（免 Key）', 'Microsoft Free (No Key)'),
-      description: l(
-        '类似 Zotero 翻译，免配置 API Key、自动保护 LaTeX 公式、快速免费。',
-        'Like Zotero Translate: no API key needed, protects LaTeX formulas, fast and free.',
-      ),
-    },
-    {
-      value: 'openai',
-      title: l('AI 大模型（OpenAI 兼容）', 'AI Model (OpenAI-Compatible)'),
-      description: l(
-        '使用你在「AI 模型」中配置的模型预设，适合高精度学术润色。',
-        'Uses your configured preset in AI Models for high-nuance academic translation.',
-      ),
-    },
-  ];
 
   const activeLibrarySettings = librarySettings ?? DEFAULT_LIBRARY_SETTINGS;
   const updateLibrarySetting = <Key extends keyof LibrarySettings>(
@@ -1133,8 +1066,8 @@ export function ReaderPreferencesContent({
     <div className="mx-auto max-w-3xl space-y-5">
       {activeSection === 'general' ? (
         <div className="space-y-5">
-          <AppearancePanel />
-          <div>
+          <div id="pref-appearance"><AppearancePanel /></div>
+          <div id="pref-palette">
             <div className="mb-2 text-pq-sm font-medium text-[var(--pq-text-muted)]">
               {l('纯色外观', 'Classic palettes')}
             </div>
@@ -1215,7 +1148,7 @@ export function ReaderPreferencesContent({
           </div>
 
           <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
-            <div className="flex items-center justify-between gap-6 py-3">
+            <div id="pref-navigation" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
               <span className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('导航位置', 'Navigation Layout')}
               </span>
@@ -1230,7 +1163,7 @@ export function ReaderPreferencesContent({
             </div>
 
 
-            <div className="flex items-center justify-between gap-6 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
               <label htmlFor="pref-font-family" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('字体', 'Font Family')}
               </label>
@@ -1242,7 +1175,7 @@ export function ReaderPreferencesContent({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-6 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
               <label htmlFor="pref-font-size" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('字号 (px)', 'Font Size (px)')}
               </label>
@@ -1272,7 +1205,7 @@ export function ReaderPreferencesContent({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-6 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
               <label htmlFor="pref-ui-language" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('语言', 'Language')}
               </label>
@@ -1289,44 +1222,20 @@ export function ReaderPreferencesContent({
               </select>
             </div>
 
-            <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-pdf-shadow" className="text-pq-base font-medium text-[var(--pq-text)]">
-                {l('PDF 页面阴影', 'PDF Page Shadow')}
-              </label>
-              <PrefSwitch
-                id="pref-pdf-shadow"
-                checked={settings.softPageShadow}
-                onChange={(next) => onSettingChange('softPageShadow', next)}
-              />
-            </div>
+            <PreferenceToggle id="pref-enable-animations" label={l('界面动画', 'Interface animations')}
+              checked={settings.enableAnimations} onChange={next => onSettingChange('enableAnimations', next)} />
+          </div>
+        </div>
+      ) : null}
 
-            <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-pdf-dark-invert" className="text-pq-base font-medium text-[var(--pq-text)]">
-                {l('黑夜模式反色 PDF', 'Invert PDF in Dark Mode')}
-              </label>
-              <PrefSwitch
-                id="pref-pdf-dark-invert"
-                checked={settings.invertPdfInDarkMode}
-                onChange={(next) => onSettingChange('invertPdfInDarkMode', next)}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-enable-animations" className="text-pq-base font-medium text-[var(--pq-text)]">
-                {l('界面动画', 'Interface Animations')}
-              </label>
-              <PrefSwitch
-                id="pref-enable-animations"
-                checked={settings.enableAnimations}
-                onChange={(next) => onSettingChange('enableAnimations', next)}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-6 py-3">
+      {activeSection === 'updates' ? (
+        <div className="space-y-6">
+          <ReaderPreferencesUpdateCard l={l} />
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--pq-border)] py-3">
               <label htmlFor="pref-http-proxy" className="shrink-0 text-pq-base font-medium text-[var(--pq-text)]">
                 {l('网络代理', 'HTTP Proxy')}
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {/^:?\d{1,5}$/.test(settings.httpProxyUrl.trim()) ? (
                   <span className="font-mono text-pq-xs text-[var(--pq-text-faint)]">
                     http://127.0.0.1:{settings.httpProxyUrl.trim().replace(/^:/, '')}
@@ -1345,15 +1254,12 @@ export function ReaderPreferencesContent({
                 />
               </div>
             </div>
-          </div>
         </div>
       ) : null}
 
-      {activeSection === 'updates' ? <ReaderPreferencesUpdateCard l={l} /> : null}
-
       {activeSection === 'library' ? (
         <>
-          <div className="border-b border-[var(--pq-border-subtle)] pb-4">
+          <div id="pref-columns" className="border-b border-[var(--pq-border-subtle)] pb-4">
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('文献列表显示项', 'Library List Columns')}
@@ -1386,16 +1292,8 @@ export function ReaderPreferencesContent({
               l={l}
             />
 
-            <div className="mt-3 flex items-center justify-between gap-4 pt-1">
-              <label htmlFor="pref-lib-hscroll" className="text-pq-base text-[var(--pq-text)]">
-                {l('列表允许横向滚动', 'Allow horizontal scroll')}
-              </label>
-              <PrefSwitch
-                id="pref-lib-hscroll"
-                checked={settings.libraryAllowHorizontalScroll}
-                onChange={(next) => onSettingChange('libraryAllowHorizontalScroll', next)}
-              />
-            </div>
+            <PreferenceToggle id="pref-lib-hscroll" label={l('列表允许横向滚动', 'Allow horizontal scroll')}
+              checked={settings.libraryAllowHorizontalScroll} onChange={next => onSettingChange('libraryAllowHorizontalScroll', next)} />
           </div>
 
           <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
@@ -1404,7 +1302,7 @@ export function ReaderPreferencesContent({
                 {l('默认文献存储目录', 'Storage Folder')}
               </div>
               <div className="flex items-center gap-2">
-                <SettingsInput
+                <SettingsInput id="pref-storage" aria-label={l('默认文献存储目录', 'Storage folder')}
                   value={activeLibrarySettings.storageDir}
                   onChange={(event) => updateLibrarySetting('storageDir', event.target.value)}
                   placeholder={l('本地 PDF 存储目录', 'Managed PDF folder')}
@@ -1418,22 +1316,14 @@ export function ReaderPreferencesContent({
                   <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.8} />
                   {l('选择', 'Browse')}
                 </button>
-                <button
-                  type="button"
-                  onClick={onEnrichAllLibraryMetadata}
-                  disabled={libraryLoading}
-                  className="pq-button-primary h-8 shrink-0 px-2.5 text-pq-sm disabled:opacity-50"
-                >
-                  {l('补全元数据', 'Enrich All')}
-                </button>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-6 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
               <span className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('导入方式', 'Import Mode')}
               </span>
-              <SettingsSelect
+              <SettingsSelect id="pref-import" aria-label={l('导入方式', 'Import mode')}
                 value={activeLibrarySettings.importMode}
                 onChange={(event) => updateLibrarySetting('importMode', event.target.value as LibraryImportMode)}
                 className="w-48"
@@ -1443,9 +1333,27 @@ export function ReaderPreferencesContent({
                 <option value="keep">{l('保留原路径', 'Keep path')}</option>
               </SettingsSelect>
             </div>
+            <div id="pref-title-translate">
+              <PreferenceToggle id="pref-auto-title" label={l('导入文献时自动翻译标题', 'Translate titles on import')}
+              description={settings.translationProvider === 'openai'
+                ? l('仅这台设备。会使用标题翻译模型的额度。', 'This device only. Uses the title translation model.')
+                : l('仅这台设备。使用微软免费翻译。', 'This device only. Uses Microsoft Free.')}
+              checked={settings.autoTranslateImportedTitles} onChange={next => onSettingChange('autoTranslateImportedTitles', next)} />
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+            <span className="text-pq-base font-medium text-[var(--pq-text)]">{l('标题翻译引擎', 'Title Engine')}</span>
+            <SettingsSelect aria-label={l('标题翻译引擎', 'Title engine')}
+              value={settings.translationProvider}
+              onChange={(event) => onSettingChange('translationProvider', event.target.value as TranslationProvider)}
+              className="w-52"
+            >
+              <option value="microsoft-free">{l('微软免费翻译', 'Microsoft Free')}</option>
+              <option value="openai">{l('AI 模型', 'AI Model')}</option>
+            </SettingsSelect>
+          </div>
+            </div>
           </div>
 
-          <CollapsiblePrefsGroup
+          <CollapsiblePrefsGroup id="pref-openalex"
             title={l('OpenAlex 元数据源', 'OpenAlex')}
             summary={activeLibrarySettings.openAlexEnabled ? l('已启用', 'On') : l('已关闭', 'Off')}
           >
@@ -1480,7 +1388,7 @@ export function ReaderPreferencesContent({
             </div>
           </CollapsiblePrefsGroup>
 
-          <CollapsiblePrefsGroup
+          <CollapsiblePrefsGroup id="pref-zotero"
             title="Zotero"
             summary={zoteroLocalDataDir ? l('已配置', 'Configured') : undefined}
           >
@@ -1543,8 +1451,18 @@ export function ReaderPreferencesContent({
           </CollapsiblePrefsGroup>
 
           <FulltextIndexPrefsGroup l={l} />
+        </>
+      ) : null}
 
-          <CollapsiblePrefsGroup title={l('数据备份（扩展字段 / 视图 / 引用）', 'Portable Metadata Backup')}>
+      {activeSection === 'sync' ? (
+        <>
+          <ReaderPreferencesSyncSection l={l} editor={syncEditor} />
+          <CollapsiblePrefsGroup id="pref-backup" title={l('本地 JSON 备份', 'Portable JSON backup')}
+            summary={l('不含 PDF', 'Excludes PDFs')}>
+            <p className="text-pq-sm leading-5 text-[var(--pq-text-muted)]">
+              {l('仅包含自定义列、扩展字段值、保存的视图和引用数缓存。不含论文文件、笔记或账号信息。',
+                'Includes custom fields, saved views and cached citation counts. Excludes files, notes and credentials.')}
+            </p>
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -1606,19 +1524,19 @@ export function ReaderPreferencesContent({
                   {backupStatus.text}
                 </div>
               ) : null}
-              <div className="text-pq-xs text-[var(--pq-text-faint)]">
-                {l(
-                  '用于换机或备份自定义列定义/值、智能视图和引用数缓存。',
-                  'Backs up custom column schemas/values, saved views, and citation cache.',
-                )}
-              </div>
             </div>
           </CollapsiblePrefsGroup>
         </>
       ) : null}
 
-      {activeSection === 'sync' ? <ReaderPreferencesSyncSection l={l} /> : null}
-
+      {activeSection === 'models' && (
+        <div className="border-y border-[var(--pq-border-subtle)]">
+          <PreferenceToggle id="pref-prewarm-reader-cli" label={l('本地问答预热', 'Warm up local chat')}
+              description={l('阅读时提前准备所选的 Codex 或 agy，空闲后自动释放。预热不发送问题和论文。',
+                'Prepare Codex or agy while reading. Warm-up sends no questions or papers and stops when idle.')}
+              checked={settings.prewarmReaderCli} onChange={next => onSettingChange('prewarmReaderCli', next)} />
+        </div>
+      )}
       <ReaderPreferencesModelsSection
         active={activeSection === 'models'}
         l={l}
@@ -1639,22 +1557,27 @@ export function ReaderPreferencesContent({
       />
 
       {activeSection === 'translation' ? (
-        <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
-          <div className="flex items-center justify-between gap-6 py-3">
-            <span className="text-pq-base font-medium text-[var(--pq-text)]">{l('标题翻译引擎', 'Title Engine')}</span>
-            <SettingsSelect
-              value={settings.translationProvider}
-              onChange={(event) => onSettingChange('translationProvider', event.target.value as TranslationProvider)}
-              className="w-52"
-            >
-              <option value="microsoft-free">{l('微软免费翻译', 'Microsoft Free')}</option>
-              <option value="openai">{l('AI 模型', 'AI Model')}</option>
-            </SettingsSelect>
-          </div>
-          <div className="flex items-center justify-between gap-6 py-3">
+        <div className="divide-y divide-[var(--pq-border-subtle)]">
+          <PreferenceToggle id="pref-pdf-shadow" label={l('PDF 页面阴影', 'PDF page shadow')}
+              checked={settings.softPageShadow} onChange={next => onSettingChange('softPageShadow', next)} />
+          <PreferenceToggle id="pref-pdf-dark-invert" label={l('深色模式反色 PDF', 'Invert PDF in dark mode')}
+              checked={settings.invertPdfInDarkMode} onChange={next => onSettingChange('invertPdfInDarkMode', next)} />
+          <ReadingGuidePreferences theme={resolved} inverted={resolved === 'dark' && settings.invertPdfInDarkMode} />
+          <PreferenceToggle id="pref-selection" label={l('划词工具栏', 'Selection toolbar')}
+              description={l('选中 PDF 原文后，可翻译、溯源或向 Buddy 提问。', 'Select PDF text to translate it, trace its source or ask Buddy.')}
+              checked={settings.enableSelectionTranslation} onChange={next => onSettingChange('enableSelectionTranslation', next)} />
+          <PreferenceToggle id="pref-auto-select" label={l('选中即自动翻译', 'Auto-translate on select')}
+              disabled={!settings.enableSelectionTranslation}
+              description={!settings.enableSelectionTranslation
+                ? l('已暂停。打开划词工具栏后恢复原设置。', 'Paused until you enable the selection toolbar.')
+                : settings.selectionTranslationProvider === 'openai'
+                  ? l('仅这台设备。每次自动翻译会使用模型额度。', 'Each automatic translation uses your model on this device.')
+                  : l('仅这台设备，使用微软免费翻译。', 'This device only. Uses Microsoft Free.')}
+              checked={settings.autoTranslateSelection} onChange={next => onSettingChange('autoTranslateSelection', next)} />
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
             <span className="text-pq-base font-medium text-[var(--pq-text)]">{l('划词翻译引擎', 'Selection Engine')}</span>
-            <div className="flex items-center gap-2">
-              <SettingsSelect
+            <div className="flex flex-wrap items-center gap-2">
+              <SettingsSelect id="pref-selection-engine" aria-label={l('划词翻译引擎', 'Selection engine')}
                 value={settings.selectionTranslationProvider}
                 onChange={(event) => onSettingChange('selectionTranslationProvider', event.target.value as TranslationProvider)}
                 className="w-40"
@@ -1662,7 +1585,7 @@ export function ReaderPreferencesContent({
                 <option value="microsoft-free">{l('微软免费翻译', 'Microsoft Free')}</option>
                 <option value="openai">{l('AI 模型', 'AI Model')}</option>
               </SettingsSelect>
-              {settings.translationProvider === 'microsoft-free' || settings.selectionTranslationProvider === 'microsoft-free' ? (
+              {settings.selectionTranslationProvider === 'microsoft-free' ? (
                 <button
                   type="button"
                   onClick={() => void handleTestMicrosoftTranslate()}
@@ -1674,7 +1597,7 @@ export function ReaderPreferencesContent({
                 </button>
               ) : (
                 <span className="shrink-0 text-pq-xs text-[var(--pq-text-faint)]">
-                  {l('AI 翻译连接请在「模型与平台」中测试', 'Test AI connection under Models')}
+                  {l('AI 翻译连接请在「模型与连接」中测试', 'Test under Models & connections')}
                 </span>
               )}
             </div>
@@ -1684,10 +1607,11 @@ export function ReaderPreferencesContent({
               {msTestResult.text}
             </div>
           ) : null}
-          <div className="flex items-center justify-between gap-6 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
             <span className="text-pq-base font-medium text-[var(--pq-text)]">{l('源语言 / 目标语言', 'Languages')}</span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <SettingsSelect
+                id="pref-translation-language" aria-label={l('源语言', 'Source language')}
                 value={settings.translationSourceLanguage}
                 onChange={(event) => onSettingChange('translationSourceLanguage', event.target.value)}
                 className="w-32"
@@ -1698,6 +1622,7 @@ export function ReaderPreferencesContent({
               </SettingsSelect>
               <span className="text-[var(--pq-text-faint)]">→</span>
               <SettingsSelect
+                aria-label={l('目标语言', 'Target language')}
                 value={settings.translationTargetLanguage}
                 onChange={(event) => onSettingChange('translationTargetLanguage', event.target.value)}
                 className="w-32"
@@ -1708,40 +1633,13 @@ export function ReaderPreferencesContent({
               </SettingsSelect>
             </div>
           </div>
-          {([
-            { key: 'autoTranslateImportedTitles' as const, label: l('导入文献自动翻译标题', 'Auto-translate titles on import') },
-            { key: 'enableSelectionTranslation' as const, label: l('划词工具栏（翻译、溯源与提问）', 'Selection toolbar (translate, trace and ask)') },
-            { key: 'autoTranslateSelection' as const, label: l('选中即自动翻译', 'Auto-translate on select') },
-          ]).map((item) => (
-            <div key={item.key} className="flex items-center justify-between gap-6 py-3">
-              <span className="text-pq-base font-medium text-[var(--pq-text)]">{item.label}</span>
-              <PrefSwitch
-                checked={settings[item.key]}
-                onChange={(next) => onSettingChange(item.key, next)}
-              />
-            </div>
-          ))}
         </div>
       ) : null}
 
       {activeSection === 'summaryQa' ? (
         <div className="space-y-4">
           <div className="divide-y divide-[var(--pq-border-subtle)] border-t border-b border-[var(--pq-border-subtle)]">
-            <div className="flex items-center justify-between gap-6 py-3">
-              <label htmlFor="pref-prewarm-reader-cli" className="min-w-0">
-                <span className="text-pq-base font-medium text-[var(--pq-text)]">
-                  {l('提前启动本地问答', 'Warm up local chat')}
-                </span>
-                <span className="mt-1 block text-pq-sm text-[var(--pq-text-muted)]">
-                  {l('阅读时提前准备所选的 Codex 或 agy，空闲后自动释放。预热不发送问题和论文。',
-                    'Prepare the selected Codex or agy process while reading. It expires when idle. No paper or question is sent during warm-up.')}
-                </span>
-              </label>
-              <input type="checkbox" id="pref-prewarm-reader-cli" checked={settings.prewarmReaderCli}
-                className="h-4 w-4 shrink-0 accent-[var(--pq-accent)]"
-                onChange={event => onSettingChange('prewarmReaderCli', event.target.checked)} />
-            </div>
-            <div className="flex items-center justify-between gap-6 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
               <label htmlFor="pref-agent-reasoning-display" className="text-pq-base font-medium text-[var(--pq-text)]">
                 {l('Buddy 思考过程', 'Buddy Reasoning')}
               </label>
@@ -1764,7 +1662,7 @@ export function ReaderPreferencesContent({
                 {l('概览输出语言', 'Overview Language')}
               </span>
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <SettingsSelect
+                <SettingsSelect id="pref-summary-language" aria-label={l('概览输出语言', 'Overview language')}
                   value={
                     !customOverviewLangOpen && summaryLanguageOptions.some((o) => o.value === settings.summaryOutputLanguage)
                       ? settings.summaryOutputLanguage
@@ -1819,22 +1717,15 @@ export function ReaderPreferencesContent({
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-6 py-3">
+            <PreferenceToggle id="pref-auto-overview" label={l('自动生成概览', 'Auto-generate overview')}
+              description={l('仅这台设备。为工作区里缺少概览的 PDF 调用模型，会使用额度。批量补全请到文库。', 'This device only. Uses your model for workspace PDFs without an overview. Run batches from the library.')}
+              checked={settings.autoGenerateSummary} onChange={next => onSettingChange('autoGenerateSummary', next)} />
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
               <span className="text-pq-base font-medium text-[var(--pq-text)]">
-                {l('自动生成概览', 'Auto-generate overview')}
-              </span>
-              <PrefSwitch
-                checked={settings.autoGenerateSummary}
-                onChange={(next) => onSettingChange('autoGenerateSummary', next)}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-6 py-3">
-              <span className="text-pq-base font-medium text-[var(--pq-text)]">
-                {l('批量生成概览', 'Batch Overviews')}
+                {l('概览并发上限', 'Concurrent overviews')}
               </span>
               <div className="flex items-center gap-2">
-                <select
+                <select id="pref-concurrency"
                   value={settings.libraryBatchConcurrency}
                   onChange={(event) =>
                     onSettingChange('libraryBatchConcurrency', Number(event.target.value))
@@ -1850,54 +1741,10 @@ export function ReaderPreferencesContent({
                     </option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  onClick={onBatchGenerateSummaries}
-                  disabled={batchSummaryRunning}
-                  className="pq-button inline-flex h-8 items-center gap-1.5 px-3 text-pq-sm disabled:opacity-70"
-                >
-                  {batchSummaryRunning ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--pq-accent)]" />
-                      <span>
-                        {batchSummaryProgress.total > 0
-                          ? l(
-                              `生成中 ${batchSummaryProgress.completed}/${batchSummaryProgress.total}`,
-                              `${batchSummaryProgress.completed}/${batchSummaryProgress.total}`,
-                            )
-                          : l('扫描中…', 'Scanning…')}
-                      </span>
-                    </>
-                  ) : (
-                    l('全部生成', 'Generate All')
-                  )}
-                </button>
-                {batchSummaryRunning ? (
-                  <>
-                    <button type="button" onClick={onToggleBatchSummaryPause} className="pq-button h-8 px-2.5 text-pq-sm">
-                      {batchSummaryPaused ? l('继续', 'Resume') : l('暂停', 'Pause')}
-                    </button>
-                    <button type="button" onClick={onCancelBatchSummary} className="pq-button h-8 px-2.5 text-pq-sm text-[var(--pq-danger)]">
-                      {l('取消', 'Cancel')}
-                    </button>
-                  </>
-                ) : null}
               </div>
             </div>
           </div>
-
-          {batchSummaryRunning ||
-          batchSummaryProgress.completed > 0 ||
-          batchSummaryProgress.total > 0 ||
-          Boolean(batchSummaryProgress.currentLabel) ? (
-            <BatchProgressCard
-              title={l('批量概览进度', 'Batch Progress')}
-              progress={batchSummaryProgress}
-              tone="emerald"
-            />
-          ) : null}
-
-          <CollapsiblePrefsGroup
+          <CollapsiblePrefsGroup id="pref-prompts"
             title={l('Buddy 提示词', 'Buddy Prompts')}
             summary={(() => {
               const customCount = countCustomizedBuddyPrompts(

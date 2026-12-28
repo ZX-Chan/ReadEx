@@ -243,15 +243,14 @@ class GithubSyncClient {
       return null;
     }
     const commitSha = cleanString(data?.object?.sha);
-    if (!commitSha) return null;
+    if (!commitSha) throw new Error('远端提交信息不完整，已停止同步。');
 
     const commitRes = await this.requestJson(
       `/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}/git/commits/${commitSha}`,
     );
-    return {
-      commitSha,
-      treeSha: cleanString(commitRes.data?.tree?.sha),
-    };
+    const treeSha = cleanString(commitRes.data?.tree?.sha);
+    if (!treeSha) throw new Error('远端文件索引不完整，已停止同步。');
+    return { commitSha, treeSha };
   }
 
   async getTreeMap(treeSha) {
@@ -260,8 +259,8 @@ class GithubSyncClient {
       `/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}/git/trees/${treeSha}?recursive=1`,
     );
     const map = new Map();
-    if (data?.truncated) {
-      console.warn('[readex-sync] GitHub tree response was truncated; large repositories may require incremental sync.');
+    if (data?.truncated || !Array.isArray(data?.tree)) {
+      throw new Error('远端文件列表不完整，已停止同步以保护未读取的记录。');
     }
     for (const entry of data?.tree ?? []) {
       if (entry.type === 'blob' && entry.path && entry.sha) {
@@ -354,7 +353,7 @@ class GithubSyncClient {
     return initialized;
   }
 
-  async commitFiles({ upserts = [], deletes = [], message = 'chore(readex-sync): sync library & notes' }) {
+  async commitFiles({ upserts = [], deletes = [], expectedHead, message = 'chore(readex-sync): sync library & notes' }) {
     if (upserts.length === 0 && deletes.length === 0) {
       const head = await this.getBranchHead();
       return {
@@ -363,7 +362,12 @@ class GithubSyncClient {
       };
     }
 
-    const head = await this.ensureInitializedBranch();
+    // Never attach a diff computed against an older snapshot to a newer parent.
+    // A second change after this check is rejected by the non-forced ref update.
+    const head = expectedHead === undefined ? await this.ensureInitializedBranch() : await this.getBranchHead();
+    if (!head || (expectedHead !== undefined && head.commitSha !== expectedHead)) {
+      throw Object.assign(new Error('Remote changed (not a fast forward)'), { status: 422 });
+    }
     const createdEntries = await runWithConcurrency(upserts, 8, async (item) => {
       const blobSha = await this.createBlob(item.content);
       return {

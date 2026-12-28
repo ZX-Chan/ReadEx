@@ -2460,7 +2460,7 @@ html[data-ui-style='plum'] .pq-titlebar {
 .pq-titlebar .pq-titlebar-actions > .rx-clock-button { width: auto; font-size: clamp(12px, .77rem, 14px); }
 .pq-titlebar-actions .pq-window-actions { margin-left: 4px; }
 .pq-window-actions button { width: 36px; }
-.pq-window-actions svg { width: 15px; height: 15px; }
+.pq-window-actions button:focus-visible { outline-offset: -3px; }
 .pq-titlebar .pq-background-status { padding-inline: 7px; font-size: 12px; max-height: 28px; }
 @media (max-width: 1070px) {
   .pq-titlebar .pq-background-status { display: none; }

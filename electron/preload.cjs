@@ -105,6 +105,9 @@ contextBridge.exposeInMainWorld('paperquay', {
     minimize() {
       return ipcRenderer.invoke('paperquay:window-control', 'minimize');
     },
+    getMode() {
+      return ipcRenderer.invoke('paperquay:window-control', 'mode');
+    },
     toggleMaximize() {
       return ipcRenderer.invoke('paperquay:window-control', 'toggleMaximize');
     },

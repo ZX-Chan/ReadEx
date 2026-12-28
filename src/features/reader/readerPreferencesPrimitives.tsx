@@ -128,7 +128,8 @@ export function SettingsSelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
     <select
       {...props}
       className={clsx(
-        'pq-input h-8 w-full px-2.5 text-pq-base',
+        'pq-input h-8 min-w-0 max-w-full px-2.5 text-pq-base',
+        !props.className && 'w-full',
         props.className,
       )}
     />

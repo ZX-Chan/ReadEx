@@ -1,5 +1,5 @@
 import { readHeading, type BuddyIndex, type BuddyPage } from './buddyIndex.ts';
-import { extractAllQaSourceAnchors, type QaInlineSourceAnchor } from './qaPdfMatchEngine.ts';
+import { SOURCE_ANCHOR_PATTERN, stripQaSourceAnchors, extractAllQaSourceAnchors, type QaInlineSourceAnchor } from './qaPdfMatchEngine.ts';
 
 export interface EvidenceExcerpt {
   page: number;
@@ -129,4 +129,88 @@ export function inspectBuddyEvidence(index: BuddyIndex | undefined, content: str
     evidence.push(item.anchor.quote === anchor.quote ? item : { ...item, anchor });
   }
   return evidence;
+}
+
+export interface BuddyClaim {
+  text: string;
+  raw: string;
+}
+
+function visibleClaimText(raw: string) {
+  return stripQaSourceAnchors(raw)
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_~]{2}|`/g, '').trim();
+}
+
+/** Keep citations attached to the sentence they follow. Splitting the
+ * rendered text would lose duplicates and split "p.2" or a quote in two. */
+export function splitBuddyClaims(content: string) {
+  const claims: BuddyClaim[] = [];
+  const tokens = new RegExp(SOURCE_ANCHOR_PATTERN.source + '|[。！？!?]+[”’」』"]*|\\.+(?=\\s|\\[\\[|$)', 'gi');
+  let fenced = false;
+  for (let line of content.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; continue; }
+    if (fenced || /^\s*(?:#+\s+|[|: -]{3,}$)/.test(line)) continue;
+    line = line.trim().replace(/^(?:(?:[-*+>]|\d+[.)])\s+)+/, '');
+    let start = 0;
+    let end = 0;
+    const push = (until: number) => {
+      const raw = line.slice(start, until).trim();
+      const text = visibleClaimText(raw);
+      if (/[\p{L}\p{N}]/u.test(text)) claims.push({ raw, text });
+      start = until;
+    };
+    for (const token of line.matchAll(tokens)) {
+      const at = token.index!;
+      const anchor = token[0].startsWith('[[');
+      if (end && line.slice(end, at).trim()) {
+        push(end);
+        end = 0;
+      }
+      if (token[0] === '.' && !/^\s*\[\[/.test(line.slice(at + 1)) &&
+          /(?:\b(?:fig|eq|e\.g|i\.e|dr|al|vs|mr)|\b[A-Z])$/i.test(line.slice(start, at))) continue;
+      if (anchor && !end) continue;
+      end = at + token[0].length;
+    }
+    if (end) push(end);
+    if (start < line.length) push(line.length);
+  }
+  return claims;
+}
+
+export function selectedClaimIndex(claims: BuddyClaim[], selection: string) {
+  const clean = (s: string) => s.replace(/\s+|\[?p\.\d+\]?/gi, '');
+  const needle = clean(selection);
+  if (!needle) return -1;
+  const exact = claims.map(claim => clean(claim.text));
+  const matches = exact.map((text, i) => text.includes(needle) ? i : -1).filter(i => i >= 0);
+  return matches.length === 1 ? matches[0] : -1;
+}
+
+function quantities(text: string) {
+  return text.normalize('NFKC').replace(/−/g, '-')
+    .replace(/(\d)\s*(?:percentage points?\b|个百分点)/gi, '$1pp')
+    .replace(/(\d)\s*(?:percent\b|%)/gi, '$1%')
+    .match(/(?<![A-Za-z0-9])[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?(?:%|pp)?/gi) ?? [];
+}
+
+export function reviewBuddyClaim(index: BuddyIndex | undefined, claim: BuddyClaim) {
+  const items = inspectBuddyEvidence(index, claim.raw);
+  // Without an anchor only offer an unambiguous literal occurrence. Do not
+  // promote a keyword hit or nearby sentence to a citation.
+  const needle = comparisonKey(readable(claim.text));
+  const literal = !items.length && index && needle.length <= 500
+    ? locate(index, { quote: claim.text }, needle).excerpt : undefined;
+  const sources = items.flatMap(item => item.excerpt ? [item.excerpt] : []);
+  if (literal) sources.push(literal);
+  const text = sources.map(e => e.before + e.match + e.after).join('\n');
+  const numbers = new Set(quantities(text));
+  const unseen = text ? [...new Set(quantities(claim.text))].filter(n => !numbers.has(n)) : [];
+  const qualifiers = new Set<string>();
+  for (const match of text.matchAll(/\b(?:(?:only\s+)?(?:if|when|under|without|provided that)|on the|with \d+)\s+[^,;.!?\n]{2,72}|(?:仅在|当|只有|除非|若|在)[^，。；！？\n]{2,50}?(?:条件下|情况下|时|集上|范围内|前提下|才)/gi)) {
+    const limit = match[0].trim();
+    if (!needle.includes(comparisonKey(limit))) qualifiers.add(limit);
+  }
+  const strong = /总是|一定|必然|证明|所有|导致|因果|始终|完全|无条件|\b(?:always|never|guarantees?|proves?|causes?|causal(?:ly)?|all cases)\b/i.test(claim.text);
+  return { items, literal, unseen, qualifiers: [...qualifiers], strong };
 }

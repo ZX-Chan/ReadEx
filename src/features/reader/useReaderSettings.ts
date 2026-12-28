@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { registerInstallSave, trackPendingWrite } from '../../services/pendingWrites';
 import { TOGGLE_PDF_DARK_INVERT_EVENT } from '../../app/appEvents';
 
 import {
@@ -723,23 +724,24 @@ export function useReaderSettings({
         settingsUpdatedAtMs: settingsUpdatedAtMsRef.current || Date.now(),
       };
 
-      void writeReaderConfigFile(nextConfig, appDefaultPaths)
+      return trackPendingWrite(writeReaderConfigFile(nextConfig, appDefaultPaths))
         .then(() => {
           window.localStorage.removeItem(SECRETS_STORAGE_KEY);
         })
         .catch((error) => {
+          pending = true;
           console.error('Failed to persist reader config to file.', error);
+          return false;
         });
     };
-    if (changed) {
-      commit();
-      return;
-    }
+    const unregister = registerInstallSave(commit);
+    if (changed) void commit();
     const timer = window.setTimeout(commit, CONFIG_WRITE_DEBOUNCE_MS);
     window.addEventListener('beforeunload', commit);
     window.addEventListener('pagehide', commit);
     return () => {
       window.clearTimeout(timer);
+      unregister();
       window.removeEventListener('beforeunload', commit);
       window.removeEventListener('pagehide', commit);
     };

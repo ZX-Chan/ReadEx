@@ -1,15 +1,19 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import type { BuddyScope, BuddySectionRange, DocumentChatAttachment, DocumentChatMessage } from '../../types/reader';
-import { buildBuddyIndex, type BuddyIndex, type ReadingFragment } from './buddyIndex';
+import { buildBuddyIndex, findReadingPassage, type BuddyIndex, type ReadingFragment } from './buddyIndex';
 import type { PaperReference } from '../pdf/pdfReferenceIndex';
 import { planBuddyTurn, type BuddyPlan, type ReadingPosition } from './buddyContext';
 
 export interface BuddyControls {
+  questions?: import('./useReadingQuestions').QuestionControls;
   scope: BuddyScope;
   setScope: (scope: BuddyScope) => void;
   sections: BuddySectionRange[];
   chooseSections: (ranges: BuddySectionRange[]) => void;
   pinned: boolean;
+  pinnedPage?: number;
+  viewportHeading?: string;
+  focusHeading?: string;
   togglePin: () => void;
   pinFragment: (fragment: ReadingFragment) => void;
   preview?: BuddyPlan;
@@ -151,13 +155,17 @@ export function useBuddyReading({
     setPinned({ page, offset: start, needle: text.slice(0, 100) });
   }, []);
 
+  // Automatic retrieval can point to a different page. Pin the visible text,
+  // including the line under the guide. Reference chips pin their own target.
   const togglePin = useCallback(() => {
-    const reading = preview?.reading;
-    const target = reading && (reading.page !== position.page || reading.source === 'previous' || reading.source === 'explicit' || reading.scope === 'passage')
-      ? { page: reading.page, offset: reading.offset, needle: index?.pages.get(reading.page)?.text.slice(reading.offset, reading.offset + 70) }
-      : position;
-    setPinned(current => current ? null : target);
-  }, [preview, position, index]);
+    setPinned(current => current ? null : position);
+  }, [position]);
+  const viewportHeading = useMemo(() => index &&
+    findReadingPassage(index, position.page, position.needle, position.ratio, position.offset)?.heading,
+  [index, position]);
+  const focusHeading = useMemo(() => !pinned ? viewportHeading : index &&
+    findReadingPassage(index, pinned.page, pinned.needle, pinned.ratio, pinned.offset)?.heading,
+  [viewportHeading, index, pinned]);
 
   const prepare = useCallback(async (messages: DocumentChatMessage[], signal: AbortSignal) => {
     const prompt = messages[messages.length - 1];
@@ -179,8 +187,9 @@ export function useBuddyReading({
 
   const controls = useMemo<BuddyControls>(() => ({
     scope, setScope, sections, chooseSections, pinned: Boolean(pinned), togglePin, pinFragment, preview, index, fullTokens: index?.fullTokens,
-    currentPage, viewport: position, visibleLine: preview?.guideQuote?.text || (pinned ?? position).needle, ready: Boolean(index), onCrop, inspectReference, loadingAttachments,
-  }), [scope, setScope, sections, chooseSections, pinned, togglePin, pinFragment, preview, index, currentPage, position, onCrop, inspectReference, loadingAttachments]);
+    currentPage, pinnedPage: pinned?.page, viewportHeading, focusHeading,
+    viewport: position, visibleLine: preview?.guideQuote?.text || (pinned ?? position).needle, ready: Boolean(index), onCrop, inspectReference, loadingAttachments,
+  }), [scope, setScope, sections, chooseSections, pinned, togglePin, pinFragment, preview, index, currentPage, viewportHeading, focusHeading, position, onCrop, inspectReference, loadingAttachments]);
 
   return { controls, prepare, index, trackViewport };
 }

@@ -1,3 +1,4 @@
+const { recordConcurrentRemark } = require('./syncConflicts.cjs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const {
@@ -487,6 +488,10 @@ function createLibraryCommands(context) {
       return { ok };
     },
 
+    async library_indexed_text_lengths() {
+      return store.listIndexedTextLengths();
+    },
+
     async library_get_indexed_paper_ids() {
       return store.listIndexedPaperIds();
     },
@@ -605,7 +610,16 @@ function createLibraryCommands(context) {
         }
       }
 
-      await store.save(library);
+      // Reading/copying PDFs yields to sync and normal edits. Append imports
+      // to the current catalog instead of replacing it with the pre-I/O copy.
+      const latest = store.load();
+      const existingIds = new Set(latest.papers.map(paper => paper.id));
+      for (const result of results) {
+        if (result.status === 'imported' && !existingIds.has(result.paper.id)) {
+          latest.papers.push(result.paper);
+        }
+      }
+      await store.save(latest);
       for (const result of results) {
         const paper = result.status === 'imported' ? result.paper : null;
         if (!paper?.id || !paper.doi) {
@@ -639,10 +653,13 @@ function createLibraryCommands(context) {
       const library = store.load();
       const paper = library.papers.find((item) => item.id === request.paperId);
       if (!paper) throw new Error('Paper does not exist');
+      // The reader or another device may have supplied an overview during generation.
+      if (request.onlyIfSummaryMissing && cleanString(paper.aiSummary)) return paper;
       if (request.expectedUpdatedAt != null && request.expectedUpdatedAt !== paper.updatedAt) {
         throw new Error('METADATA_CHANGED');
       }
 
+      const remarkConflict = recordConcurrentRemark(appPaths, library, paper, request.userNote, request.expectedUserNote);
       for (const key of ['title', 'translatedTitle', 'year', 'publication', 'doi', 'url', 'abstractText', 'userNote', 'aiSummary', 'citation']) {
         if (request[key] !== undefined) paper[key] = request[key];
       }
@@ -664,7 +681,7 @@ function createLibraryCommands(context) {
       paper.updatedAt = now();
 
       await store.save(library);
-      return paper;
+      return remarkConflict ? { ...paper, remarkConflict: true } : paper;
     },
 
     async library_delete_paper({ request }) {
@@ -815,7 +832,7 @@ function createLibraryCommands(context) {
           hasVenueYearMismatch(paper.publication, paper.year) || hasHtmlEntity(paper.publication)));
       const result = {
         checked: candidates.length, updated: 0, authorsUpdated: 0, venuesUpdated: 0,
-        doisUpdated: 0, missed: 0, failed: 0, reviewPaperIds: [], checkedPaperIds: [],
+        doisUpdated: 0, missed: 0, failed: 0, reviewPaperIds: [], checkedPaperIds: [], failedPaperIds: [],
       };
       const pending = new Map();
       const identity = (paper) => JSON.stringify([paper.title, paper.doi, paper.url, paper.year, paper.publication,
@@ -833,6 +850,7 @@ function createLibraryCommands(context) {
             else pending.set(paper.id, { original, hit });
           } catch {
             result.failed++;
+            result.failedPaperIds.push(paper.id);
           }
           if (cursor < candidates.length) await sleepMs(300);
         }

@@ -96,12 +96,12 @@ const LOCAL_CLI_KINDS: readonly LocalCliKind[] = [
 
 function buildModelRoleBindings(l: ReaderPreferencesLocalizer): ModelRoleBinding[] {
   return [
-    { key: 'translation', runtimeRole: 'translation', settingKey: 'translationModelPresetId', title: l('文档翻译', 'Document Translation') },
+    { key: 'translation', runtimeRole: 'translation', settingKey: 'translationModelPresetId', title: l('标题翻译', 'Title translation') },
     { key: 'selection-translation', runtimeRole: 'selectionTranslation', settingKey: 'selectionTranslationModelPresetId', title: l('划词翻译', 'Selection Translation') },
     { key: 'summary', runtimeRole: 'summary', settingKey: 'summaryModelPresetId', title: l('论文概览', 'Overview') },
-    { key: 'agent', runtimeRole: 'agent', settingKey: 'agentModelPresetId', title: 'Buddy' },
+    { key: 'agent', runtimeRole: 'agent', settingKey: 'agentModelPresetId', title: l('文库 Buddy', 'Library Buddy') },
     { key: 'hey', runtimeRole: 'agent', settingKey: 'heyModelPresetId', title: l('hey 检索', 'hey Search') },
-    { key: 'qa', runtimeRole: 'qa', settingKey: 'qaActivePresetId', title: l('论文问答', 'QA') },
+    { key: 'qa', runtimeRole: 'qa', settingKey: 'qaActivePresetId', title: l('阅读器问答', 'Reader Q&A') },
   ];
 }
 
@@ -271,8 +271,8 @@ export function ReaderPreferencesModelsSection({
 
   return (
     <div className="space-y-6">
-      <section>
-        <div className="mb-2 flex items-center justify-between gap-2">
+      <section id="pref-providers">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-pq-sm font-semibold text-[var(--pq-text-muted)]">
             {l('模型厂商与平台', 'Model Providers & Platforms')}
           </h3>
@@ -287,11 +287,12 @@ export function ReaderPreferencesModelsSection({
             </button>
             <button
               type="button"
+              id="pref-local-cli"
               onClick={() => onModelProviderAdd('local_cli')}
               className="pq-button h-7 gap-1 px-2 text-pq-sm"
             >
               <Terminal className="h-3 w-3" strokeWidth={2} />
-              <span>{l('本地 CLI', 'Local CLI')}</span>
+              <span>{l('本地 Codex / agy', 'Local Codex / agy')}</span>
             </button>
           </div>
         </div>
@@ -783,7 +784,7 @@ export function ReaderPreferencesModelsSection({
         </div>
       </section>
 
-      <section>
+      <section id="pref-bindings">
         <h3 className="mb-2 text-pq-sm font-semibold text-[var(--pq-text-muted)]">
           {l('功能绑定', 'Role Bindings')}
         </h3>

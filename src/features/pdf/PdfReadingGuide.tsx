@@ -179,6 +179,90 @@ export function usePdfReadingGuide({
   };
 }
 
+function PaperControls({ theme, inverted }: { theme: Theme; inverted: boolean }) {
+  const l = useLocaleText();
+  const { options, save } = useOptions();
+  const paper = options[theme];
+  const adjust = (change: Partial<PaperLight>) => save({ [theme]: { ...paper, ...change } });
+  const tints = [
+    ['original', l('原纸', 'Original')],
+    ['ivory', l('暖纸', 'Ivory')],
+    ['sage', l('青瓷', 'Celadon')],
+    ['mist', l('雾蓝', 'Mist')],
+    ['scene', l('随景', 'Scene')],
+  ] as const;
+  return (
+    <>
+    <h3>{l('纸张底色', 'Page tint')}
+      <span>{theme === 'light' ? l('浅色模式', 'Light mode') : l('深色模式', 'Dark mode')}</span>
+    </h3>
+    <div className="rx-paper-tones">
+      {tints.map(([value, name]) => (
+        <button type="button" key={value} data-tint={value} aria-pressed={value === paper.tint}
+          disabled={inverted} onClick={() => adjust({ tint: value })}>
+          <i>{value === paper.tint && <Check size={14} />}</i>{name}
+        </button>
+      ))}
+    </div>
+    {!inverted && <label>{l('亮度', 'Brightness')}
+      <input type="range" data-paper-level min={55} max={100} value={paper.brightness}
+        aria-valuetext={paper.brightness + '%'} onChange={event => adjust({ brightness: +event.target.value })} />
+      <output>{paper.brightness}%</output>
+    </label>}
+    <p>{inverted ? l('PDF 反色时暂停纸色和亮度。', 'Tints and brightness pause during inversion.')
+      : l('浅色和深色分别记忆，只影响 PDF 显示。', 'PDF display only. Saved separately for light and dark.')}</p>
+    </>
+  );
+}
+
+function GuideSliders() {
+  const l = useLocaleText();
+  const { options, save } = useOptions();
+  return (
+    <>
+      <label>{l('高度', 'Height')}
+        <input type="range" min={38} max={260} step={2} value={options.height} onChange={event => save({ height: +event.target.value })} />
+        <output>{options.height} px</output>
+      </label>
+      <label>{l('遮光', 'Shade')}
+        <input type="range" min={8} max={65} value={options.shade} onChange={event => save({ shade: +event.target.value })} />
+        <output>{options.shade}%</output>
+      </label>
+    </>
+  );
+}
+
+export function ReadingGuidePreferences({ theme, inverted }: { theme: Theme; inverted: boolean }) {
+  const l = useLocaleText();
+  const { options, save } = useOptions();
+  const paper = options[theme];
+  const original = paper.tint === 'original' && paper.brightness === 100;
+  return (
+    <div className="rx-guide-dialog grid items-start gap-x-6 gap-y-3 py-3" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(285px,100%),1fr))' }}>
+      <div id="pref-paper-light">
+        <div className="flex items-center justify-between font-medium">
+          <span className="inline-flex items-center gap-1.5"><LampDesk size={15} />{l('阅读灯', 'Reading light')}</span>
+          <button type="button" className="text-pq-sm text-[var(--pq-accent)] disabled:opacity-50" disabled={original || inverted}
+            onClick={() => save({ [theme]: ORIGINAL_PAPER })}>{l('恢复原纸', 'Reset tint')}</button>
+        </div>
+        <PaperControls theme={theme} inverted={inverted} />
+      </div>
+      <div id="pref-reading-guide">
+        <div className="flex items-center justify-between font-medium">
+          <span className="inline-flex items-center gap-1.5"><Rows3 size={15} />{l('阅读尺', 'Reading guide')}</span>
+          <kbd>Alt + R</kbd>
+        </div>
+        <div className="rx-ruler-sample" aria-hidden="true" data-tint={inverted ? 'original' : paper.tint}
+          style={{ filter: 'brightness(' + (inverted ? 100 : paper.brightness) + '%)' }}>
+          <span style={{ height: (options.height / 5 + 3) + 'px', boxShadow: '0 0 0 90px rgb(19 24 30 / ' + options.shade + '%)' }} />
+        </div>
+        <GuideSliders />
+        <p>{l('在 PDF 上按 Alt + R 开关，Alt + L 固定或松开。Buddy 会参考尺内原文。', 'Use Alt + R in the PDF. Alt + L locks the guide. Buddy follows the text inside it.')}</p>
+      </div>
+    </div>
+  );
+}
+
 function GuideControls({ active, mode, onChange, inverted, obscured, theme, peek, peeking }: {
   active: boolean;
   mode: GuideMode; onChange: (mode: GuideMode) => void; inverted: boolean; obscured: boolean;
@@ -211,13 +295,6 @@ function GuideControls({ active, mode, onChange, inverted, obscured, theme, peek
     ['follow', MousePointer2, l('跟随鼠标', 'Follow')],
     ['fixed', LockKeyhole, l('固定位置', 'Lock')],
   ] as const;
-  const tints = [
-    ['original', l('原纸', 'Original')],
-    ['ivory', l('暖纸', 'Ivory')],
-    ['sage', l('青瓷', 'Celadon')],
-    ['mist', l('雾蓝', 'Mist')],
-    ['scene', l('随景', 'Scene')],
-  ] as const;
   return (
     <>
       <button type="button" className="pq-icon-button rx-guide-trigger h-7 w-7" ref={anchor}
@@ -232,24 +309,7 @@ function GuideControls({ active, mode, onChange, inverted, obscured, theme, peek
             <h2>{label}</h2>
             <button type="button" className="pq-icon-button h-7 w-7" aria-label={l('收起面板', 'Close panel')} onClick={close}><X size={16} /></button>
           </div>
-          <h3>{l('纸张底色', 'Page tint')}
-            <span>{theme === 'light' ? l('浅色模式', 'Light mode') : l('深色模式', 'Dark mode')}</span>
-          </h3>
-          <div className="rx-paper-tones">
-            {tints.map(([value, name]) => (
-              <button type="button" key={value} data-tint={value} aria-pressed={value === paper.tint}
-                disabled={inverted} onClick={() => adjust({ tint: value })}>
-                <i>{value === paper.tint && <Check size={14} />}</i>{name}
-              </button>
-            ))}
-          </div>
-          {!inverted && <label>{l('亮度', 'Brightness')}
-            <input type="range" data-paper-level min={55} max={100} value={paper.brightness}
-              aria-valuetext={paper.brightness + '%'} onChange={event => adjust({ brightness: +event.target.value })} />
-            <output>{paper.brightness}%</output>
-          </label>}
-          <p>{inverted ? l('PDF 反色时暂停纸色和亮度。', 'Tints and brightness pause during inversion.')
-            : l('浅色和深色分别记忆，只影响 PDF 显示。', 'PDF display only. Saved separately for light and dark.')}</p>
+          <PaperControls theme={theme} inverted={inverted} />
           <button type="button" className="rx-paper-compare" aria-pressed={peeking}
             disabled={!inverted && !lit && mode === 'off'}
             onPointerDown={event => {
@@ -277,18 +337,7 @@ function GuideControls({ active, mode, onChange, inverted, obscured, theme, peek
               </button>
             ))}
           </div>
-          {mode !== 'off' && (
-            <>
-              <label>{l('高度', 'Height')}
-                <input type="range" min={38} max={260} step={2} value={options.height} onChange={event => save({ height: +event.target.value })} />
-                <output>{options.height} px</output>
-              </label>
-              <label>{l('遮光', 'Shade')}
-                <input type="range" min={8} max={65} value={options.shade} onChange={event => save({ shade: +event.target.value })} />
-                <output>{options.shade}%</output>
-              </label>
-            </>
-          )}
+          {mode !== 'off' && <GuideSliders />}
           <p>{obscured ? l('批注或框选期间，阅读灯会暂时收起。', 'Reading light pauses during markup and region capture.')
             : l('Buddy 会参考尺内指向的文字。Alt + L 固定或松开，Esc 收起。', 'Buddy follows text under the guide. Alt + L locks or unlocks it. Esc hides it.')}</p>
           <button className="rx-guide-reset" type="button" onClick={() => { if (!inverted) adjust(ORIGINAL_PAPER); onChange('off'); }}>

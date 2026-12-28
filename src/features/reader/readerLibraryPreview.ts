@@ -375,7 +375,7 @@ export async function buildLibraryPreviewSummaryRequest({
     }
 
     const pdfData = await readLocalBinaryFile(pdfPath);
-    const documentText = await extractPdfTextByPdfJs(pdfData);
+    const documentText = await extractPdfTextByPdfJs(pdfData, { preserveLines: true });
 
     if (!documentText.trim()) {
       return {

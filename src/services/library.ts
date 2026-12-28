@@ -200,6 +200,10 @@ export async function fetchLibraryCitations(
   }
 }
 
+export async function getIndexedTextLengths() {
+  return invoke<Record<string, number>>('library_indexed_text_lengths');
+}
+
 export interface MetadataRefreshResult {
   checked: number;
   updated: number;
@@ -209,6 +213,7 @@ export interface MetadataRefreshResult {
   missed: number;
   failed: number;
   checkedPaperIds: string[];
+  failedPaperIds?: string[];
   reviewPaperIds: string[];
 }
 
@@ -227,7 +232,7 @@ export async function resolveLibraryVenues(
 
 export async function updateLibraryPaper(
   request: UpdatePaperRequest,
-): Promise<LiteraturePaper> {
+): Promise<LiteraturePaper & { remarkConflict?: boolean }> {
   try {
     return await invoke<LiteraturePaper>('library_update_paper', { request });
   } catch (error) {

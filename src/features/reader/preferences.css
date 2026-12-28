@@ -1,0 +1,74 @@
+.rx-prefs-nav, .rx-prefs-nav > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rx-prefs-nav {
+  flex: none;
+  width: 196px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 8px;
+  background: var(--pq-sidebar);
+  border-right: 1px solid var(--pq-border);
+}
+.rx-prefs-nav > div + div { margin-top: 14px; }
+.rx-prefs-nav button {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 33px;
+  padding: 6px 10px;
+  border-radius: var(--pq-radius-sm);
+  text-align: left;
+  font-size: var(--pq-ui-font-size, 14px);
+  line-height: 1.3;
+  color: var(--pq-text-muted);
+}
+.rx-prefs-nav svg { flex-shrink: 0; }
+.rx-prefs-nav button:hover { background: var(--pq-hover); color: var(--pq-text); }
+.rx-prefs-nav button[aria-current=true] {
+  background: var(--pq-active);
+  color: var(--pq-text);
+  font-weight: 550;
+}
+.rx-prefs-nav button[aria-current=true] svg { color: var(--pq-accent); }
+.rx-prefs-nav button[aria-current=true]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 2px;
+  height: 15px;
+  background: var(--pq-accent);
+}
+.paperquay-settings [data-pref-match] {
+  outline: 2px solid var(--pq-accent-border-strong);
+  outline-offset: 4px;
+  border-radius: var(--pq-radius-sm);
+}
+.paperquay-settings details[data-pref-match] > summary { color: var(--pq-accent); }
+.paperquay-settings [data-pref-row] { user-select: none; }
+.paperquay-settings [data-pref-row]:hover:not(:has(:disabled)) span:first-child { color: var(--pq-accent); }
+.paperquay-settings .pq-input { max-width: 100%; }
+@media (max-width: 767px) {
+  .rx-prefs-nav, .rx-prefs-nav > div {
+    flex-direction: row;
+    flex-shrink: 0;
+    gap: 4px;
+  }
+  .rx-prefs-nav {
+    width: auto;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-color: var(--pq-border-strong, var(--pq-border)) transparent;
+    padding: 6px 8px;
+    border-right: none;
+    border-bottom: 1px solid var(--pq-border);
+    scrollbar-width: thin;
+  }
+  .rx-prefs-nav > div + div { margin-top: 0; }
+  .rx-prefs-nav button { white-space: nowrap; font-size: 13px; }
+  .rx-prefs-nav button[aria-current=true]::before { bottom: 0; height: 2px; left: 12%; width: 76%; }
+}

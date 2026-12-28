@@ -3,7 +3,6 @@ import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import {
   ArrowUp,
   BookOpen,
-  Bot,
   Brain,
   Camera,
   Check,
@@ -37,6 +36,7 @@ import { previousPageAnswer, searchBuddyChats } from './buddyHistory';
 import { BuddyAttachments } from './BuddyAttachments';
 import { BuddyReadingBar, BuddyReferenceLinks, BuddySectionChips, BuddyFragmentPicker, BuddyGuideChip, BuddyAnswerSource, BuddyStarter, BuddyPinAction } from './BuddyReadingBar';
 import { BuddyEvidencePanel } from './BuddyEvidencePanel';
+import { BuddyClaimReview } from './BuddyClaimReview';
 import { inspectBuddyEvidence } from './buddyEvidence';
 import type { BuddyIndex } from './buddyIndex';
 import { formatBuddyAnswerMarkdown } from './buddyMarkdown';
@@ -1022,13 +1022,20 @@ export function ChatWorkspacePanel({
     window.addEventListener('mousedown', handlePointerDown);
     return () => window.removeEventListener('mousedown', handlePointerDown);
   }, [exportMenuOpen]);
+  const [claimReview, setClaimReview] = useState<{ messageId: string; selection?: string }>();
   const [selectionQuotePopover, setSelectionQuotePopover] = useState<{
+    messageId?: string;
     text: string;
     top: number;
     left: number;
     modelLabel?: string;
   } | null>(null);
   const selectionQuotePopoverRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    setClaimReview(undefined);
+    setSelectionQuotePopover(null);
+  }, [selectedSessionId, documentWorkspaceId]);
+  const reviewedMessage = claimReview && messages.find(m => m.id === claimReview.messageId && m.role === 'assistant');
   const chosenSections = buddyControls?.scope === 'sections' ? buddyControls.sections : null;
   useEffect(() => {
     if (!chosenSections?.length) return;
@@ -1217,9 +1224,11 @@ export function ChatWorkspacePanel({
       return;
     }
     const top = Math.max(12, rect.top - 36);
-    const left = Math.max(16, Math.min(window.innerWidth - 110, rect.left + rect.width / 2));
+    const left = Math.max(110, Math.min(window.innerWidth - 110, rect.left + rect.width / 2));
     const modelLabel = replyBody.getAttribute('data-assistant-model-label') || undefined;
-    setSelectionQuotePopover({ text, top, left, modelLabel });
+    const messageId = replyBody.contains(anchorEl) && replyBody.contains(focusEl)
+      ? replyBody.closest<HTMLElement>('[data-qa-message-id]')?.dataset.qaMessageId : undefined;
+    setSelectionQuotePopover({ text, top, left, modelLabel, messageId });
   }, [onAddAttachment]);
   useEffect(() => {
     if (!selectionQuotePopover) {
@@ -1290,13 +1299,6 @@ export function ChatWorkspacePanel({
       disabled: !selectedExcerpt,
     },
   ] as const;
-  const qaModeActions: Array<{
-    key: string;
-    icon: typeof Bot;
-    label: string;
-    onClick: () => void;
-    active: boolean;
-  }> = [];
   const compactComposer = composerWidth > 0 && composerWidth <= CHAT_COMPOSER_COMPACT_WIDTH;
   const ultraCompactComposer =
     composerWidth > 0 && composerWidth <= CHAT_COMPOSER_ULTRA_COMPACT_WIDTH;
@@ -1312,18 +1314,6 @@ export function ChatWorkspacePanel({
     qaReasoningEffort,
     qaReasoningCapability,
   );
-  const reasoningAction = {
-    key: 'reasoning',
-    icon: Bot,
-    label: qaReasoningCapability.mode === 'toggle' ? l('思考模式', 'Thinking mode') : l('思考强度', 'Reasoning effort'),
-    onClick: () => {
-      const order = qaReasoningOptions.map((option) => option.value);
-      if (order.length === 0) return;
-      const currentIndex = order.indexOf(effectiveQaReasoningEffort);
-      onQaReasoningEffortChange(order[(currentIndex + 1) % order.length] ?? 'auto');
-    },
-    active: effectiveQaReasoningEffort !== 'auto',
-  } as const;
   const primaryComposerActions = ultraCompactComposer
     ? []
     : compactComposer
@@ -2099,8 +2089,10 @@ export function ChatWorkspacePanel({
                           </div>
                         ) : null}
 
-                        {checks.length > 0 && (
+                        {buddyControls && rawMessageContent && !renderHtmlPreview &&
+                          !(streamingAssistantMessage && messages[messages.length - 1]?.id === message.id) && (
                           <BuddyEvidencePanel
+                            onReviewClaims={() => setClaimReview({ messageId: message.id })}
                             items={checks}
                             onCopy={() => copyChatText(formatBuddyAnswerMarkdown(
                               buddyControls?.index, rawMessageContent, locale === 'en-US', documentTitle,
@@ -2486,6 +2478,12 @@ export function ChatWorkspacePanel({
           ) : null}
         </div>
 
+        {reviewedMessage && (
+          <BuddyClaimReview key={reviewedMessage.id} index={buddyControls?.index} messageId={reviewedMessage.id}
+            content={cleanQaAssistantOutput(reviewedMessage.content)} selection={claimReview?.selection}
+            onJump={onQaPassagePin ?? onQaPassageDoubleClick} onPage={onJumpToPdfPage} onQuote={onAddAttachment}
+            onClose={() => setClaimReview(undefined)} />
+        )}
         {selectionQuotePopover ? (
           <div
             ref={selectionQuotePopoverRef}
@@ -2493,8 +2491,18 @@ export function ChatWorkspacePanel({
               top: `${selectionQuotePopover.top}px`,
               left: `${selectionQuotePopover.left}px`,
             }}
-            className="pq-popover-in fixed z-[9999] -translate-x-1/2"
+            className="pq-popover-in rx-reply-selection fixed z-[9999] -translate-x-1/2"
           >
+            {buddyControls && selectionQuotePopover.messageId && !streamingAssistantMessage &&
+              <button type="button" data-review-selection aria-haspopup="dialog"
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => {
+                  setClaimReview({ messageId: selectionQuotePopover.messageId!, selection: selectionQuotePopover.text });
+                  setSelectionQuotePopover(null);
+                  window.getSelection()?.removeAllRanges();
+                }}>
+                <Search size={13} />{l('核对这句', 'Review')}
+              </button>}
             <button
               type="button"
               onMouseDown={(event) => event.preventDefault()}
@@ -2504,7 +2512,6 @@ export function ChatWorkspacePanel({
                   modelLabel: selectionQuotePopover.modelLabel,
                 })
               }
-              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--pq-border-strong)] bg-[var(--pq-surface-1)] px-2.5 text-pq-sm font-medium text-[var(--pq-text)] shadow-[var(--pq-shadow-dialog)] transition hover:border-[var(--pq-accent-border)] hover:bg-[var(--pq-accent-soft)] hover:text-[var(--pq-accent)]"
             >
               <Quote className="h-3 w-3 text-[var(--pq-accent)]" strokeWidth={2} />
               {l('引用追问', 'Quote reply')}
@@ -2526,6 +2533,7 @@ export function ChatWorkspacePanel({
             </button>
           )}
           <ReaderBuddyToolsBar
+            questions={buddyControls?.questions}
             documentWorkspaceId={documentWorkspaceId}
             documentTitle={documentTitle}
             libraryPapers={libraryPapers}
@@ -2657,17 +2665,8 @@ export function ChatWorkspacePanel({
                         onClose={() => setCompactActionsOpen(false)}
                         className="pq-card pq-popover-in min-w-[180px] p-2 shadow-[var(--pq-shadow-dialog)]"
                       >
-                        {[
-                          ...secondaryComposerActions,
-                          ...(compactComposer
-                            ? [
-                                ...qaModeActions,
-                                ...(ultraCompactComposer ? [] : [reasoningAction]),
-                              ]
-                            : []),
-                        ].map((action) => {
+                        {secondaryComposerActions.map((action) => {
                           const Icon = action.icon;
-                          const active = 'active' in action ? action.active : false;
 
                           return (
                             <button
@@ -2681,9 +2680,7 @@ export function ChatWorkspacePanel({
                               disabled={'disabled' in action ? action.disabled : false}
                               className={cn(
                                 'flex w-full items-center gap-3 rounded-[var(--pq-radius-md)] px-3 py-2 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-50',
-                                active
-                                  ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
-                                  : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
+                                'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
                               )}
                             >
                               {'key' in action && action.key === 'screenshot' && screenshotLoading ? (
@@ -2700,27 +2697,6 @@ export function ChatWorkspacePanel({
                   </div>
                 ) : null}
 
-                {!compactComposer ? (
-                  qaModeActions.map((action) => {
-                    const Icon = action.icon;
-
-                    return (
-                      <button
-                        key={action.key}
-                        type="button"
-                        onClick={action.onClick}
-                        title={action.label}
-                        aria-label={action.label}
-                        className={cn(
-                          'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-muted)] transition-colors hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
-                          action.active && 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]',
-                        )}
-                      >
-                        <Icon className="h-[13px] w-[13px]" strokeWidth={1.8} />
-                      </button>
-                    );
-                  })
-                ) : null}
               </div>
 
               <div className="pq-composer-models flex min-w-0 items-center gap-0.5">

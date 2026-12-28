@@ -1,7 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
 import type { ImmersiveControls } from './useReaderPanels';
-import { BookA, Highlighter, Maximize2, Minimize2, ScanLine } from 'lucide-react';
+import { BookA, Calculator, Highlighter, MessageCircleQuestion, Maximize2, Minimize2, ScanLine } from 'lucide-react';
 import { usePageCommands } from '../../components/pageCommands';
+import { BuddyCalculationPanel } from './BuddyCalculationPanel';
+import { startComparison, type ComparisonDraft } from './buddyCalculation';
 import { AcronymSheet } from './AcronymSheet';
 import type { PaperAcronym } from './paperAcronyms';
 import { isEditableTarget } from '../pdf/pdfPageDomUtils';
@@ -230,6 +232,8 @@ function ReadingStage(props: ReaderWorkspaceProps & {
   historyHost: HTMLDivElement | null;
 }) {
   const l = useLocaleText();
+  const [calculation, setCalculation] = useState<ComparisonDraft>();
+  useEffect(() => { setCalculation(undefined); }, [props.currentDocument.workspaceId]);
   const [postcard, setPostcard] = useState<PostcardSource>();
   const {
     blocks,
@@ -354,6 +358,19 @@ function ReadingStage(props: ReaderWorkspaceProps & {
       textContent: row.quote, size: row.quote.length,
     });
   };
+  const calculate = () => {
+    setCalculation(startComparison(
+      selectedExcerpt?.text ?? '',
+      selectedExcerpt?.pdfLocation?.pageNumber ?? props.buddyControls.currentPage,
+      calculation,
+    ));
+    if (selectedExcerpt) onClearSelectedExcerpt();
+    window.getSelection()?.removeAllRanges();
+  };
+  usePageCommands(active && !!props.pdfSource, () => [{
+    id: 'calculate-experiment', title: l('验算实验结果', 'Compare results'), Icon: Calculator,
+    keywords: '计算 验算 表格 对比 差值 指标 百分比 提升率 calculate metrics table delta', run: calculate,
+  }]);
   usePageCommands(active && !!props.buddyIndex && !!props.pdfSource, () => [{
     id: 'acronyms', title: l('本文缩写', 'Paper abbreviations'), Icon: BookA,
     keywords: '术语 全称 缩写 词表 溯源 本地 glossary acronym abbreviation terms', run: openAcronyms,
@@ -563,9 +580,23 @@ function ReadingStage(props: ReaderWorkspaceProps & {
         <AcronymSheet index={props.buddyIndex} title={currentDocument.title || currentPdfName}
           onInspect={inspectAcronym} onClose={() => setShowAcronyms(false)} />
       )}
+      {calculation && active && <BuddyCalculationPanel draft={calculation} onChange={setCalculation}
+        onClose={() => setCalculation(undefined)}
+        onAttach={props.onAddAttachment && (text => props.onAddAttachment?.({
+          id: 'calculation-' + crypto.randomUUID(), name: l('本地验算结果', 'Local calculation'),
+          mimeType: 'text/plain', kind: 'file', textContent: text, size: new Blob([text]).size,
+        }))} />}
       <SelectionQuickActions
+        onCalculate={calculate} pickingCell={calculation?.picking}
         onOpenAcronyms={openAcronyms}
         onInspectAcronym={inspectAcronym}
+        onLeaveQuestion={props.buddyControls.questions && selectedExcerpt ? () => {
+          props.buddyControls.questions?.open({
+            page: selectedExcerpt.pdfLocation?.pageNumber ?? props.buddyControls.currentPage,
+            text: selectedExcerpt.text.trim(),
+          });
+          onClearSelectedExcerpt();
+        } : undefined}
         onCreatePostcard={() => {
           if (!selectedExcerpt) return;
           setPostcard({
@@ -632,6 +663,10 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
     { id: 'immersive', title: room ? l('退出沉浸阅读', 'Exit immersive reading') : l('进入沉浸阅读', 'Enter immersive reading'),
       subtitle: 'Alt+I', keywords: '窗边 沉浸 居中 专注 阅读 immersion immersive focus center',
       Icon: room ? Minimize2 : Maximize2, run: room ? room.exit : onEnterImmersive },
+    ...(props.buddyControls.questions ? [{
+      id: 'reading-questions', title: l('本文的问题', 'Reading questions'), Icon: MessageCircleQuestion,
+      keywords: '留个问题 待解问题 线索 阅读问题 questions clues later', run: () => props.buddyControls.questions?.open(),
+    }] : []),
     ...(props.buddyControls.pickHighlights ? [{
       id: 'highlights', title: l('挑选高亮', 'Pick highlights'), Icon: Highlighter,
       keywords: '高亮 摘录 对照 复制 下划线 引文 highlights quotes compare clips underline', run: props.buddyControls.pickHighlights,
@@ -812,7 +847,8 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
           <div ref={setHistoryHost} className="-my-1 shrink-0 empty:hidden" />
           <div className="min-w-0 flex-1 truncate">
             {loading || translating ? statusMessage || l('正在处理中...', 'Processing...') :
-              statusMessage || props.buddyControls.preview?.reading.heading || l('选中文本可翻译、溯源或提问', 'Select text to translate, trace a term or ask Buddy')}
+              [props.buddyControls.viewportHeading, statusMessage].filter(Boolean).join(' · ') ||
+              l('选中文本可翻译、溯源或提问', 'Select text to translate, trace a term or ask Buddy')}
           </div>
           <div className="hidden min-w-0 items-center gap-4 overflow-hidden whitespace-nowrap lg:flex text-[var(--pq-text-faint)]">
             <span>{activeBlockSummary}</span>

@@ -1,5 +1,6 @@
 const path = require('node:path');
 const { app, BrowserWindow, clipboard, ipcMain, nativeTheme, shell } = require('electron');
+const { bindWindowControls, handleWindowControl } = require('./windowControls.cjs');
 const { createBackend } = require('./backend.cjs');
 const { applyAppProxySettings } = require('./backend/networkFetch.cjs');
 const { readJson } = require('./backend/utils.cjs');
@@ -69,6 +70,8 @@ function createWindow() {
       webSecurity: true,
     },
   });
+
+  bindWindowControls(mainWindow);
 
   const showMainWindow = () => {
     if (mainWindow.isDestroyed() || mainWindow.isVisible()) {
@@ -162,23 +165,7 @@ ipcMain.handle('paperquay:window-control', (event, action) => {
     return;
   }
 
-  if (action === 'minimize') {
-    targetWindow.minimize();
-    return;
-  }
-
-  if (action === 'toggleMaximize') {
-    if (targetWindow.isMaximized()) {
-      targetWindow.unmaximize();
-    } else {
-      targetWindow.maximize();
-    }
-    return;
-  }
-
-  if (action === 'close') {
-    targetWindow.close();
-  }
+  return handleWindowControl(targetWindow, action);
 });
 
 app.whenReady().then(async () => {

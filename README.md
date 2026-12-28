@@ -16,7 +16,7 @@
 
 Suppose a paper claims that a position prior improves retrieval. You want to see how much it helps.
 
-1. **Open the paper.** Drop a PDF into the library and double-click it. To set up Buddy, open **Settings → AI Models**, add a preset and assign it to **QA** under **Role Bindings**. Use an OpenAI-compatible endpoint or a local installation of Codex or agy that you’ve already signed in to.
+1. **Open the paper.** Drop a PDF into the library and double-click it. To set up Buddy, open **Settings → Models & connections**, add a preset and assign it to **Reader Q&A** under **Role Bindings**. Use an OpenAI-compatible endpoint or a local installation of Codex or agy that you’ve already signed in to.
 2. **Ask a question you can check.** In **Auto**, type “In Table 2, where does the position prior help most?” Look for the table and page number above the draft. Click the token estimate to preview the excerpts.
 3. **Check the numbers.** In the example, News gains 12.0 percentage points and Articles gains 11.9. The difference is just 0.1 points. Open **Check sources**, inspect the table, then ask “Did the authors report confidence intervals?” Use `Alt+←` to return to your place.
 4. **Keep your conclusion.** Save the answer to a note or copy it with the supporting quotes and page numbers. A text match can locate a claim. It takes a closer look at the experiment to decide whether the claim holds.
@@ -27,6 +27,9 @@ Suppose a paper claims that a position prior improves retrieval. You want to see
 | --- | --- |
 | A paragraph needs explaining | Choose **Passage** and check the excerpt as you scroll. Pin it to keep asking about it while you look elsewhere. |
 | A figure is several pages away | Hover over a recognized reference to preview it. Click to jump. Mention “Figure 1 and Table 2” in a question to bring in the associated text. |
+| You want to keep reading before asking | Select a line and choose **Ask later**. Buddy can flag a possible clue when a figure number or a distinctive term comes up again. Compare both quotes or mark the question solved. |
+| A claim needs checking | Select a sentence in the reply and choose **Review**. Compare the cited page, numbers and conditions with the original. |
+| Two percentages seem hard to compare | Select a number and click **Compare**. After you confirm the metric, unit and direction, ReadEx shows both the absolute and relative change. Going from 69% to 81% adds 12 percentage points, or about 17.39% relative to the baseline. |
 | You need a curve or a formula in the original layout | Hold `Alt` and drag over the relevant area. Check the crop and use an image-capable model. The scope defaults to **Attachments** for a capture. |
 | You want to check the method against an ablation | Open the outline with `Ctrl+Shift+O` and pick the two sections. You can reuse that pair from the answer. |
 | You remember an experiment but forgot the title | In the library, press `/` once, type `hey` and press Enter. Type a clue in the search window for local matches. Press Enter again to ask Buddy to narrow the list. |
@@ -78,13 +81,20 @@ Import PDFs or Zotero records, or add a paper by DOI, arXiv ID or ACL Anthology 
 
 | Action | Data and usage |
 | --- | --- |
-| Reading, selecting passages, previewing references, checking quotes, ordinary notes and matching rankings | Runs locally without model calls. |
+| Previewing references, saving questions, looking for clues, checking sentences, comparing numbers, writing ordinary notes and matching rankings | Runs locally. Automatic translation and overviews follow their own settings. |
+| **Ask about both** | Preview locally. **Send to Buddy** shares the question and the two quotes. It leaves out the full paper, chat history, images and unsent draft. |
 | Sending a question, regenerating, generating an overview, refining annotations with AI, asking a natural-language question in `hey` or testing a connection | Uses the configured service. Requests can include the question, excerpts, recent conversation or attachments. Full-text mode provides the entire extractable text for that turn. |
 | Displaying a venue with an ambiguous name | ReadEx can send its DOI to Crossref and, if enabled, OpenAlex. Title and author checks run locally. The result is cached on this device. |
 | Looking up metadata, citation counts or translations | The relevant service may receive titles, DOIs or text for translation. Metadata lookup uses public catalogs. Automatic title translation on import can use model credits if configured to use AI. |
-| Cloud sync | Optional. Syncs library records, notes, graph data and PDFs to your own private GitHub repository according to your settings. |
+| Cloud sync | Optional. Syncs library records, notes, graph data and PDFs to your GitHub repository according to your settings. Use a private repository for personal work. Uploads to public repositories require explicit confirmation. |
 
-Edit Buddy’s prompts and local chat warm-up under **Settings → Overview & QA**. Warm-up starts the client without submitting a question or paper. A local CLI can still use a remote model and consume quota. Token estimates exclude some provider overhead, images and output. [Codex and agy timing notes (中文)](./docs/cli-latency.zh-CN.md)
+Edit prompts in **Settings → Buddy & overviews**. Find local chat warm-up under **Models & connections**. Warm-up starts the client without submitting a question or paper. A local CLI can still use a remote model and consume quota. Token estimates exclude some provider overhead, images and output. [Codex and agy timing notes (中文)](./docs/cli-latency.zh-CN.md)
+
+## Settings and batch tools
+
+- Search Settings for “custom columns”, “Codex”, “prompts” or “backup”. Use the arrow keys to choose a result and Enter to focus the control. Esc clears the search, then closes Settings.
+- In the library, open **Batch tools** and choose the selected papers, filtered results or entire library. Check the model, skipped items and estimated usage before generating missing overviews. Enable automatic overviews and title translation separately on each device. Reader tabs share one queue. Turning off automatic overviews stops unsent requests.
+- Open **Sync & backup** to pause automatic sync or compare conflicting paper remarks. Merge drafts stay on this device. Standalone rich-text notes use the latest edit time, so sync both ways before editing on a different device. After downloading an update, choose when to install it under **Network & updates**.
 
 ## Install or build
 

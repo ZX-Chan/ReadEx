@@ -5,23 +5,36 @@ interface NoteDraft {
 
 // One queue per library. Switching papers or moving the inspector into a
 // drawer must neither discard a draft nor let an old write erase a new one.
-export function createQuickNotes(save: (id: string, value: string) => Promise<void>) {
+export function createQuickNotes(save: (id: string, value: string, expected: string | undefined) => Promise<void>) {
   const drafts = new Map<string, NoteDraft>();
+  const expected = new Map<string, string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  const writing = new Set<string>();
+  const writing = new Map<string, Promise<void>>();
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach(listener => listener());
 
   async function flush(id: string) {
     clearTimeout(timers.get(id));
     timers.delete(id);
-    if (writing.has(id)) return;
+    const current = writing.get(id);
+    if (current) return current;
     const draft = drafts.get(id);
     if (!draft) return;
-    writing.add(id);
+    const task = write(id, draft);
+    writing.set(id, task);
+    return task;
+  }
+
+  async function write(id: string, draft: NoteDraft) {
     try {
-      await save(id, draft.value);
-      if (drafts.get(id) === draft) drafts.delete(id);
+      await Promise.resolve().then(() => save(id, draft.value, expected.get(id)));
+      if (drafts.get(id) === draft) {
+        drafts.delete(id);
+        expected.delete(id);
+      } else if (expected.has(id)) {
+        // A newer draft was typed while this write was in flight.
+        expected.set(id, draft.value.trim());
+      }
     } catch {
       if (drafts.get(id) === draft) drafts.set(id, { ...draft, failed: true });
     } finally {
@@ -39,11 +52,19 @@ export function createQuickNotes(save: (id: string, value: string) => Promise<vo
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    edit(id: string, value: string) {
+    edit(id: string, value: string, visibleText?: string) {
+      if (!drafts.has(id) && visibleText !== undefined) expected.set(id, visibleText);
       clearTimeout(timers.get(id));
       drafts.set(id, { value, failed: false });
       timers.set(id, setTimeout(() => void flush(id), 650));
       notify();
+    },
+    async flushAll() {
+      const ids = [...drafts.keys()];
+      await Promise.all(ids.map(async id => {
+        while (drafts.has(id) && !drafts.get(id)?.failed) await flush(id);
+      }));
+      return drafts.size === 0;
     },
     flush(id: string) {
       if (timers.has(id)) void flush(id);

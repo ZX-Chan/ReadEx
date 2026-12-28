@@ -44,7 +44,7 @@ function PersonalDesk({ current }: { current: Scene }) {
   const { scene, nightScene, nickname } = appearance;
   const enabled = !!nightScene;
   return (
-    <details className="rx-desk-options">
+    <details id="pref-daynight" className="rx-desk-options">
       <summary>
         <SunMoon size={15} />
         {l('昼夜搭配与问候', 'Scene pairs and greeting')}

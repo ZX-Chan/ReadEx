@@ -17,7 +17,7 @@ if (!process.versions.electron) {
     const env = { ...process.env, READEX_SMOKE_PROFILE: profile };
     delete env.ELECTRON_RUN_AS_NODE;
     const run = spawnSync(require('electron'), [__filename], {
-      stdio: 'inherit', env, windowsHide: true, timeout: 90000,
+      stdio: 'inherit', env, windowsHide: true, timeout: 120000,
     });
     if (run.error) throw run.error;
     process.exitCode = run.status ?? 1;
@@ -105,7 +105,14 @@ if (!process.versions.electron) {
     let failSearchOnce = true;
     let binaryReads = 0;
     const textIndexes = [];
+    const services = require('./readerSettings.smoke.cjs')();
+    let overviewQueue;
     ipcMain.handle('paperquay:invoke', (event, command, args) => {
+      if (/^(github_sync_|app_update_)/.test(command)) return services.invoke(command, args);
+      if (overviewQueue && command === 'summarize_document_openai_compatible') return overviewQueue.generate(args.options);
+      if (overviewQueue && command === 'library_update_paper' && args.request.aiSummary) {
+        overviewQueue.writes.push(args.request.paperId);
+      }
       if (command === 'select_pdf_file') return upload;
       if (command === 'read_binary_file_base64' && args.path === file) binaryReads++;
       if (command === 'library_index_paper_text' && args.paperId === result.paper.id) textIndexes.push(args.text);
@@ -146,6 +153,11 @@ if (!process.versions.electron) {
           kind, requestId: args.requestId, ...extra,
         });
         setTimeout(() => {
+          if (requests.length === 4) {
+            send('delta', { text: '召回率一定降至 94%。[[p.4|Removing the position prior decreases recall]] 还考虑了词汇。[[p.3|The score combines lexical relevance]] 这是推测。' });
+            send('done');
+            return;
+          }
           send('delta', { text: focused
             ? '错页。[[p.3|The score combines lexical relevance]]\n\n缺失。[[p.1|The recall is exactly 94 percent]]\n\n召回率降低。'
             : '召回率降低。' });
@@ -169,6 +181,13 @@ if (!process.versions.electron) {
       },
     });
     window.webContents.setAudioMuted(true);
+    if (process.platform === 'win32') {
+      const { bindWindowControls, handleWindowControl } = require('../electron/windowControls.cjs');
+      bindWindowControls(window);
+      ipcMain.handle('paperquay:window-control', (_event, action) => handleWindowControl(window, action));
+    } else {
+      ipcMain.handle('paperquay:window-control', () => 'normal');
+    }
     await window.loadFile(dist);
     const themeScript = await window.webContents.executeJavaScript(`(() => {
       const mark = performance.getEntriesByName('readex-theme-ready', 'mark')[0];
@@ -182,6 +201,7 @@ if (!process.versions.electron) {
       if (!frame) frame = window.webContents.capturePage().catch(() => {}).finally(() => { frame = undefined; });
     }, 180);
     try {
+      await exerciseChrome(window);
       await exerciseLibrary(window.webContents);
       assert.equal(venueChecks, 1);
       const original = (await backend.invoke('library_list_papers',{request:{}})).find(p => p.title === 'Conference sample A');
@@ -219,13 +239,14 @@ if (!process.versions.electron) {
       assert.doesNotMatch(preview, /# Page [13]\b/);
       assert.ok(displacement < 4, 'Reading position changed by ' + displacement + 'px');
       const room = require('./readingRoom.smoke.cjs');
+      const interactions = require('./readerInteractions.smoke.cjs');
       const { dialog } = require('electron');
       const target = path.join(profile, 'study.marked.pdf');
       const originalBytes = fs.readFileSync(file);
       const choosePath = dialog.showSaveDialog;
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
       try {
-        await window.webContents.executeJavaScript('(' + room.toString() + ')()', true);
+        await window.webContents.executeJavaScript('(' + room.toString() + ')(' + interactions.toString() + ')', true);
       } finally {
         dialog.showSaveDialog = choosePath;
       }
@@ -235,7 +256,16 @@ if (!process.versions.electron) {
         .map(ref => copy.context.lookup(ref).get(PDFName.of('Subtype')).toString())
         .filter(type => type === '/Highlight' || type === '/Underline') ?? []), [[], ['/Highlight'], [], ['/Underline']]);
       assert.deepEqual(fs.readFileSync(file), originalBytes);
-      assert.equal(requests.length, 3, 'Themes, ruler, cards and reopening papers must never send a model request');
+      assert.equal(requests.length, 4, 'Only the explicit pair send should invoke Buddy in the reading room');
+      const pair = requests[3];
+      assert.equal(pair.documentText, '');
+      assert.equal(pair.title, '');
+      assert.equal(pair.messages.length, 1);
+      assert.doesNotMatch(JSON.stringify(pair.messages), /Private unsent draft|Removing the position prior/);
+      assert.deepEqual(pair.messages[0].attachments.map(a => [a.kind, a.pdfLocation.pageNumber, !!a.dataUrl]),
+        [['quote', 1, false], ['quote', 3, false]]);
+      assert.match(pair.messages[0].attachments[1].textContent, /Trends across/);
+      console.log('PASS: local question, isolated pair, preserved draft and attachments, sentence checks, calculation and batch preview.');
       assert.deepEqual(unexpected, []);
       const [linked] = await backend.invoke('library_list_papers', { request: { paperIds: ['needs-file'] } });
       assert.equal(linked.attachments.length, 1);
@@ -243,6 +273,17 @@ if (!process.versions.electron) {
       assert.equal(linked.userNote, 'Existing notes');
       assert.notEqual(linked.attachments[0].storedPath, upload);
       assert.deepEqual(fs.readFileSync(linked.attachments[0].storedPath), fs.readFileSync(upload));
+      await services.exercise(window.webContents);
+      // A capture still pending when the renderer reloads can be orphaned by Chromium.
+      clearInterval(redraw);
+      await frame;
+      largeLibrary = false;
+      overviewQueue = require('./overviewQueue.smoke.cjs')();
+      await overviewQueue.exercise(window, dist);
+      console.log('PASS: shared overview queue, stop scheduling on disable, no extra call or write on reload.');
+      assert.equal(requests.length, 4);
+      assert.deepEqual(unexpected, []);
+      console.log('PASS: settings search, keyboard focus, sync draft recovery, stable refresh and explicit update install.');
       console.log('PASS: scenes, immersive reading, width, draft, layered Escape, window, clock, shelf, queue undo, DOI handoff, reminder, recall cards, ruler, original-page return, abbreviation lookup, multi-page highlights, PDF copy, local PNG preview, closed-tab recovery and paging across 1,205 papers.');
       console.log('PASS: / + hey, local DOI, retry, mentions, PDF preview and attachment, separate FSE filters, ACL long/short grades and evidence, selective metadata save, local lookup, reference preview and crop, offline PDF, three matching previews, delayed usage, exact quotes, return, note append + anchors, outline, comparison, bookmarks and one-passage mode.');
     } finally {
@@ -256,10 +297,12 @@ if (!process.versions.electron) {
     // Let the renderer finish its unload handlers and drain IPC before closing
     // the backend. Abrupt app.exit() can race queued Windows I/O completions.
     if (window && !window.isDestroyed()) {
+      console.log('Closing the isolated reader window.');
       await window.loadURL('about:blank').catch(() => {});
       window.destroy();
     }
     backend?.close();
+    console.log('Closed the isolated window and library.');
     if (process.exitCode) app.exit(process.exitCode);
     else app.quit();
   });
@@ -279,6 +322,126 @@ async function printSample(BrowserWindow, file, doi) {
   await maker.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   fs.writeFileSync(file, await maker.webContents.printToPDF({ preferCSSPageSize: true }));
   maker.destroy();
+}
+
+async function exerciseChrome(win) {
+  const contents = win.webContents;
+  const run = fn => contents.executeJavaScript('(' + fn.toString() + ')()', true);
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  for (let i = 0; i < 120 && !await run(() => document.querySelector('[data-paper-row-id]') !== null); i++) await wait(80);
+  await wait(320);
+  const edges = () => run(() => {
+    const list = document.querySelector('[data-tour="paper-list"]').getBoundingClientRect();
+    const [sidebar, details] = [...document.querySelectorAll('.pq-library-workspace [role=separator][aria-orientation=vertical]')];
+    return [sidebar, details].map((handle, index) => {
+      const r = handle.getBoundingClientRect();
+      const edge = index ? document.querySelector('[data-tour="ai-summary"]').getBoundingClientRect().left : list.left;
+      const line = handle.firstElementChild.getBoundingClientRect();
+      return {
+        offset: r.x + r.width / 2 - edge, rule: line.x + line.width / 2 - edge,
+        hit: handle.contains(document.elementFromPoint(edge, r.y + r.height / 2)),
+      };
+    });
+  });
+  for (const item of await edges()) {
+    assert.ok(Math.abs(item.offset) <= 1 && Math.abs(item.rule) <= 1 && item.hit, 'Divider and drag target must overlap panel edge, offset ' + item.offset);
+  }
+  const start = await run(() => {
+    const el = document.querySelector('[aria-label="拖动调整检查器宽度"]');
+    const initial = el.getBoundingClientRect().left;
+    el.dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowLeft', bubbles:true, cancelable:true }));
+    return initial;
+  });
+  await wait(350);
+  assert.ok(await run(() => document.querySelector('[aria-label="拖动调整检查器宽度"]').getBoundingClientRect().left) < start);
+  for (const item of await edges()) assert.ok(Math.abs(item.offset) <= 1 && Math.abs(item.rule) <= 1 && item.hit);
+  await run(() => document.querySelector('[aria-label="拖动调整检查器宽度"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await wait(350);
+  const handlePosition = () => run(() => {
+    const rect = document.querySelector('[aria-label="拖动调整检查器宽度"]').getBoundingClientRect();
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+  });
+  const position = await handlePosition();
+  contents.sendInputEvent({ type: 'mouseDown', ...position, button: 'left', clickCount: 1 });
+  await wait(90);
+  const target = { x: position.x - 28, y: position.y };
+  contents.sendInputEvent({ type: 'mouseMove', ...target, modifiers: ['leftButtonDown'] });
+  await wait(160);
+  contents.sendInputEvent({ type: 'mouseUp', ...target, button: 'left', clickCount: 1 });
+  await wait(350);
+  assert.ok(Math.abs((await handlePosition()).x - target.x) <= 1, 'The inspector edge follows the pointer');
+  for (const item of await edges()) assert.ok(Math.abs(item.offset) <= 1 && Math.abs(item.rule) <= 1 && item.hit);
+  await run(() => document.querySelector('[aria-label="拖动调整检查器宽度"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  if (process.platform === 'darwin') return;
+  const button = () => run(() => {
+    const buttons = [...document.querySelectorAll('.pq-window-actions button')];
+    const el = buttons[1];
+    const widths = buttons.map(b => b.getBoundingClientRect().width);
+    const glyphs = buttons.map(b => {
+      const svg = b.querySelector('svg');
+      return svg.getBBox().width * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+    });
+    return { title: el.title, icon: el.querySelector('svg').innerHTML, widths, glyphs };
+  });
+  const normal = await button();
+  assert.equal(normal.title, '最大化');
+  const checkSquare = ({ widths, glyphs }) => {
+    assert.deepEqual(widths, [36, 36, 36]);
+    // A closed box should not extend beyond the horizontal stroke of the minus.
+    assert.ok(glyphs[1] <= glyphs[0] + 0.5 && glyphs[1] >= glyphs[2], 'Window glyphs: ' + glyphs);
+  };
+  checkSquare(normal);
+  if (process.platform === 'win32') {
+    // Windows sends enter-full-screen before isFullScreen() changes. Exercise
+    // the real native window without allowing it to take focus or user input.
+    win.setFocusable(false);
+    win.setSkipTaskbar(true);
+    win.setOpacity(0);
+    win.setIgnoreMouseEvents(true);
+    try {
+      assert.equal(win.getOpacity(), 0);
+      const click = () => run(() => document.querySelector('.pq-window-actions button:nth-child(2)').click());
+      const f11 = () => {
+        for (const type of ['keyDown', 'keyUp']) contents.sendInputEvent({ type, keyCode: 'F11' });
+      };
+      const expectMode = async (mode, label) => {
+        const deadline = Date.now() + 3500;
+        for (;;) {
+          await wait(80);
+          const state = win.isFullScreen() ? 'fullscreen' : win.isMaximized() ? 'maximized' : 'normal';
+          const ui = await button();
+          if (state === mode && ui.title === label) return ui.icon;
+          if (Date.now() >= deadline) throw Error('Expected ' + mode + ', got ' + state + ' / ' + ui.title);
+        }
+      };
+      await click();
+      const maximized = await expectMode('maximized', '还原');
+      checkSquare(await button());
+      win.setFullScreen(true);
+      const full = await expectMode('fullscreen', '退出全屏');
+      assert.equal(new Set([normal.icon, maximized, full]).size, 3);
+      await click();
+      assert.equal(await expectMode('maximized', '还原'), maximized);
+      await click();
+      await expectMode('normal', '最大化');
+      f11();
+      assert.equal(await expectMode('fullscreen', '退出全屏'), full);
+      f11();
+      assert.equal(await expectMode('normal', '最大化'), normal.icon);
+    } finally {
+      win.hide();
+      win.setIgnoreMouseEvents(false);
+      win.setFocusable(true);
+    }
+    return;
+  }
+  for (const mode of ['maximized', 'fullscreen', 'normal']) {
+    contents.send('paperquay:event', 'readex:window-mode', mode);
+    await wait(120);
+    const after = await button();
+    assert.equal(after.title, { normal: '最大化', maximized: '还原', fullscreen: '退出全屏' }[mode]);
+    assert.equal(after.icon === normal.icon, mode === 'normal');
+  }
 }
 
 // A real keypress includes a printable char event. Only the shortcut should
@@ -444,6 +607,21 @@ async function exerciseReader() {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, text);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   };
+  fill('图 1 有什么发现？');
+  await until(() => el('[data-pin-reference=figure]'), 'separate reference pin');
+  if (!el('.rx-reader-status').innerText.includes('Method') && !el('.rx-reader-status').innerText.includes('Context')) {
+    throw Error('A draft moved the reader’s current section');
+  }
+  if (!el('.pq-reading-pin').title.includes('2')) throw Error('Pin targets a figure instead of the visible page');
+  await click('.pq-reading-pin');
+  fill('');
+  await until(() => el('.pq-scope-page').innerText.includes('2'), 'pin original reading page');
+  await click('.pq-reading-pin');
+  fill('图 1 有什么发现？');
+  await click('[data-pin-reference=figure]');
+  fill('');
+  await until(() => el('.pq-scope-page').innerText.includes('3'), 'pin figure separately');
+  await click('.pq-reading-pin');
   fill('图 1 有什么发现？');
   await click('[data-buddy-reference=figure]');
   await until(() => el('.pq-ref-dialog canvas'), 'preview from a Chinese question');

@@ -2,6 +2,7 @@ import clsx from 'clsx';
 import { usePageCommands } from '../../../components/pageCommands';
 import { ReadingBanner } from '../../appearance/ReadingBanner';
 import { EnqueueSelection } from '../../desk/ReadingDeskPanel';
+import { LibraryBatchTools, type LibraryBatchControls } from './LibraryBatchTools';
 import { LibraryEmpty } from './LibraryEmpty';
 import { PaperCover, PaperLayout, PaperPager } from './PaperCover';
 import { PAGE_SIZE, paperPage, selectPaperPage } from '../paperShelf';
@@ -107,6 +108,7 @@ export type TitleDisplayMode = 'original' | 'bilingual';
 
 interface LiteraturePaperListProps {
   libraryStorageDir?: string;
+  batch?: LibraryBatchControls;
   reviewPaperIds?: ReadonlySet<string>;
   onFilteredSelection: (id: string | null) => void;
   locate: LiteraturePaper | null;
@@ -204,6 +206,7 @@ const SORT_OPTIONS: SortOption[] = [
 
 export default function LiteraturePaperList({
   libraryStorageDir,
+  batch,
   collectionName,
   scope,
   onShowLibrary,
@@ -1815,6 +1818,12 @@ export default function LiteraturePaperList({
                 </FloatingMenuSurface>
               ) : null}
             </div>
+
+            {batch && (
+              <LibraryBatchTools controls={batch} storageDir={libraryStorageDir}
+                filtered={visiblePapers} selected={selectedPaperIds}
+                disabled={loading || working || resolvingVenues || searchPending || Boolean(error)} />
+            )}
 
             <button
               type="button"

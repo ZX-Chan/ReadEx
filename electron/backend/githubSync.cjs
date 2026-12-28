@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { reconcileRemarks } = require('./syncConflicts.cjs');
 const { runWithConcurrency } = require('./githubSyncClient.cjs');
 const {
   loadLocalTombstones,
@@ -33,6 +34,8 @@ const RELATION_STORE_FILE = 'paperquay-knowledge-graph-relations.json';
 const SENSITIVE_KEY_PATTERN = /(api[_-]?key|token|password|secret|authorization|cookie|private[_-]?key)/i;
 
 // Explicit allowlist of safe, portable ReaderSettings keys (never includes API keys, tokens, proxy, or local paths).
+// Automatic requests and translation providers are explicitly chosen on each
+// device. Filter on both upload and merge, including payloads from older versions.
 const SYNCABLE_READER_SETTINGS_KEYS = [
   'uiLanguage',
   'uiStyle',
@@ -48,7 +51,6 @@ const SYNCABLE_READER_SETTINGS_KEYS = [
   'libraryAllowHorizontalScroll',
   'autoLoadSiblingJson',
   'autoMineruParse',
-  'autoGenerateSummary',
   'localRagEnabled',
   'localRagTopK',
   'ragSourceMode',
@@ -58,8 +60,6 @@ const SYNCABLE_READER_SETTINGS_KEYS = [
   'enableSelectionTranslation',
   'highlightSelectionTranslation',
   'enablePdfParagraphTranslationPopover',
-  'autoTranslateSelection',
-  'autoTranslateImportedTitles',
   'smoothScroll',
   'compactReading',
   'showBlockMeta',
@@ -76,8 +76,6 @@ const SYNCABLE_READER_SETTINGS_KEYS = [
   'summarySourceMode',
   'summaryOutputLanguage',
   'qaSourceMode',
-  'translationProvider',
-  'selectionTranslationProvider',
   'translationSourceLanguage',
   'translationTargetLanguage',
   'translationDisplayMode',
@@ -229,6 +227,32 @@ function toPortablePaper(paper) {
       ? paper.attachments.map(toPortableAttachment)
       : [],
   };
+}
+
+// A parseable partial record must never be interpreted as an intentional edit.
+// Keep this in step with toPortablePaper and the note-store sync rows.
+function validEntity(row) {
+  return typeof row?.id === 'string' && row.id.trim() !== '' && typeof row.title === 'string' &&
+    Number.isFinite(row.updatedAt) && row.updatedAt >= 0;
+}
+
+function validPaper(row) {
+  return validEntity(row) && (row.userNote === null || typeof row.userNote === 'string') &&
+    Array.isArray(row.attachments) && row.attachments.every(a => typeof a?.id === 'string' && a.id !== '') &&
+    ['authors', 'tags', 'categoryIds', 'keywords'].every(key => Array.isArray(row[key]));
+}
+
+function validNote(row) {
+  return validEntity(row) && typeof row.content === 'string' &&
+    (row.deletedAt == null || Number.isFinite(row.deletedAt));
+}
+
+function validTombstones(row) {
+  return ['papers', 'categories', 'graphRelations'].every(key => {
+    const bucket = row?.[key];
+    return bucket && typeof bucket === 'object' && !Array.isArray(bucket) &&
+      Object.entries(bucket).every(([id, at]) => id.trim() && Number.isFinite(at) && at > 0);
+  });
 }
 
 function mergeCategories(localCategories = [], remoteCategories = [], categoryTombstones = {}) {
@@ -408,6 +432,10 @@ function mergePapers(localPapers = [], remotePapers = [], paperTombstones = {}) 
     updatedLocalCount,
     deletedLocalCount,
   };
+}
+
+function syncNotes(noteStore) {
+  return noteStore.listNotesForSync?.() ?? noteStore.listNotes({ includeDeleted: true, limit: 5000 });
 }
 
 function mergeNotes(localNotes = [], remoteNotes = []) {
@@ -623,10 +651,42 @@ function buildSyncedPdfTargetPath(storageDir, paper, attachment) {
   return path.join(syncedRoot, finalName);
 }
 
+// Hash scans and PDF transfers can take minutes. Patch only the attachment
+// fields that changed on disk, never save the library captured before I/O.
+const fileFields = ['storedPath', 'relativePath', 'fileSize', 'contentHash', 'missing'];
+
+function attachmentSnapshot(papers) {
+  const result = new Map();
+  for (const paper of papers) {
+    for (const att of paper.attachments ?? []) {
+      result.set(att.id, { ...att, paperId: paper.id });
+    }
+  }
+  return result;
+}
+
+function applyAttachmentChanges(fresh, prior, scanned) {
+  const changes = attachmentSnapshot(scanned);
+  let changed = false;
+  for (const paper of fresh.papers) {
+    for (const att of paper.attachments ?? []) {
+      const before = prior.get(att.id);
+      const after = changes.get(att.id);
+      if (!before || !after || before.paperId !== paper.id || after.paperId !== paper.id) continue;
+      if (before.originalPath !== att.originalPath || fileFields.some(key => before[key] !== att[key])) continue;
+      if (!fileFields.some(key => after[key] !== before[key])) continue;
+      for (const key of fileFields) att[key] = after[key];
+      prior.set(att.id, after);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 function isNonFastForwardConflict(error) {
   return Boolean(
     error &&
-    Number(error.status) === 422 &&
+    [409, 422].includes(Number(error.status)) &&
     /fast[- ]?forward|reference.*cannot be updated|not a fast forward/i.test(String(error.message || '')),
   );
 }
@@ -667,7 +727,7 @@ async function runGithubSync(context, client, options = {}) {
 
 async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emit }) {
 
-  const library = store.load();
+  let library = store.load();
   const syncConfig = library.githubSync || {};
   const includePdfs = syncConfig.includePdfs !== false;
   const includeDerived = syncConfig.includeDerived !== false;
@@ -676,24 +736,30 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
   let localReaderConfig = appPaths?.configPath ? readJson(appPaths.configPath, null) : null;
 
   emit('prepare', '正在扫描本地文献、笔记与附件校验和…');
+  const beforeScan = attachmentSnapshot(library.papers);
   const localHashesUpdated = await ensureLocalAttachmentHashes(library, storageDir);
-  if (localHashesUpdated && mode === 'push') {
-    await store.save(library);
-  }
-  const localNotes = noteStore.listNotes({ includeDeleted: true, limit: 5000 });
-  const localNoteFolders = typeof noteStore.listFolders === 'function'
+  const warnings = [];
+  const blocked = new Set();
+  let localNotes = syncNotes(noteStore);
+  let localNoteFolders = typeof noteStore.listFolders === 'function'
     ? noteStore.listFolders({ includeDeleted: true })
     : [];
-  const localGraphRelations = loadLocalGraphRelations(appPaths);
-  const localTombstones = loadLocalTombstones(appPaths);
+  let localGraphRelations = loadLocalGraphRelations(appPaths);
+  let localTombstones = loadLocalTombstones(appPaths);
 
   emit('fetch-tree', '正在读取 GitHub 远程仓库索引…');
-  const head = await client.getBranchHead();
+  let head = await client.getBranchHead();
+  if (!head && mode !== 'pull' && client.ensureInitializedBranch) {
+    // Another device may have initialized this branch first. Include its tree in the merge.
+    head = await client.ensureInitializedBranch();
+  }
   const remoteTree = head?.treeSha ? await client.getTreeMap(head.treeSha) : new Map();
 
   let remoteCategories = [];
   let remoteNoteFolders = [];
   const remotePapers = [];
+  const remoteRemarks = new Map();
+  const paperPath = id => PAPERS_PREFIX + sanitizeEntitySegment(id) + '.json';
   const remoteNotes = [];
   let remoteGraphRelations = [];
   let remoteTombstones = null;
@@ -712,7 +778,9 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
     }
     for (const paper of library.papers) {
       const pPath = `${PAPERS_PREFIX}${sanitizeEntitySegment(paper.id)}.json`;
-      localShaByPath.set(pPath, gitBlobSha(stableJson(toPortablePaper(paper))));
+      const sha = gitBlobSha(stableJson(toPortablePaper(paper)));
+      localShaByPath.set(pPath, sha);
+      if (remoteTree.get(pPath)?.sha === sha) remoteRemarks.set(paper.id, paper);
     }
     for (const note of localNotes) {
       const nPath = `${NOTES_PREFIX}${sanitizeEntitySegment(note.id)}.json`;
@@ -778,17 +846,23 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
             remoteNoteFolders = parsed;
           } else if (item.kind === 'graph' && Array.isArray(parsed)) {
             remoteGraphRelations = parsed;
-          } else if (item.kind === 'tombstones' && parsed && typeof parsed === 'object') {
+          } else if (item.kind === 'tombstones' && validTombstones(parsed)) {
             remoteTombstones = normalizeTombstones(parsed);
           } else if (item.kind === 'settings' && parsed && typeof parsed === 'object') {
             remoteSettingsPayload = parsed;
-          } else if (item.kind === 'paper' && parsed?.id) {
+          } else if (item.kind === 'paper' && validPaper(parsed) &&
+            item.entry.path === PAPERS_PREFIX + sanitizeEntitySegment(parsed.id) + '.json') {
             remotePapers.push(parsed);
-          } else if (item.kind === 'note' && parsed?.id) {
+            remoteRemarks.set(parsed.id, parsed);
+          } else if (item.kind === 'note' && validNote(parsed) &&
+            item.entry.path === NOTES_PREFIX + sanitizeEntitySegment(parsed.id) + '.json') {
             remoteNotes.push(parsed);
+          } else {
+            throw new Error('记录格式与路径不一致');
           }
         } catch {
-          // Ignore corrupted remote JSON files without aborting sync
+          blocked.add(item.entry.path);
+          warnings.push(`读取失败，保留远端记录并等待重试：${item.entry.path}`);
         } finally {
           fetched += 1;
           if (fetched === 1 || fetched === totalFetch || fetched % 5 === 0) {
@@ -800,6 +874,24 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
   }
 
   emit('merge', '正在合并多端文献、笔记与图谱关系…');
+  if (blocked.has(TOMBSTONES_PATH)) {
+    throw new Error('无法读取远端删除记录，已暂停本次合并。请稍后重试。');
+  }
+
+  // Re-read every local source after the last await, immediately before applying
+  // this merge. An import, edit, or deletion during the network read must win
+  // over the original scan. The store writes its SQLite transaction synchronously.
+  const scanned = library;
+  library = store.load();
+  if (localHashesUpdated && applyAttachmentChanges(library, beforeScan, scanned.papers) && mode === 'push') {
+    await store.save(library);
+  }
+  localNotes = syncNotes(noteStore);
+  localNoteFolders = noteStore.listFolders?.({ includeDeleted: true }) ?? [];
+  localGraphRelations = loadLocalGraphRelations(appPaths);
+  localTombstones = loadLocalTombstones(appPaths);
+  localReaderConfig = appPaths?.configPath ? readJson(appPaths.configPath, null) : null;
+
   const mergedTombstones = mode === 'push'
     ? localTombstones
     : mergeTombstones(localTombstones, remoteTombstones);
@@ -809,6 +901,9 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
   const paperMerge = mode === 'push'
     ? { papers: library.papers, pulledCount: 0, updatedLocalCount: 0, deletedLocalCount: 0 }
     : mergePapers(library.papers, remotePapers, mergedTombstones.papers);
+  const remarks = reconcileRemarks({
+    appPaths, library, merged: paperMerge.papers, remote: remoteRemarks, mode, blocked, paperPath,
+  });
   if (mode !== 'push') {
     const activeCategoryIds = new Set(mergedCategories.map((cat) => cat.id));
     for (const paper of paperMerge.papers) {
@@ -851,13 +946,15 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
 
   // Persist merged metadata & notes immediately so UI reflects pulled papers before PDFs finish downloading
   if (mode !== 'push') {
-    emit('apply-local', '正在写入文献元数据与笔记…');
     library.categories = mergedCategories;
     library.papers = paperMerge.papers;
-    await store.save(library);
+    const saving = store.save(library);
 
     if (noteMerge.pulledCount > 0 || noteMerge.updatedLocalCount > 0) {
-      noteStore.upsertSyncedNotes(noteMerge.notes);
+      // mergeNotes retains the winning row objects. Keep untouched notes and
+      // their links out of the transaction, even when a large folder is open.
+      const incoming = new Set(remoteNotes);
+      noteStore.upsertSyncedNotes(noteMerge.notes.filter(note => incoming.has(note)));
     }
 
     if (remoteNoteFolders.length > 0 && typeof noteStore.upsertSyncedFolders === 'function') {
@@ -871,6 +968,8 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
     if (appPaths?.dataDir) {
       saveLocalTombstones(appPaths, mergedTombstones);
     }
+    await saving;
+    emit('apply-local', '文献元数据与笔记已合并');
   }
 
   // Pull missing derived JSON caches concurrently if enabled
@@ -894,7 +993,8 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
           await fsp.writeFile(targetPath, text, 'utf8');
           derivedDownloaded += 1;
         } catch {
-          // Best-effort derived cache restore
+          blocked.add(entry.path);
+          warnings.push(`缓存读取失败：${entry.path}`);
         }
       });
     }
@@ -904,9 +1004,12 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
   let pdfUploaded = 0;
   let pdfDownloaded = 0;
   let pdfSkipped = 0;
-  const warnings = [];
-
   if (includePdfs) {
+    const beforeTransfer = attachmentSnapshot(paperMerge.papers);
+    const saveTransfers = async () => {
+      const fresh = store.load();
+      if (applyAttachmentChanges(fresh, beforeTransfer, paperMerge.papers)) await store.save(fresh);
+    };
     const needDownload = [];
     const needUpload = [];
     let reusedLocalPdf = false;
@@ -979,11 +1082,7 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
         let doneCount = 0;
         let saveChain = Promise.resolve();
         const checkpointSave = () => {
-          saveChain = saveChain.then(async () => {
-            library.categories = mergedCategories;
-            library.papers = paperMerge.papers;
-            await store.save(library);
-          }).catch(() => {});
+          saveChain = saveChain.then(saveTransfers);
           return saveChain;
         };
 
@@ -1053,9 +1152,7 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
 
     // Persist updated PDF paths after downloads or local reuse
     if (mode !== 'push' && (pdfDownloaded > 0 || reusedLocalPdf)) {
-      library.categories = mergedCategories;
-      library.papers = paperMerge.papers;
-      await store.save(library);
+      await saveTransfers();
     }
   }
 
@@ -1095,7 +1192,7 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
     for (const paperId of Object.keys(mergedTombstones.papers)) {
       if (activePaperIds.has(paperId)) continue;
       const pPath = `${PAPERS_PREFIX}${sanitizeEntitySegment(paperId)}.json`;
-      if (remoteTree.has(pPath)) {
+      if (remoteTree.has(pPath) && !blocked.has(pPath)) {
         deletes.push(pPath);
       }
     }
@@ -1114,6 +1211,7 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
 
     const upserts = [];
     for (const [remotePath, content] of desiredFiles.entries()) {
+      if (blocked.has(remotePath)) continue;
       const existing = remoteTree.get(remotePath);
       const nextSha = gitBlobSha(content);
       if (!existing || existing.sha !== nextSha) {
@@ -1136,6 +1234,7 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
       upserts.push({ path: MANIFEST_PATH, content: stableJson(manifest) });
 
       const commitRes = await client.commitFiles({
+        expectedHead: head?.commitSha ?? '',
         upserts,
         deletes,
         message: `chore(readex-sync): sync ${paperMerge.papers.length} papers & ${noteMerge.notes.length} notes`,
@@ -1145,8 +1244,11 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
     }
   }
 
+  const freshLibrary = store.load();
+  const conflictCount = remarks.acknowledge(freshLibrary.papers);
+  if (conflictCount) warnings.push(`${conflictCount} 篇论文的备注有不同版本。两份已保留，请在同步设置中对照。`);
   const finishedAtMs = Date.now();
-  const warningSuffix = warnings.length > 0 ? `（另有 ${warnings.length} 项 PDF 同步警告，请展开查看）` : '';
+  const warningSuffix = warnings.length > 0 ? `（另有 ${warnings.length} 项未完成，请展开查看并重试）` : '';
   const summaryMessage =
     mode === 'pull'
       ? `拉取完成：新增 ${paperMerge.pulledCount} 篇文献、更新 ${paperMerge.updatedLocalCount} 篇，笔记新增/更新 ${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条，下载 ${pdfDownloaded} 份 PDF。${warningSuffix}`
@@ -1155,10 +1257,14 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
         : `双向同步完成：拉取 ${paperMerge.pulledCount + paperMerge.updatedLocalCount} 篇文献、${noteMerge.pulledCount + noteMerge.updatedLocalCount} 条笔记，提交 ${pushedFilesCount} 个文件，PDF 上传 ${pdfUploaded} / 下载 ${pdfDownloaded}。${warningSuffix}`;
 
   // Persist sync status metadata locally
-  const freshLibrary = store.load();
   freshLibrary.githubSync = {
     ...freshLibrary.githubSync,
     lastSyncedAtMs: finishedAtMs,
+    lastSuccessAtMs: warnings.length === 0 ? finishedAtMs : (
+      freshLibrary.githubSync.lastSuccessAtMs ||
+      (freshLibrary.githubSync.lastSyncStatus === 'success' ? freshLibrary.githubSync.lastSyncedAtMs : 0)
+    ),
+    lastSyncWarnings: warnings.slice(0, 100),
     lastSyncStatus: warnings.length > 0 ? 'warning' : 'success',
     lastSyncMessage: summaryMessage,
     lastCommitSha: commitSha,
@@ -1183,6 +1289,7 @@ async function runGithubSyncPass({ store, noteStore, appPaths, client, mode, emi
     pdfSkipped,
     derivedDownloaded,
     settingsPulled,
+    conflictCount,
     warnings,
     message: summaryMessage,
   };

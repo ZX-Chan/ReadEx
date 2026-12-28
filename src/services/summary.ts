@@ -1,3 +1,4 @@
+import { createSummaryJobs } from './summaryJobs';
 import { invoke } from '../platform/electron/core';
 import type {
   OpenAICompatibleSummaryOptions,
@@ -16,9 +17,9 @@ function toErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-export async function summarizeDocumentOpenAICompatible(
+export const summarizeDocumentOpenAICompatible = createSummaryJobs(async (
   options: OpenAICompatibleSummaryOptions,
-): Promise<PaperSummary> {
+): Promise<PaperSummary> => {
   try {
     return await invoke<PaperSummary>('summarize_document_openai_compatible', {
       options,
@@ -26,4 +27,4 @@ export async function summarizeDocumentOpenAICompatible(
   } catch (error) {
     throw new Error(toErrorMessage(error, '调用论文总览摘要接口失败'));
   }
-}
+});

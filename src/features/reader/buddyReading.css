@@ -562,6 +562,11 @@
   background: var(--pq-accent-bg);
 }
 .pq-buddy-references button:hover { text-decoration: underline; }
+.rx-buddy-pages { font-variant-numeric: tabular-nums; }
+.rx-buddy-ref-pair { display: inline-flex; gap: 3px; align-items: center; }
+.rx-buddy-ref-pair button { min-height: 24px; }
+.rx-buddy-ref-pair [data-pin-reference] { background: transparent; color: var(--pq-text-muted); }
+.rx-buddy-ref-pair [data-pin-reference]:hover { background: var(--pq-hover); color: var(--pq-accent); }
 
 .pq-chosen-sections {
   display: flex;

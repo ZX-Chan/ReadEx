@@ -19,11 +19,11 @@ import {
   Pencil,
   Plus,
   Save,
-  Sparkles,
   Star,
   X,
 } from 'lucide-react';
 import { FloatingMenuSurface } from '../../../components/FloatingMenuSurface';
+import { OverviewAction } from '../../reader/OverviewAction';
 import { useAppLocale, useLocaleText } from '../../../i18n/uiLanguage';
 import { formatBibtexCitation } from '../../../utils/bibtex';
 import { useWheelScrollDelegate } from '../../../hooks/useWheelScrollDelegate';
@@ -337,7 +337,7 @@ function QuickNoteField({ paper, notes }: { paper: LiteraturePaper; notes: Quick
         value={editingText ?? draft?.value ?? paper.userNote ?? ''}
         onChange={event => {
           setEditingText(event.target.value);
-          notes.edit(id, event.target.value);
+          notes.edit(id, event.target.value, editingText === null ? (paper.userNote ?? '') : editingText.trim());
         }}
         onBlur={() => {
           setEditingText(null);
@@ -1085,30 +1085,18 @@ export default function LiteraturePaperDetails({
                     <span className="text-pq-sm font-medium text-[var(--pq-text-muted)]">
                       {l('AI 概览', 'AI Overview')}
                     </span>
-                    <button
-                      type="button"
-                      data-tour="generate-summary"
+                    <OverviewAction
+                      key={selectedPaper.id}
+                      showIcon
+                      existing={overviewDone}
+                      busy={pipelineBusy && activeTaskKind === 'overview'}
                       disabled={isPaperPipelineActionDisabled({
                         hasPdf,
                         hasHandler: Boolean(onGenerateSummary),
                         actionState,
                       })}
-                      onClick={() => onGenerateSummary?.(selectedPaper)}
-                      className="pq-button h-7 shrink-0 gap-1 px-2.5 text-pq-sm disabled:opacity-50"
-                    >
-                      {pipelineBusy && activeTaskKind === 'overview' ? (
-                        <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />
-                      ) : (
-                        <Sparkles className="h-3 w-3" strokeWidth={1.8} />
-                      )}
-                      <span>
-                        {pipelineBusy && activeTaskKind === 'overview'
-                          ? l('生成中', 'Running')
-                          : overviewDone
-                            ? l('重新生成', 'Regenerate')
-                            : l('生成概览', 'Generate')}
-                      </span>
-                    </button>
+                      onGenerate={() => onGenerateSummary?.(selectedPaper)}
+                    />
                   </div>
 
                   {actionState && (actionState.status === 'running' || actionState.status === 'error' || actionState.status === 'success') ? (

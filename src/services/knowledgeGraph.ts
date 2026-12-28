@@ -1,4 +1,4 @@
-import { invoke } from '../platform/electron/core';
+import { desktopErrorMessage, invoke } from '../platform/electron/core';
 import type {
   KnowledgeGraphAiOptions,
   KnowledgeGraphAiRelationSuggestion,
@@ -16,10 +16,7 @@ function toErrorMessage(error: unknown, fallback: string): string {
       : typeof error === 'string'
         ? error
         : fallback;
-  const cleaned = message
-    .replace(/^Error invoking remote method 'paperquay:invoke':\s*/i, '')
-    .replace(/^Error:\s*/i, '')
-    .trim();
+  const cleaned = desktopErrorMessage(message);
 
   if (/upstream request failed|upstream_error|HTTP\s+502|bad gateway/i.test(cleaned)) {
     return '模型服务上游请求失败。ReadEx 已尝试兼容模式；如果仍失败，请稍后重试，或把该模型预设的接口格式切换为 Chat Completions。';

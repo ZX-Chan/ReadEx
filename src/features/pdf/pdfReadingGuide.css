@@ -127,3 +127,26 @@
 .rx-guide-dialog output { min-width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
 .rx-guide-reset { font-size: .755rem; color: var(--pq-accent); }
 .rx-guide-reset:hover { text-decoration: underline; }
+
+.rx-ruler-sample {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  align-items: center;
+  margin-top: 12px;
+  height: 74px;
+  border-radius: var(--pq-radius-sm);
+  background: var(--rx-tint);
+  border: 1px solid #0002;
+}
+.rx-ruler-sample::before {
+  content: '';
+  position: absolute;
+  inset: 9px 8%;
+  background: repeating-linear-gradient(to bottom, #26374666 0 2px, transparent 2px 9px);
+  mask-image: repeating-linear-gradient(90deg, black 0 12px, transparent 12px 15px, black 15px 40px, transparent 40px 44px);
+}
+.rx-ruler-sample span {
+  position: relative;
+  border-block: 1px solid var(--pq-accent-border);
+}

@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import 'katex/dist/katex.min.css';
 import { Bot, Languages, PanelRightClose, Quote, Sparkles } from 'lucide-react';
+import { OverviewAction } from './OverviewAction';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import type { PaperSummary, SelectedExcerpt } from '../../types/reader';
 import { cn } from '../../utils/cn';
@@ -284,19 +285,7 @@ function SummaryPanel({
           <Sparkles className="h-4 w-4 text-[var(--pq-accent)]" strokeWidth={1.8} />
           <span>{compact ? l('论文概览', 'Overview') : l('AI 概览', 'AI Overview')}</span>
         </div>
-        <button
-          type="button"
-          data-tour="generate-summary"
-          onClick={onGenerateSummary}
-          disabled={loading}
-          className="pq-button h-7 px-2.5 text-pq-sm disabled:opacity-60"
-        >
-          {loading
-            ? l('生成中…', 'Generating…')
-            : paperSummary
-              ? l('重新生成', 'Regenerate')
-              : l('生成概览', 'Generate')}
-        </button>
+        <OverviewAction existing={Boolean(paperSummary)} busy={loading} onGenerate={onGenerateSummary} />
       </div>
 
       {!paperSummary && !hasBlocks ? (
@@ -323,7 +312,7 @@ function SummaryPanel({
         </div>
       ) : null}
 
-      {loading ? (
+      {loading && !paperSummary ? (
         <div className="space-y-2.5">
           <div className="h-4 w-1/3 animate-pulse rounded bg-[var(--pq-surface-2)]" />
           <div className="h-16 animate-pulse rounded-[var(--pq-radius-md)] bg-[var(--pq-surface-2)]" />
@@ -331,7 +320,7 @@ function SummaryPanel({
         </div>
       ) : null}
 
-      {!loading && paperSummary ? (
+      {paperSummary ? (
         compact ? (
           <div className="space-y-3">
             {paperSummary.keywords.length > 0 ? (

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { planLibraryBatch } from '../literature/libraryBatch';
 import { runMineruCloudParse } from '../../services/desktop';
 import { listLibraryPapers } from '../../services/library';
 import { mineruApiRequiresToken } from '../../services/mineru';
@@ -43,7 +44,7 @@ export interface UseReaderLibraryBatchActionsResult {
   batchSummaryPaused: boolean;
   batchSummaryProgress: BatchProgressState;
   batchSummaryRunning: boolean;
-  handleBatchGenerateSummaries: (options?: { auto?: boolean }) => Promise<void>;
+  handleBatchGenerateSummaries: (options: { auto: true } | { paperIds: string[] }) => Promise<void>;
   handleBatchMineruParse: (options?: { auto?: boolean }) => Promise<void>;
   handleCancelBatchMineru: () => void;
   handleCancelBatchSummary: () => void;
@@ -72,6 +73,8 @@ export function useReaderLibraryBatchActions({
   const autoSummaryAttemptedRef = useRef<Set<string>>(new Set());
   const batchMineruRunningRef = useRef(false);
   const batchSummaryRunningRef = useRef(false);
+  const automaticBatchRef = useRef(false);
+  const automaticEnabled = configHydrated && settings.autoGenerateSummary && summaryConfigured;
   const batchMineruPausedRef = useRef(false);
   const batchSummaryPausedRef = useRef(false);
   const batchMineruCancelRequestedRef = useRef(false);
@@ -372,164 +375,93 @@ export function useReaderLibraryBatchActions({
   );
 
   const handleBatchGenerateSummaries = useCallback(
-    async (options?: { auto?: boolean }) => {
-      const auto = options?.auto ?? false;
-
-      if (batchSummaryRunningRef.current) {
-        return;
-      }
-
+    async (options: { auto: true } | { paperIds: string[] }) => {
+      const auto = 'auto' in options;
+      if (batchSummaryRunningRef.current) return;
       if (!summaryConfigured) {
         if (!auto) {
-          const message = l(
-            '未配置概览模型，请先在「AI 模型」中配置并绑定概览模型。',
-            'No overview model configured. Bind one under AI Models first.',
-          );
-          setBatchSummaryProgress({
-            ...EMPTY_BATCH_PROGRESS,
-            currentLabel: message,
-          });
-          setError(message);
+          const message = l('先在「模型与连接」中绑定概览模型。', 'Bind an overview model in Models & connections.');
+          setBatchSummaryProgress({ ...EMPTY_BATCH_PROGRESS, currentLabel: message });
           setStatusMessage(message);
         }
         return;
       }
 
+      const keyFor = (item: (typeof allKnownItems)[number]) => getAutoSummaryAttemptKey(
+        item, settings.summarySourceMode, resolveSummaryOutputLanguage(settings), false,
+      );
+      const pending = auto ? allKnownItems.filter(item => !autoSummaryAttemptedRef.current.has(keyFor(item))) : [];
+      if (auto && !pending.length) return;
+      batchSummaryRunningRef.current = true;
+      automaticBatchRef.current = auto;
+      batchSummaryPausedRef.current = false;
+      batchSummaryCancelRequestedRef.current = false;
       if (!auto) {
-        batchSummaryRunningRef.current = true;
         setBatchSummaryRunning(true);
         setBatchSummaryPaused(false);
         setBatchSummaryProgress({
-          ...EMPTY_BATCH_PROGRESS,
-          running: true,
-          currentLabel: l(
-            '正在扫描文库中缺少概览的 PDF…',
-            'Scanning library for PDFs without overviews…',
-          ),
+          ...EMPTY_BATCH_PROGRESS, running: true,
+          currentLabel: l('正在核对选定范围…', 'Checking the approved papers…'),
         });
       }
 
-      let sourceItems = allKnownItems;
+      const ids = auto ? pending.filter(item => item.source === 'native-library').map(item => item.itemKey) : options.paperIds;
+      const candidates: { item: (typeof allKnownItems)[number]; attemptKey: string }[] = [];
       let alreadyDoneCount = 0;
-
-      if (!auto) {
-        try {
-          const libraryPapers = await listLibraryPapers({
-            sortBy: 'manual',
-            sortDirection: 'asc',
-            limit: 5000,
-          });
-          if (libraryPapers.length > 0) {
-            const byId = new Map(allKnownItems.map((item) => [item.workspaceId, item]));
-            const pendingItems = new Map<string, (typeof allKnownItems)[number]>();
-            for (const paper of libraryPapers) {
-              if (paper.aiSummary?.trim()) {
-                alreadyDoneCount += 1;
-                continue;
-              }
-              const wsItem = createNativeLibraryWorkspaceItem(paper, librarySettings?.storageDir);
-              if (wsItem) {
-                pendingItems.set(wsItem.workspaceId, wsItem);
-              }
-            }
-            for (const [wsId, item] of byId) {
-              if (!wsId.startsWith('native-library:') && !pendingItems.has(wsId)) {
-                pendingItems.set(wsId, item);
-              }
-            }
-            sourceItems = Array.from(pendingItems.values());
-          }
-        } catch {
-          // Fall back to already-loaded workspace items.
+      try {
+        const papers = ids.length ? await listLibraryPapers({ paperIds: ids, allMatches: true }) : [];
+        const plan = planLibraryBatch(papers, ids, 'overview', {}, librarySettings?.storageDir);
+        alreadyDoneCount = plan.existing;
+        const byId = new Map(papers.map(paper => [paper.id, paper]));
+        for (const id of plan.ids) {
+          const item = createNativeLibraryWorkspaceItem(byId.get(id)!, librarySettings?.storageDir);
+          if (item) candidates.push({ item, attemptKey: keyFor(item) });
         }
-      }
-
-      if (sourceItems.length === 0) {
+        // Workspace PDFs outside the library are never added to a manual batch.
+        for (const item of pending) {
+          const attemptKey = keyFor(item);
+          autoSummaryAttemptedRef.current.add(attemptKey);
+          if (item.source !== 'native-library') candidates.push({ item, attemptKey });
+        }
+      } catch (error) {
+        batchSummaryRunningRef.current = false;
         if (!auto) {
-          batchSummaryRunningRef.current = false;
           setBatchSummaryRunning(false);
-          const message =
-            alreadyDoneCount > 0
-              ? l(
-                  `全部 ${alreadyDoneCount} 篇文献已有概览，无需重复生成。`,
-                  `All ${alreadyDoneCount} paper(s) already have overviews.`,
-                )
-              : l(
-                  '当前文库没有可生成概览的本地 PDF。',
-                  'No local PDFs are available for overview generation.',
-                );
           setBatchSummaryProgress({
             ...EMPTY_BATCH_PROGRESS,
-            currentLabel: message,
+            currentLabel: l('未能核对文库，未调用模型。', 'Library check failed. No requests sent.'),
+            lastError: String(error), failedIds: ids, failed: ids.length,
           });
-          setStatusMessage(message);
+        }
+        return;
+      }
+
+      if (!candidates.length || batchSummaryCancelRequestedRef.current) {
+        batchSummaryRunningRef.current = false;
+        if (!auto) {
+          setBatchSummaryRunning(false);
+          setBatchSummaryProgress({
+            ...EMPTY_BATCH_PROGRESS,
+            currentLabel: batchSummaryCancelRequestedRef.current
+              ? l('已取消，未调用模型。', 'Cancelled before sending.')
+              : l('没有需要补全概览的 PDF。', 'No missing overviews for available PDFs.'),
+          });
         }
         return;
       }
 
       const concurrency = clampBatchConcurrency(settings.libraryBatchConcurrency);
-      const preparedCandidates = await Promise.all(
-        sourceItems.map(async (item) => {
-          const parseResult =
-            settings.summarySourceMode === 'mineru-markdown'
-              ? await findExistingMineruJson(item)
-              : null;
-          const hasParse = Boolean(parseResult);
-          const attemptKey = getAutoSummaryAttemptKey(
-            item,
-            settings.summarySourceMode,
-            resolveSummaryOutputLanguage(settings),
-            hasParse,
-          );
-
-          return {
-            item,
-            hasParse,
-            attemptKey,
-          };
-        }),
-      );
-      const candidates = preparedCandidates.filter(
-        ({ attemptKey }) => !(auto && autoSummaryAttemptedRef.current.has(attemptKey)),
-      );
-
-      if (candidates.length === 0) {
-        if (!auto) {
-          batchSummaryRunningRef.current = false;
-          setBatchSummaryRunning(false);
-          const message = l(
-            '当前没有需要生成概览的文献。',
-            'No documents require overview generation right now.',
-          );
-          setBatchSummaryProgress({
-            ...EMPTY_BATCH_PROGRESS,
-            currentLabel: message,
-          });
-          setStatusMessage(message);
-        }
-        return;
-      }
-
-      batchSummaryRunningRef.current = true;
-      batchSummaryPausedRef.current = false;
-      batchSummaryCancelRequestedRef.current = false;
       setBatchSummaryRunning(true);
-      setBatchSummaryPaused(false);
+      setBatchSummaryPaused(batchSummaryPausedRef.current);
       setBatchSummaryProgress({
+        ...EMPTY_BATCH_PROGRESS,
         running: true,
-        paused: false,
-        cancelRequested: false,
+        paused: batchSummaryPausedRef.current,
         total: candidates.length,
-        completed: 0,
-        succeeded: 0,
-        skipped: 0,
-        failed: 0,
-        currentLabel: l(
-          `准备开始（并发 ${Math.min(concurrency, candidates.length)}，待生成 ${candidates.length} 篇${alreadyDoneCount > 0 ? `，已跳过 ${alreadyDoneCount} 篇已有概览` : ''}）…`,
-          `Starting (${Math.min(concurrency, candidates.length)}x, ${candidates.length} pending${alreadyDoneCount > 0 ? `, skipped ${alreadyDoneCount} existing` : ''})…`,
-        ),
+        currentLabel: l('正在准备概览…', 'Preparing overviews…'),
       });
 
+      const failedIds: string[] = [];
       let succeededCount = 0;
       let skippedCount = 0;
       let failedCount = 0;
@@ -614,13 +546,11 @@ export function useReaderLibraryBatchActions({
                 continue;
               }
 
-              if (settings.summarySourceMode === 'mineru-markdown' && !candidate.hasParse) {
-                skippedCount += 1;
-                continue;
-              }
-
               const outcome = await generateLibraryPreview(candidate.item, false, {
                 allowGenerate: true,
+                onlyIfSummaryMissing: true,
+                // Cancellation can arrive while reading a PDF or probing its cache.
+                canGenerate: () => !batchSummaryCancelRequestedRef.current,
                 onError: (msg) => {
                   lastErrorText = msg;
                 },
@@ -629,11 +559,17 @@ export function useReaderLibraryBatchActions({
 
               if (outcome === 'failed') {
                 failedCount += 1;
+                if (candidate.item.source === 'native-library') failedIds.push(candidate.item.itemKey);
               } else if (outcome === 'skipped') {
                 skippedCount += 1;
               } else {
                 succeededCount += 1;
               }
+            } catch (error) {
+              lastErrorText = String(error);
+              lastOutcome = 'failed';
+              failedCount++;
+              if (candidate.item.source === 'native-library') failedIds.push(candidate.item.itemKey);
             } finally {
               inFlightTitles.delete(candidate.item.title);
               completedCount += 1;
@@ -670,6 +606,7 @@ export function useReaderLibraryBatchActions({
           succeeded: succeededCount,
           skipped: skippedCount,
           failed: failedCount,
+          failedIds,
           lastError: lastErrorText || undefined,
           currentLabel:
             wasCancelled
@@ -700,7 +637,6 @@ export function useReaderLibraryBatchActions({
     },
     [
       allKnownItems,
-      findExistingMineruJson,
       generateLibraryPreview,
       l,
       librarySettings?.storageDir,
@@ -861,26 +797,18 @@ export function useReaderLibraryBatchActions({
     settings.autoMineruParse,
   ]);
 
+  // All open documents participate in this one queue. Turning automation off
+  // lets an already sent request finish and releases unopened PDFs immediately.
   useEffect(() => {
-    if (!configHydrated || !settings.autoGenerateSummary || !summaryConfigured) {
-      return;
+    if (!automaticEnabled && automaticBatchRef.current && batchSummaryRunningRef.current) {
+      handleCancelBatchSummary();
     }
+  }, [automaticEnabled, handleCancelBatchSummary]);
 
-    if (batchSummaryRunningRef.current) {
-      return;
-    }
-
+  useEffect(() => {
+    if (!automaticEnabled || batchSummaryRunningRef.current) return;
     void handleBatchGenerateSummaries({ auto: true });
-  }, [
-    allKnownItems,
-    configHydrated,
-    handleBatchGenerateSummaries,
-    itemParseStatusMap,
-    settings.autoGenerateSummary,
-    settings.summaryOutputLanguage,
-    settings.uiLanguage,
-    summaryConfigured,
-  ]);
+  }, [automaticEnabled, batchSummaryRunning, handleBatchGenerateSummaries]);
 
   return {
     batchMineruPaused,

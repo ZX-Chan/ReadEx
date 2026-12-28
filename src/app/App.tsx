@@ -1,4 +1,5 @@
 import { Component, Suspense, lazy, useEffect, useMemo, useState, type CSSProperties, type ErrorInfo, type ReactNode } from 'react';
+import { topModal } from '../components/ui/Modal';
 import { startSqliteUiMetaSync } from '../utils/sqliteUiMetaSync';
 import {
   Bot,
@@ -10,6 +11,7 @@ import {
   Search,
   Settings2,
   Square,
+  Minimize,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -39,7 +41,7 @@ const JacketStudio = lazy(() => import('../features/literature/components/Jacket
 const KnowledgeGraphWorkspace = lazy(() => import('../features/graph/KnowledgeGraphWorkspace'));
 import { PAPERQUAY_ICON_URL } from './appIcon';
 import { AppLocaleProvider } from '../i18n/uiLanguage';
-import { getCurrentWindow } from '../platform/electron/window';
+import { getCurrentWindow, useWindowMode } from '../platform/electron/window';
 import { useThemeStore } from '../stores/useThemeStore';
 import { AppearanceButton, AppearanceDialog } from '../features/appearance/AppearancePanel';
 import { useJacketEditor } from '../features/literature/useBookJacket';
@@ -47,19 +49,11 @@ import { FocusClockButton } from '../features/desk/FocusClock';
 import { HOME_TAB_ID, useTabsStore } from '../stores/useTabsStore';
 import { loadSettings, SETTINGS_UPDATED_EVENT } from '../features/reader/readerShared';
 import {
-  GITHUB_SYNC_SETTINGS_CHANGED_EVENT,
-  getGithubSyncSettings,
-  runGithubSync,
+  installGithubSyncSchedule,
   subscribeGithubSyncState,
   type GithubSyncLiveState,
 } from '../services/githubSync';
-import {
-  APP_UPDATE_STATUS_CHANGED_EVENT,
-  checkAppUpdate,
-  markStartupUpdateChecked,
-  shouldRunStartupUpdateCheck,
-  type AppUpdateStatus,
-} from '../services/appUpdate';
+import { startAppUpdates, useAppUpdateStatus } from '../services/appUpdate';
 import type { NavLayout } from '../types/reader';
 
 type AppWorkspaceKey = 'library' | 'agent' | 'notes' | 'review' | 'graph';
@@ -163,6 +157,7 @@ function isMacPlatform() {
 
 function App() {
   const appWindow = getCurrentWindow();
+  const windowMode = useWindowMode();
   const isMac = isMacPlatform();
   const tabs = useTabsStore((state) => state.tabs);
   const activeTabId = useTabsStore((state) => state.activeTabId);
@@ -182,7 +177,8 @@ function App() {
     inspectorOpen: true,
   });
   const [palette, setPalette] = useState<'all' | 'actions' | null>(null);
-  const [availableUpdateVersion, setAvailableUpdateVersion] = useState('');
+  const update = useAppUpdateStatus();
+  const availableUpdateVersion = update?.hasUpdate && !update.postponed ? update.latestVersion : '';
   const [syncLiveState, setSyncLiveState] = useState<GithubSyncLiveState | null>(null);
   const setThemeMode = useThemeStore(state => state.setMode);
   const sceneryOpen = useThemeStore(state => state.sceneryOpen);
@@ -223,103 +219,21 @@ function App() {
   }, [activeWorkspace]);
 
   useEffect(() => {
-    let disposed = false;
-    let intervalId: number | null = null;
-    let startupTimerId: number | null = null;
-    let running = false;
-
-    const unsubscribeSync = subscribeGithubSyncState((live) => {
-      if (!disposed) setSyncLiveState(live);
-    });
-
-    const triggerBackgroundSync = async () => {
-      if (disposed || running) return;
-      running = true;
-      try {
-        await runGithubSync('sync');
-      } catch (error) {
-        console.warn('[readex] Background GitHub sync failed:', error);
-      } finally {
-        running = false;
-      }
-    };
-
-    const applyAutoSyncSchedule = (allowStartupSync: boolean) => {
-      if (intervalId !== null) {
-        window.clearInterval(intervalId);
-        intervalId = null;
-      }
-      if (startupTimerId !== null) {
-        window.clearTimeout(startupTimerId);
-        startupTimerId = null;
-      }
-      void getGithubSyncSettings()
-        .then((cfg) => {
-          if (disposed || !cfg.enabled || !cfg.owner || !cfg.repo || !cfg.tokenConfigured) {
-            return;
-          }
-          if (allowStartupSync && cfg.autoSyncOnStartup) {
-            startupTimerId = window.setTimeout(() => {
-              void triggerBackgroundSync();
-            }, 2500);
-          }
-          if (cfg.autoSyncIntervalMinutes > 0) {
-            intervalId = window.setInterval(() => {
-              void triggerBackgroundSync();
-            }, cfg.autoSyncIntervalMinutes * 60 * 1000);
-          }
-        })
-        .catch(() => {});
-    };
-
-    applyAutoSyncSchedule(true);
-    const handleSyncSettingsChanged = () => applyAutoSyncSchedule(false);
-    window.addEventListener(GITHUB_SYNC_SETTINGS_CHANGED_EVENT, handleSyncSettingsChanged);
-
-    return () => {
-      disposed = true;
-      unsubscribeSync();
-      window.removeEventListener(GITHUB_SYNC_SETTINGS_CHANGED_EVENT, handleSyncSettingsChanged);
-      if (intervalId !== null) window.clearInterval(intervalId);
-      if (startupTimerId !== null) window.clearTimeout(startupTimerId);
-    };
+    const unsubscribe = subscribeGithubSyncState(setSyncLiveState);
+    const dispose = installGithubSyncSchedule();
+    return () => { unsubscribe(); dispose(); };
   }, []);
 
-  useEffect(() => {
-    let disposed = false;
-    const handleUpdateEvent = (event: Event) => {
-      const detail = (event as CustomEvent<AppUpdateStatus>).detail;
-      if (!disposed && detail) {
-        setAvailableUpdateVersion(detail.hasUpdate ? detail.latestVersion : '');
-      }
-    };
-    window.addEventListener(APP_UPDATE_STATUS_CHANGED_EVENT, handleUpdateEvent);
-
-    let timer: number | null = null;
-    if (shouldRunStartupUpdateCheck()) {
-      timer = window.setTimeout(() => {
-        markStartupUpdateChecked();
-        void checkAppUpdate()
-          .then((status) => {
-            if (!disposed && status.hasUpdate && status.latestVersion) {
-              setAvailableUpdateVersion(status.latestVersion);
-            }
-          })
-          .catch(() => {});
-      }, 4000);
-    }
-
-    return () => {
-      disposed = true;
-      if (timer !== null) window.clearTimeout(timer);
-      window.removeEventListener(APP_UPDATE_STATUS_CHANGED_EVENT, handleUpdateEvent);
-    };
-  }, []);
+  useEffect(startAppUpdates, []);
 
   useEffect(() => {
     const handleGlobalKeyDown = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey;
-      if (event.altKey || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+      if (event.altKey || event.defaultPrevented || event.isComposing) return;
+      if (topModal() || document.querySelector('dialog[open], .paperquay-settings')) {
+        if (mod && (event.key === 'Tab' || event.key.toLowerCase() === 'w')) event.preventDefault();
+        return;
+      }
       if (!mod && event.key === 'F1' && !event.shiftKey) {
         event.preventDefault();
         if (!event.repeat) setPalette('actions');
@@ -342,7 +256,7 @@ function App() {
       }
 
       if (key === 't' && event.shiftKey) {
-        if (palette || (event.target as HTMLElement | null)?.closest?.('[role="dialog"]')) return;
+        if (palette) return;
         event.preventDefault();
         if (!event.repeat) useTabsStore.getState().reopenPaper();
         return;
@@ -531,8 +445,12 @@ function App() {
   const inspectorLabel = isEnglish ? 'Toggle inspector (])' : '切换检查器 (])';
   const minimizeWindowLabel = isEnglish ? 'Minimize window' : '最小化窗口';
   const minimizeLabel = isEnglish ? 'Minimize' : '最小化';
-  const maximizeWindowLabel = isEnglish ? 'Maximize or restore window' : '最大化或还原窗口';
-  const maximizeLabel = isEnglish ? 'Maximize / Restore' : '最大化 / 还原';
+  const syncNotice = syncLiveState?.issue === 'error' ? (isEnglish ? 'Sync failed' : '同步失败')
+    : syncLiveState?.issue === 'conflict' ? (isEnglish ? 'Review remarks' : '核对备注')
+    : syncLiveState?.issue === 'partial' ? (isEnglish ? 'Partial sync' : '部分未同步')
+    : syncLiveState?.plan.offline ? (isEnglish ? 'Waiting for network' : '等待联网') : '';
+  const maximizeLabel = windowMode === 'fullscreen' ? (isEnglish ? 'Exit full screen' : '退出全屏')
+    : windowMode === 'maximized' ? (isEnglish ? 'Restore' : '还原') : (isEnglish ? 'Maximize' : '最大化');
   const closeWindowLabel = isEnglish ? 'Close window' : '关闭窗口';
   const closeLabel = isEnglish ? 'Close' : '关闭';
 
@@ -733,6 +651,13 @@ function App() {
                       : '云同步中…'}
                 </span>
               </button>
+            ) : syncNotice ? (
+              <button type="button" onClick={() => emitOpenPreferences('sync')}
+                aria-label={syncNotice} title={syncLiveState?.lastError || syncNotice}
+                className="pq-background-status inline-flex h-6 items-center gap-1.5 rounded-[var(--pq-radius-sm)] px-2 text-pq-xs text-[var(--pq-text-muted)] hover:bg-[var(--pq-surface-2)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--pq-warning)]" />
+                <span className="hidden sm:inline">{syncNotice}</span>
+              </button>
             ) : null}
 
             {availableUpdateVersion ? (
@@ -770,16 +695,22 @@ function App() {
                   aria-label={minimizeWindowLabel}
                   title={minimizeLabel}
                 >
-                  <Minus className="h-3.5 w-3.5" strokeWidth={1.9} />
+                  <Minus size={15} strokeWidth={1.9} />
                 </button>
                 <button
                   type="button"
                   onClick={handleWindowToggleMaximize}
                   className="inline-flex h-full w-9 cursor-default items-center justify-center text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
-                  aria-label={maximizeWindowLabel}
+                  aria-label={maximizeLabel}
                   title={maximizeLabel}
                 >
-                  <Square className="h-3 w-3" strokeWidth={1.9} />
+                  {windowMode === 'fullscreen' ? <Minimize size={13} strokeWidth={2} />
+                    : windowMode === 'maximized' ? (
+                      <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" aria-hidden="true">
+                        <path d="M3.5 3V1.5h7v7H9" />
+                        <rect x="1.5" y="3.5" width="7" height="7" rx=".6" />
+                      </svg>
+                    ) : <Square size={12} strokeWidth={2} />}
                 </button>
                 <button
                   type="button"
@@ -788,7 +719,7 @@ function App() {
                   aria-label={closeWindowLabel}
                   title={closeLabel}
                 >
-                  <X className="h-4 w-4" strokeWidth={1.9} />
+                  <X size={15} strokeWidth={1.9} />
                 </button>
               </div>
             ) : null}

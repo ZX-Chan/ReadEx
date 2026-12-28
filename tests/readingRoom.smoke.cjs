@@ -1,6 +1,6 @@
 // Runs via webContents in the same isolated, offline profile as buddyReader.
 // No imports or privileged APIs inside this renderer function.
-module.exports = async function exerciseReadingRoom() {
+module.exports = async function exerciseReadingRoom(exerciseBuddyInteractions) {
   const el = selector => document.querySelector(selector);
   const all = selector => [...document.querySelectorAll(selector)];
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -290,6 +290,7 @@ module.exports = async function exerciseReadingRoom() {
   range.selectNodeContents(phrase());
   getSelection().removeAllRanges();
   getSelection().addRange(range);
+  await click('[data-more-selection]');
   await click('[data-create-postcard]');
   const preview = () => el('[data-postcard-preview]:not([hidden])');
   await until(preview, 'printable quote');
@@ -385,7 +386,7 @@ module.exports = async function exerciseReadingRoom() {
     getSelection().addRange(selection);
     await click(selector);
     await until(() => el('.page[data-page-number="' + pageNumber + '"] [data-mark-segment]') &&
-      !el('[data-create-postcard]') && !getSelection().toString(), 'save mark and release range');
+      !el('[data-more-selection]') && !getSelection().toString(), 'save mark and release range');
   };
   await markQuote('button[aria-label^="高亮："]', 'The score combines', 2);
   const markButton = '.page[data-page-number="2"] [data-mark-segment] button';
@@ -457,6 +458,7 @@ module.exports = async function exerciseReadingRoom() {
     all('.pq-attachment-preview').length === 2, 'attach both highlights and preserve draft');
   const labels = all('.pq-attachment-preview').map(b => b.title).join(' ');
   if (!labels.includes('第 2 页') || !labels.includes('第 4 页')) throw Error('Mark pages lost');
+  await exerciseBuddyInteractions();
 
   await key('w', { ctrlKey: true });
   await until(() => !el('input[name=pqPageJump]') && el('.rx-desk-link'), 'back to library');
@@ -548,6 +550,13 @@ module.exports = async function exerciseReadingRoom() {
   await until(() => all('[data-paper-row-id][data-selected]').length === 205, 'select current page only');
   await click('[data-page-prev]');
   await until(() => el('[data-off-page]')?.dataset.offPage === '205' && !el('[data-paper-row-id][data-selected]'), 'show off-page selections');
+  await click('[data-tour="paper-list"] .rx-batch-button');
+  await until(() => el('.rx-batch-preview')?.innerText.includes('共 205 篇'), 'batch preserves off-page selection');
+  if (!el('.rx-batch-dialog .primary').disabled) throw Error('Cannot generate summaries without PDFs');
+  await click('.rx-batch-type button:last-child');
+  await click('.rx-batch-scopes button:last-child');
+  await until(() => el('.rx-batch-preview')?.innerText.includes('将处理 1205 篇'), 'all metadata beyond page cap');
+  await click('.rx-batch-dialog header button');
   await key('Escape');
   await until(() => !el('[data-off-page]'), 'clear all pages');
 

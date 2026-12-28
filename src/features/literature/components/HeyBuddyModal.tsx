@@ -470,8 +470,8 @@ export function HeyBuddyModal({
               reject(
                 new Error(
                   l(
-                    `模型响应超时（45s），可在「设置 → AI 模型 → hey 检索」换更快的非思考模型。`,
-                    'Timed out after 45s. Try a faster model in Settings → AI Models → hey Search.',
+                    `模型响应超时（45s），可在「设置 → 模型与连接 → 功能绑定 → hey 检索」换更快的非思考模型。`,
+                    'Timed out after 45s. Try a faster model in Settings → Models & connections → Role Bindings → hey Search.',
                   ),
                 ),
               );

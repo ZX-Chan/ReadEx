@@ -111,3 +111,31 @@
   padding-inline: 9px;
   margin-inline: -9px;
 }
+
+.rx-source-tools, .rx-reply-selection, .rx-reply-selection button, .rx-claim-review header,
+.rx-claim-review nav, .rx-claim-select { display: flex; align-items: center; gap: 6px; }
+.rx-source-tools { flex-wrap: wrap; }
+.rx-source-tools [data-review-claims] { font-size: 12px; color: var(--pq-text-muted); }
+.rx-reply-selection {
+  padding: 3px; background: var(--pq-surface-1); border: 1px solid var(--pq-border-strong);
+  border-radius: var(--pq-radius-md); box-shadow: var(--pq-shadow-dialog);
+}
+.rx-reply-selection button { min-height: 27px; padding: 0 7px; font-size: 12px; border-radius: var(--pq-radius-sm); }
+.rx-reply-selection button:hover { background: var(--pq-hover); }
+.rx-claim-review { max-width: 514px; max-height: 100%; display: flex; flex-direction: column; font-size: 13px; }
+.rx-claim-review header { padding: 12px 16px 6px; justify-content: space-between; }
+.rx-claim-review h2 { font-weight: 600; font-size: 15px; }
+.rx-claim-review nav { padding: 0 14px; color: var(--pq-text-muted); }
+.rx-claim-select { justify-content: center; flex: 1; padding: 5px; border-radius: var(--pq-radius-sm); }
+.rx-claim-select:hover, .rx-claim-choice:hover { background: var(--pq-hover); }
+.rx-claim-review main { overflow: auto; padding: 12px 18px 16px; overflow-wrap: anywhere; line-height: 1.65; }
+.rx-claim-review main > blockquote { font-size: 15px; font-weight: 500; user-select: text; padding-bottom: 7px; }
+.rx-claim-review p, .rx-claim-review .rx-question-quote { margin-top: 9px; }
+.rx-claim-review .pq-evidence-entry p { margin-top: 4px; }
+.rx-claim-review .pq-evidence-entry:last-child { border-bottom: none; }
+.rx-claim-review footer { font-size: 12px; padding: 12px 18px; border-top: 1px solid var(--pq-border); color: var(--pq-text-muted); }
+.rx-claim-choice { display: flex; gap: 10px; padding: 8px; width: 100%; text-align: left; }
+.rx-claim-choice span { color: var(--pq-text-muted); min-width: 20px; }
+.rx-claim-choice[aria-pressed=true] { background: var(--pq-accent-soft); color: var(--pq-accent); }
+.rx-claim-alert { color: var(--pq-warning); }
+.rx-claim-limits q { display: block; padding: 4px 0 0; font-size: 13px; color: var(--pq-accent); user-select: text; }

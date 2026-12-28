@@ -30,6 +30,27 @@ test('quick notes keep edits on the right paper and serialize overlapping saves'
   assert.equal(notes.get('a'), undefined);
 });
 
+test('quick notes compare against the first visible text and advance after our own in-flight save', async () => {
+  const baselines: (string | undefined)[] = [];
+  let release!: () => void;
+  const writing = new Promise<void>(resolve => { release = resolve; });
+  const notes = createQuickNotes(async (_id, _text, original) => {
+    baselines.push(original);
+    if (baselines.length === 1) await writing;
+  });
+  notes.edit('a', 'early', 'visible');
+  notes.edit('a', 'first ', 'cloud update');
+  notes.flush('a');
+  await settle();
+  notes.edit('a', 'second', 'cloud update');
+  release();
+  assert.equal(await notes.flushAll(), true);
+  assert.deepEqual(baselines, ['visible', 'first']);
+  notes.edit('a', 'third', 'after reload');
+  await notes.flushAll();
+  assert.equal(baselines.at(-1), 'after reload');
+});
+
 test('a failed save keeps the draft until an explicit retry succeeds', async () => {
   let attempts = 0;
   const notes = createQuickNotes(async () => { if (++attempts === 1) throw new Error('offline'); });
@@ -69,4 +90,27 @@ test('a recent paper can resume on a different page from its last completed disc
     page: 5, openedAt: 27, answers: 2,
     discussion: { workspaceId: record.workspaceId, sessionId: 'last', messageId: 'a', page: 3, question: 'Where?' },
   });
+});
+
+test('preparing for an update drains the newest drafts and refuses to lose a failed note', async () => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const saved: string[] = [];
+  const notes = createQuickNotes(async (_id, value) => {
+    if (value === 'first') await pending;
+    if (value === 'bad') throw Error('storage');
+    saved.push(value);
+  });
+  notes.edit('paper', 'first');
+  notes.flush('paper');
+  notes.edit('paper', 'last');
+  const result = notes.flushAll();
+  await settle();
+  assert.deepEqual(saved, []);
+  release();
+  assert.equal(await result, true);
+  assert.deepEqual(saved, ['first', 'last']);
+  notes.edit('paper', 'bad');
+  assert.equal(await notes.flushAll(), false);
+  assert.equal(notes.get('paper')?.value, 'bad');
 });

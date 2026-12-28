@@ -6,6 +6,7 @@ const {
   normalizeReleaseTag,
   parseOwnerRepoInput,
 } = require('./githubSyncClient.cjs');
+const { listConflicts, resolveConflict } = require('./syncConflicts.cjs');
 const { runGithubSync } = require('./githubSync.cjs');
 
 const GITHUB_SYNC_PROGRESS_EVENT = 'paperquay://github-sync-progress';
@@ -58,6 +59,7 @@ function updateGithubSyncSettings(store, patch = {}) {
       patch.includeDerived !== undefined ? Boolean(patch.includeDerived) : current.includeDerived !== false,
     includeSettings:
       patch.includeSettings !== undefined ? Boolean(patch.includeSettings) : current.includeSettings !== false,
+    autoSyncPaused: patch.autoSyncPaused !== undefined ? Boolean(patch.autoSyncPaused) : Boolean(current.autoSyncPaused),
     autoSyncOnStartup:
       patch.autoSyncOnStartup !== undefined
         ? Boolean(patch.autoSyncOnStartup)
@@ -69,12 +71,20 @@ function updateGithubSyncSettings(store, patch = {}) {
     updatedAtMs: now(),
   };
 
+  if (current.owner !== owner || current.repo !== repo || current.branch !== library.githubSync.branch) {
+    Object.assign(library.githubSync, {
+      lastSyncedAtMs: 0, lastSuccessAtMs: 0, lastSyncStatus: '',
+      lastSyncWarnings: [], lastSyncMessage: '', lastCommitSha: '',
+    });
+  }
+
   return { library, githubSync: library.githubSync };
 }
 
 function createGithubSyncCommands(context) {
   const { store } = context;
   let activeRunPromise = null;
+  context.isSyncRunning = () => Boolean(activeRunPromise);
   let runtimeState = {
     running: false,
     mode: null,
@@ -84,17 +94,30 @@ function createGithubSyncCommands(context) {
 
   return {
     github_sync_get_settings() {
+      const library = store.load();
       return {
-        ...githubSyncView(store.load().githubSync),
+        ...githubSyncView(library.githubSync),
+        conflicts: listConflicts(context.appPaths, library),
         runtime: { ...runtimeState },
       };
     },
 
+    async github_sync_resolve_conflict(args) {
+      if (activeRunPromise) throw new Error('同步正在进行，完成后再处理备注。');
+      await resolveConflict(context, args);
+      return listConflicts(context.appPaths, store.load());
+    },
+
     async github_sync_update_settings({ settings }) {
+      if (activeRunPromise) throw new Error('同步正在进行，完成后再更改同步配置。');
       const { library, githubSync } = updateGithubSyncSettings(store, settings ?? {});
       await store.save(library);
+      if (!activeRunPromise && !githubSync.lastSyncedAtMs) {
+        runtimeState = { running: false, mode: null, progress: null, startedAtMs: 0 };
+      }
       return {
         ...githubSyncView(githubSync),
+        conflicts: listConflicts(context.appPaths, library),
         runtime: { ...runtimeState },
       };
     },
@@ -126,11 +149,16 @@ function createGithubSyncCommands(context) {
     },
 
     async github_sync_run(args = {}, event) {
+      if (context.updateInstalling) throw new Error('正在安装更新，请在重启后同步。');
+      const mode = args?.mode === 'pull' || args?.mode === 'push' ? args.mode : 'sync';
       if (activeRunPromise) {
+        if (runtimeState.mode !== mode) throw new Error('已有其他同步方式正在运行，请稍后重试。');
         return activeRunPromise;
       }
-      const mode = args?.mode === 'pull' || args?.mode === 'push' ? args.mode : 'sync';
       const settings = store.load().githubSync || {};
+      if (!settings.enabled || (args.background && settings.autoSyncPaused)) {
+        throw new Error('云同步已暂停。');
+      }
       const client = new GithubSyncClient(settings);
 
       runtimeState = {
@@ -149,34 +177,46 @@ function createGithubSyncCommands(context) {
       emitSyncProgress(event?.sender, runtimeState.progress);
 
       activeRunPromise = (async () => {
+        let terminal;
         try {
-          return await runGithubSync(context, client, {
+          if (mode !== 'pull') {
+            // A repository can be made public after the initial connection test.
+            const access = await client.testConnection();
+            const target = settings.owner + '/' + settings.repo;
+            if (!access.isPrivate && (args.background || args.confirmPublic !== target)) {
+              throw new Error('目标是公开仓库，已停止上传。请切换至私有仓库，或通过测试连接确认本次公开上传。');
+            }
+            if (access.hasPushPermission === false) throw new Error('仓库没有写入权限，请检查令牌权限。');
+          }
+          const result = await runGithubSync(context, client, {
             mode,
             onProgress: (payload) => {
-              runtimeState = {
-                ...runtimeState,
-                running: payload?.phase !== 'done',
-                progress: payload,
-              };
+              // Terminal events also reach windows that opened after the original invocation.
+              if (payload.phase === 'done') return;
+              runtimeState = { ...runtimeState, progress: payload };
               emitSyncProgress(event?.sender, payload);
             },
           });
+          terminal = { phase: 'done', result, message: result.message, completed: 1, total: 1 };
+          return result;
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
+          terminal = { phase: 'failed', message, completed: 0, total: 0 };
           const library = store.load();
           library.githubSync = {
             ...library.githubSync,
+            lastSuccessAtMs: githubSyncView(library.githubSync).lastSuccessAtMs,
+            lastSyncWarnings: [],
             lastSyncStatus: 'error',
             lastSyncMessage: message,
           };
           await store.save(library);
           throw error;
         } finally {
-          runtimeState = {
-            ...runtimeState,
-            running: false,
-          };
+          const progress = { ...terminal, mode, timestamp: now() };
+          runtimeState = { ...runtimeState, running: false, progress };
           activeRunPromise = null;
+          emitSyncProgress(event?.sender, progress);
         }
       })();
 

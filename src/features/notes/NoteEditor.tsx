@@ -8,6 +8,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
+import { registerInstallSave } from '../../services/pendingWrites';
 import { mergeAttributes, Node as TiptapNode, type Editor, type Range } from '@tiptap/core';
 import {
   EditorContent,
@@ -1733,6 +1734,16 @@ export function NoteEditor({
   saveRef.current = save;
   onUpdateRef.current = onUpdate;
   savingRef.current = saving;
+
+  useEffect(() => registerInstallSave(async () => {
+    if (externalUpdateAvailableRef.current && dirtyRef.current) return false;
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (lastDirtyPayloadRef.current) await saveRef.current();
+    return !lastDirtyPayloadRef.current && !selfSavingNoteIdRef.current;
+  }), []);
 
   const flushPendingAutoSave = useCallback((onlyIfNoteIdMismatch?: string | null) => {
     if (autoSaveTimerRef.current !== null) {

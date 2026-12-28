@@ -31,9 +31,8 @@ import {
   flattenMineruPages,
   parseMineruPages,
 } from '../../services/mineru';
-import {
-  resolveSummaryOutputLanguage,
-} from '../../services/summarySource';
+import { prepareOverview } from './prepareOverview';
+import type { UseReaderLibraryActionsOptions } from './readerLibraryActionTypes';
 import {
   buildLibraryPreviewSummaryRequest,
   hasExistingMineruOutput,
@@ -52,9 +51,7 @@ import type {
 import {
   EMPTY_LIBRARY_PREVIEW_STATE,
   formatPaperSummaryForLibrary,
-  getModelRuntimeConfig,
   isModelPresetConfigured,
-  textSignature,
   type LibraryPreviewLoadResult,
   type LibraryPreviewOutcome,
   type LibraryPreviewState,
@@ -88,11 +85,8 @@ export interface UseReaderLibraryPreviewOptions {
 
 export interface UseReaderLibraryPreviewResult {
   findExistingMineruJson: (item: WorkspaceItem) => Promise<Awaited<ReturnType<typeof readExistingMineruJson>>>;
-  generateLibraryPreview: (
-    item: WorkspaceItem,
-    force?: boolean,
-    options?: { allowGenerate?: boolean },
-  ) => Promise<LibraryPreviewOutcome>;
+  generateLibraryPreview: UseReaderLibraryActionsOptions['generateLibraryPreview'];
+  persistNativeLibraryOverview: (item: WorkspaceItem, summary: PaperSummary, sourceKey: string) => Promise<void>;
   handleLibraryPreviewSync: (payload: LibraryPreviewSyncPayload) => void;
   itemParseStatusMap: Record<string, boolean | undefined>;
   libraryPreviewStates: Record<string, LibraryPreviewState>;
@@ -141,7 +135,6 @@ export function useReaderLibraryPreview({
   summaryModelPreset,
 }: UseReaderLibraryPreviewOptions): UseReaderLibraryPreviewResult {
   const libraryPreviewRequestIdRef = useRef<Record<string, number>>({});
-  const savedNativeSummaryKeysRef = useRef<Set<string>>(new Set());
 
   const [libraryPreviewStates, setLibraryPreviewStates] = useState<
     Record<string, LibraryPreviewState>
@@ -176,7 +169,7 @@ export function useReaderLibraryPreview({
   );
 
   const persistNativeLibraryOverview = useCallback(
-    async (item: WorkspaceItem, summary: PaperSummary, sourceKey: string) => {
+    async (item: WorkspaceItem, summary: PaperSummary, sourceKey: string, onlyIfSummaryMissing = false) => {
       if (item.source !== 'native-library') {
         return;
       }
@@ -187,25 +180,11 @@ export function useReaderLibraryPreview({
         throw new Error('模型返回了空的概览内容，请重试或更换模型。');
       }
 
-      const saveKey = `${item.itemKey}::${sourceKey || 'overview'}::${textSignature(summaryText)}`;
-
-      if (savedNativeSummaryKeysRef.current.has(saveKey)) {
-        window.dispatchEvent(
-          new CustomEvent('paperquay:native-summary-updated', {
-            detail: {
-              paperId: item.itemKey,
-              aiSummary: summaryText,
-            },
-          }),
-        );
-        return;
-      }
-
       const updatedPaper = await updateLibraryPaper({
         paperId: item.itemKey,
+        onlyIfSummaryMissing,
         aiSummary: summaryText,
       });
-      savedNativeSummaryKeysRef.current.add(saveKey);
 
       window.dispatchEvent(
         new CustomEvent('paperquay:native-summary-updated', {
@@ -220,14 +199,6 @@ export function useReaderLibraryPreview({
   );
 
   const handleLibraryPreviewSync = useCallback((payload: LibraryPreviewSyncPayload) => {
-    if (payload.summary) {
-      void persistNativeLibraryOverview(
-        payload.item,
-        payload.summary,
-        payload.sourceKey ?? 'overview',
-      ).catch(() => undefined);
-    }
-
     if (payload.item.source === 'native-library' && payload.hasBlocks) {
       window.dispatchEvent(
         new CustomEvent('paperquay:native-mineru-status-updated', {
@@ -267,7 +238,7 @@ export function useReaderLibraryPreview({
         },
       };
     });
-  }, [persistNativeLibraryOverview]);
+  }, []);
 
   const findExistingMineruJson = useCallback(
     async (item: WorkspaceItem) =>
@@ -535,18 +506,14 @@ export function useReaderLibraryPreview({
     async (
       item: WorkspaceItem,
       force = false,
-      options?: {
-        allowGenerate?: boolean;
-        onError?: (message: string) => void;
-      },
+      options?: Parameters<UseReaderLibraryActionsOptions['generateLibraryPreview']>[2],
     ): Promise<LibraryPreviewOutcome> => {
       const allowGenerate = options?.allowGenerate ?? true;
+      const fillMissing = options?.onlyIfSummaryMissing === true;
       const cachedState = libraryPreviewStates[item.workspaceId];
 
       if (!force && cachedState) {
-        if (cachedState.loading || cachedState.summary) {
-          return 'loaded';
-        }
+        if (cachedState.loading && (!allowGenerate || cachedState.operation?.status === 'running')) return 'skipped';
 
         if (cachedState.hasBlocks && !allowGenerate) {
           setLibraryPreviewStates((current) => ({
@@ -573,7 +540,7 @@ export function useReaderLibraryPreview({
       setLibraryPreviewStates((current) => ({
         ...current,
         [item.workspaceId]: {
-          summary: force ? null : current[item.workspaceId]?.summary ?? null,
+          summary: current[item.workspaceId]?.summary ?? null,
           loading: true,
           error: '',
           operation: allowGenerate
@@ -603,17 +570,14 @@ export function useReaderLibraryPreview({
       try {
         const previewContext = await loadLibraryPreviewBlocks(item);
         const summaryRequest = await resolveLibraryPreviewSummaryRequest(item, previewContext.blocks);
-        const {
-          summaryInputs,
-          sourceKey,
-          documentText,
-          errorMessage,
-        } = summaryRequest;
-        const historySummary =
-          loadPaperHistory(item.workspaceId)?.paperSummarySourceKey === sourceKey
-            ? loadPaperHistory(item.workspaceId)?.paperSummary ?? null
-            : null;
-        const cachedSummary = force ? null : await tryLoadSavedPreviewSummary(item, sourceKey);
+        const { summaryInputs, documentText, errorMessage } = summaryRequest;
+        const prepared = summaryModelPreset
+          ? await prepareOverview(item, summaryModelPreset, settings, { blocks: summaryInputs, documentText })
+          : null;
+        const sourceKey = prepared?.sourceKey ?? '';
+        const history = loadPaperHistory(item.workspaceId);
+        const historySummary = sourceKey && history?.paperSummarySourceKey === sourceKey ? history.paperSummary : null;
+        const cachedSummary = force || !sourceKey ? null : await tryLoadSavedPreviewSummary(item, sourceKey);
 
         if (libraryPreviewRequestIdRef.current[item.workspaceId] !== requestId) {
           return 'skipped';
@@ -637,10 +601,14 @@ export function useReaderLibraryPreview({
               sourceKey,
             },
           }));
+          if (fillMissing) {
+            options?.onError?.(errorMessage);
+            return 'failed';
+          }
           return 'skipped';
         }
 
-        if (!force && historySummary) {
+        if (!force && !cachedSummary && historySummary) {
           setLibraryPreviewStates((current) => ({
             ...current,
             [item.workspaceId]: {
@@ -664,7 +632,7 @@ export function useReaderLibraryPreview({
               sourceKey,
             },
           }));
-          void persistNativeLibraryOverview(item, historySummary, sourceKey).catch(() => undefined);
+          if (fillMissing) await persistNativeLibraryOverview(item, historySummary, sourceKey, true);
           return 'loaded';
         }
 
@@ -692,11 +660,11 @@ export function useReaderLibraryPreview({
               sourceKey,
             },
           }));
-          void persistNativeLibraryOverview(item, cachedSummary, sourceKey).catch(() => undefined);
+          if (fillMissing) await persistNativeLibraryOverview(item, cachedSummary, sourceKey, true);
           return 'loaded';
         }
 
-        if (!summaryModelPreset || !isModelPresetConfigured(summaryModelPreset)) {
+        if (allowGenerate && (!prepared || !isModelPresetConfigured(summaryModelPreset))) {
           setLibraryPreviewStates((current) => ({
             ...current,
             [item.workspaceId]: {
@@ -731,7 +699,8 @@ export function useReaderLibraryPreview({
           return 'skipped';
         }
 
-        if (!force && cachedState?.summary && cachedState.sourceKey === sourceKey) {
+        if (!force && sourceKey && cachedState?.summary && cachedState.sourceKey === sourceKey) {
+          if (fillMissing) await persistNativeLibraryOverview(item, cachedState.summary, sourceKey, true);
           setLibraryPreviewStates((current) => ({
             ...current,
             [item.workspaceId]: {
@@ -751,14 +720,14 @@ export function useReaderLibraryPreview({
           return 'loaded';
         }
 
-        if (!allowGenerate) {
+        if (!allowGenerate || !prepared || options?.canGenerate?.() === false) {
           setLibraryPreviewStates((current) => ({
             ...current,
             [item.workspaceId]: {
               summary: null,
               loading: false,
               error: '',
-              operation: current[item.workspaceId]?.operation ?? null,
+              operation: allowGenerate ? null : current[item.workspaceId]?.operation ?? null,
               hasBlocks: Boolean(documentText.trim()) || previewContext.blocks.length > 0,
               blockCount: previewContext.blocks.length,
               currentPdfName: previewContext.currentPdfName,
@@ -790,29 +759,14 @@ export function useReaderLibraryPreview({
           },
         }));
 
-        const summary = await summarizeDocumentOpenAICompatible({
-          baseUrl: summaryModelPreset.baseUrl,
-          apiKey: summaryModelPreset.apiKey.trim(),
-          model: summaryModelPreset.model,
-          apiMode: summaryModelPreset.apiMode,
-          cliKind: summaryModelPreset.cliKind,
-          cliPath: summaryModelPreset.cliPath,
-          temperature: getModelRuntimeConfig(settings, 'summary').temperature,
-          reasoningEffort: getModelRuntimeConfig(settings, 'summary').reasoningEffort,
-          title: item.title,
-          authors: item.creators || undefined,
-          year: item.year || undefined,
-          outputLanguage: resolveSummaryOutputLanguage(settings),
-          blocks: summaryInputs,
-          documentText,
-        });
+        const summary = await summarizeDocumentOpenAICompatible(prepared.options, { ...prepared.job, force });
 
         if (libraryPreviewRequestIdRef.current[item.workspaceId] !== requestId) {
           return 'skipped';
         }
 
+        await persistNativeLibraryOverview(item, summary, sourceKey, fillMissing);
         await savePreviewSummary(item, sourceKey, summary).catch(() => undefined);
-        await persistNativeLibraryOverview(item, summary, sourceKey);
 
         setLibraryPreviewStates((current) => ({
           ...current,
@@ -853,7 +807,7 @@ export function useReaderLibraryPreview({
         setLibraryPreviewStates((current) => ({
           ...current,
           [item.workspaceId]: {
-            summary: null,
+            summary: current[item.workspaceId]?.summary ?? null,
             loading: false,
             error: errorText,
             operation: createPaperTaskState(
@@ -912,6 +866,7 @@ export function useReaderLibraryPreview({
     findExistingMineruJson,
     generateLibraryPreview,
     handleLibraryPreviewSync,
+    persistNativeLibraryOverview,
     itemParseStatusMap,
     libraryPreviewStates,
     libraryTranslationSnapshots,

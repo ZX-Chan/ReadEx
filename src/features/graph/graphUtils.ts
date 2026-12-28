@@ -911,8 +911,8 @@ export function buildFallbackRelatedWorkOutline(params: {
 
   lines.push(
     isEn
-      ? '> Tip: Configure an AI model in Settings to generate a full narrative Related Work synthesis.'
-      : '> 提示：在「设置 → AI 模型」中配置模型后，可一键生成完整学术叙事版 Related Work 提纲。',
+      ? '> Configure a model in Settings → Models & connections to generate a full Related Work outline.'
+      : '> 在「设置 → 模型与连接」中配置模型后，可生成完整的 Related Work 提纲。',
   );
 
   return lines.filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
