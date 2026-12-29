@@ -9,6 +9,7 @@ import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { SideDrawer } from '../../components/SideDrawer';
 import { LocalDialog } from '../../components/LocalDialog';
 import { publicationSearch } from '../../../electron/backend/publicationSearch.mjs';
 import { citationIdentity } from '../../../electron/backend/publicationIdentifiers.mjs';
@@ -2247,6 +2248,7 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         categoryIds: orderedIds,
       });
       setCategories(nextCategories);
+      if (currentParentId !== nextParentId) setSearchRetry(value => value + 1);
       setStatusMessage(l('分类顺序已更新', 'Category order updated'));
     } catch (nextError) {
       const message =
@@ -2271,7 +2273,9 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
       });
 
       setCategories(await listLibraryCategories());
-      setSelectedCategoryId(movedCategory.id);
+      // Moving a folder is not a navigation request. Re-run the current
+      // query in case its descendants changed while preserving the filter.
+      setSearchRetry(value => value + 1);
       setStatusMessage(
         parentId
           ? l(`已调整分类层级：${movedCategory.name}`, `Updated category hierarchy: ${movedCategory.name}`)
@@ -3332,11 +3336,9 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
         </div>
       ) : null}
 
-      {!showInlineCategorySidebar && categoryDrawerOpen ? (
-        <div
-          className="absolute inset-0 z-50 flex bg-black/25"
-          onClick={() => setCategoryDrawerOpen(false)}
-        >
+      {!canShowInlineSidebar && (
+        <SideDrawer side="left" open={categoryDrawerOpen} className="z-50 bg-black/25"
+          onClose={() => setCategoryDrawerOpen(false)}>
           <div
             data-tour="library-sidebar"
             className="h-full w-[min(260px,84%)] overflow-hidden bg-[var(--pq-sidebar)] shadow-[var(--pq-shadow-dialog)]"
@@ -3378,14 +3380,12 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
               onClose={() => setCategoryDrawerOpen(false)}
             />
           </div>
-        </div>
-      ) : null}
+        </SideDrawer>
+      )}
 
-      {!showInlineDetailsPanel && detailsDrawerOpen ? (
-        <div
-          className="absolute inset-0 z-50 flex justify-end bg-black/20 p-2"
-          onClick={() => setDetailsDrawerOpen(false)}
-        >
+      {!isWideLayout && (
+        <SideDrawer side="right" open={detailsDrawerOpen} className="z-50 justify-end bg-black/20 p-2"
+          onClose={() => setDetailsDrawerOpen(false)}>
           <div
             data-tour="ai-summary"
             className="h-full w-[min(360px,92%)] overflow-hidden rounded-[var(--pq-radius-lg)] shadow-[var(--pq-shadow-dialog)]"
@@ -3393,8 +3393,8 @@ function getConfirmSkipKey(dialog: LibraryConfirmDialogState | null): string {
           >
             {renderDetails(selectedPaper, () => setDetailsDrawerOpen(false))}
           </div>
-        </div>
-      ) : null}
+        </SideDrawer>
+      )}
 
       {dropActive ? (
         <div className="pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-[var(--pq-radius-lg)] border-2 border-dashed border-[var(--pq-accent-border-strong)] bg-[var(--pq-accent-bg)] text-center">

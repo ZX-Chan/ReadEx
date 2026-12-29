@@ -1,0 +1,165 @@
+/* Book layout lives on the reader chrome only. Never tint the PDF canvas or
+   touch its text layer, annotation geometry or zoom. */
+:root[data-reader-layout="page"] {
+  --rx-book-font: Georgia, "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", SimSun, serif;
+  --rx-book-rule: color-mix(in srgb, var(--pq-accent) 27%, var(--pq-border-subtle));
+}
+:root[data-reader-layout="page"] .rx-document-reader .rx-reader-title {
+  font-family: var(--rx-book-font);
+  letter-spacing: .006em;
+}
+:root[data-reader-layout="page"] .pq-reader-sidebar-chat-area {
+  --rx-margin-paper: color-mix(in srgb, var(--pq-accent) 3%, var(--pq-surface-1));
+  background: var(--rx-margin-paper);
+}
+:root[data-reader-layout="page"] .pq-reader-sidebar-chat-toolbar-container {
+  border-bottom: 1px solid var(--rx-book-rule);
+  background: transparent;
+}
+.rx-folio-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow: hidden;
+}
+.rx-folio-title i {
+  color: var(--pq-accent);
+  font: bold italic 1.32rem/1.3 Georgia, serif;
+  letter-spacing: -.03em;
+  padding-inline: 2px;
+}
+.rx-folio-title span {
+  border-left: 1px solid var(--rx-book-rule);
+  padding-left: 12px;
+  color: var(--pq-text-muted);
+  font-size: .75rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-reader-layout="page"] .pq-reader-sidebar-chat-scroll {
+  padding: 1.5rem clamp(14px, 5.5cqi, 32px);
+}
+:root[data-reader-layout="page"] .pq-buddy-starter {
+  align-items: flex-start;
+  padding: clamp(0px, 6vh, 4rem) 0 1rem;
+}
+:root[data-reader-layout="page"] .pq-buddy-starter-inner { width: min(100%, 460px); }
+.rx-bookplate {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  border-bottom: 1px solid var(--pq-accent);
+  padding-bottom: 13px;
+  margin-bottom: 18px;
+  font: 3.6rem/1 Georgia, serif;
+  letter-spacing: -.045em;
+  font-variant-numeric: lining-nums;
+  color: var(--pq-accent);
+}
+.rx-bookplate small {
+  font: italic 1.15rem/1 Georgia, serif;
+  color: var(--pq-text-muted);
+  letter-spacing: 0;
+}
+.rx-bookplate div {
+  margin-left: auto;
+  align-self: center;
+  width: min(53%, 200px);
+  aspect-ratio: 3;
+  overflow: hidden;
+  border-radius: 2px;
+}
+.rx-bookplate svg { width: 100%; height: 100%; }
+:root[data-reader-layout="page"] .pq-buddy-starter h2 {
+  font: 600 1.32rem/1.5 var(--rx-book-font);
+  overflow-wrap: anywhere;
+}
+:root[data-reader-layout="page"] .pq-buddy-prompts {
+  counter-reset: suggestion;
+  border-bottom: 1px solid var(--rx-book-rule);
+}
+:root[data-reader-layout="page"] .pq-buddy-prompts button {
+  min-height: 48px;
+  padding-inline: 0;
+  border-color: var(--rx-book-rule);
+  color: var(--pq-text);
+  font-size: .875rem;
+  gap: 14px;
+}
+:root[data-reader-layout="page"] .pq-buddy-prompts button:hover { color: var(--pq-accent); }
+:root[data-reader-layout="page"] .pq-buddy-prompts button > svg:first-child { display: none; }
+:root[data-reader-layout="page"] .pq-buddy-prompts button::before {
+  counter-increment: suggestion;
+  content: counter(suggestion, decimal-leading-zero);
+  color: var(--pq-accent);
+  font: italic .88rem/1 Georgia, serif;
+}
+:root[data-reader-layout="page"] .rx-chat-entries { counter-reset: question; }
+:root[data-reader-layout="page"] .rx-chat-question {
+  align-items: flex-start;
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+}
+:root[data-reader-layout="page"] .rx-chat-question::before {
+  counter-increment: question;
+  content: "Q. " counter(question, decimal-leading-zero);
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+  color: var(--pq-accent);
+  font: italic .94rem/1.4 Georgia, serif;
+  margin-bottom: 8px;
+  background: linear-gradient(var(--rx-book-rule), var(--rx-book-rule)) right center / calc(100% - 4em) 1px no-repeat;
+}
+:root[data-reader-layout="page"] .rx-question-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  margin-top: 0;
+  padding: 0 0 0 10px;
+  color: var(--pq-text-muted);
+  background: var(--rx-margin-paper);
+}
+:root[data-reader-layout="page"] [data-reader-role="user"]:not(:first-child) { margin-top: 1.7rem; }
+:root[data-reader-layout="page"] .pq-chat-bubble-user {
+  border: none;
+  background: transparent;
+  padding: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+:root[data-reader-layout="page"] .pq-chat-bubble-user > div,
+:root[data-reader-layout="page"] .pq-chat-bubble-user p {
+  font: 600 1.08rem/1.62 var(--rx-book-font);
+  letter-spacing: .008em;
+}
+:root[data-reader-layout="page"] [data-assistant-reply-body] p {
+  line-height: 1.8;
+  font-size: .91rem;
+  margin-block: .58em;
+}
+:root[data-reader-layout="page"] .pq-reader-sidebar-chat-composer-footer {
+  border-top: 1px solid var(--rx-book-rule);
+  padding-block: 10px 14px;
+}
+:root[data-reader-layout="page"] .pq-assistant-composer {
+  background: var(--pq-surface-1);
+  border-radius: 6px;
+  border-color: var(--rx-book-rule);
+}
+:root[data-reader-layout="page"] .pq-assistant-composer:focus-within {
+  border-color: var(--pq-accent);
+  box-shadow: 0 0 0 1px var(--pq-accent);
+}
+@container pq-chat-area (max-width: 330px) {
+  .rx-folio-title span { display: none; }
+  .rx-bookplate { font-size: 2.8rem; }
+}
+@media (max-height: 740px) {
+  :root[data-reader-layout="page"] .pq-buddy-starter { padding-top: 0; }
+  :root[data-reader-layout="page"] .pq-buddy-prompts button { min-height: 36px; }
+  .rx-bookplate { font-size: 2.4rem; margin-bottom: 12px; }
+  .rx-bookplate div { width: min(42%, 130px); }
+}

@@ -144,6 +144,8 @@ export function ReaderWorkspaceHeader({
   onToggleHeaderCollapsed,
 }: ReaderWorkspaceHeaderProps) {
   const l = useLocaleText();
+  const creators = /^unknown authors?$/i.test(documentCreators?.trim() || '') ? '' : documentCreators;
+  const details = [creators, documentYear].filter(Boolean).join(' · ');
 
   return (
     <div
@@ -156,7 +158,7 @@ export function ReaderWorkspaceHeader({
         <div className="min-w-0">
           <div
             className={cn(
-              'truncate font-semibold tracking-tight text-[var(--pq-text)] transition-[font-size] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              'rx-reader-title truncate font-semibold tracking-tight text-[var(--pq-text)] transition-[font-size] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
               headerCollapsed ? 'text-pq-base' : 'text-pq-md sm:text-pq-md',
             )}
             title={documentTitle}
@@ -171,9 +173,10 @@ export function ReaderWorkspaceHeader({
             aria-hidden={headerCollapsed}
           >
             <div className="flex min-h-0 min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-pq-sm text-[var(--pq-text-muted)]">
-              <span className="truncate">{documentCreators || l('未知作者', 'Unknown Author')}</span>
-              {documentYear ? <span className="shrink-0">· {documentYear}</span> : null}
-              {currentPdfName ? <span className="pq-reader-header-file hidden truncate text-[var(--pq-text-faint)] md:inline" title={currentPdfName}>· {currentPdfName}</span> : null}
+              {details && <span className="truncate" title={details}>{details}</span>}
+              {currentPdfName && <span className={cn('pq-reader-header-file truncate text-[var(--pq-text-faint)]', details && 'hidden md:inline')} title={currentPdfName}>
+                {details && '· '}{currentPdfName}
+              </span>}
             </div>
           </div>
         </div>

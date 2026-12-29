@@ -2,7 +2,7 @@
   font-size: clamp(12px, .8125rem, 14px);
   letter-spacing: .005em;
 }
-.pq-top-workspaces .pq-app-topnav-item[aria-current='page']::after {
+.pq-top-workspaces:not([data-marker]) .pq-app-topnav-item[aria-current='page']::after {
   position: absolute;
   content: '';
   height: 2px;

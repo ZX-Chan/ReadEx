@@ -9,6 +9,12 @@ test('settings search locates the actual control in either language, including f
     ['预热', 'models', 'pref-prewarm-reader-cli'],
     ['coDEX', 'models', 'pref-local-cli'],
     ['agy', 'models', 'pref-local-cli'],
+    ['本地 CLI', 'models', 'pref-local-cli'],
+    ['local cli', 'models', 'pref-local-cli'],
+    ['hermes', 'models', 'pref-local-cli'],
+    ['opencode', 'models', 'pref-local-cli'],
+    ['pi', 'models', 'pref-local-cli'],
+    ['claude CLI', 'models', 'pref-local-cli'],
     ['功能绑定', 'models', 'pref-bindings'],
     ['备份', 'sync', 'pref-backup'],
     ['portable backup', 'sync', 'pref-backup'],
@@ -24,5 +30,8 @@ test('settings search locates the actual control in either language, including f
     const hit = findPreferences(word)[0];
     assert.deepEqual([hit?.section, hit?.target], [section, target], word);
   }
+  const local = findPreferences('codex')[0];
+  assert.equal(local.zh, '本地 CLI');
+  assert.equal(local.en, 'Local CLI');
   for (const word of ['WebDAV', 'RAG', 'MinerU', 'absent-control-2026']) assert.equal(findPreferences(word).length, 0);
 });

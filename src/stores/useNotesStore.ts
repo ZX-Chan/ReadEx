@@ -11,6 +11,8 @@ import {
 
 export const GLOBAL_NOTES_PAPER_ID = 'global-notes';
 
+let latestListRequest = 0;
+
 interface NotesState {
   notes: Note[];
   tags: NoteTagSummary[];
@@ -45,7 +47,9 @@ export const useNotesStore = create<NotesState>()((set, get) => ({
   setTag: (tag) => set({ tag }),
 
   async loadNotes(request = {}) {
+    const ticket = ++latestListRequest;
     const { search, tag } = get();
+    const isCurrent = () => ticket === latestListRequest && search === get().search && tag === get().tag;
     set({ loading: true, error: '' });
 
     try {
@@ -56,6 +60,7 @@ export const useNotesStore = create<NotesState>()((set, get) => ({
         ...request,
       });
 
+      if (!isCurrent()) return;
       set((state) => ({
         notes,
         activeNoteId:
@@ -64,13 +69,12 @@ export const useNotesStore = create<NotesState>()((set, get) => ({
             : notes[0]?.id ?? null,
       }));
     } catch (error) {
+      if (!isCurrent()) return;
       set({
-        notes: [],
-        activeNoteId: null,
         error: error instanceof Error ? error.message : '加载笔记失败',
       });
     } finally {
-      set({ loading: false });
+      if (isCurrent()) set({ loading: false });
     }
   },
 
@@ -137,7 +141,6 @@ export const useNotesStore = create<NotesState>()((set, get) => ({
         notes: state.notes
           .map((item) => (item.id === note.id ? note : item))
           .sort((left, right) => Number(right.isPinned) - Number(left.isPinned) || right.updatedAt - left.updatedAt),
-        activeNoteId: note.id,
       }));
       void get().refreshTags();
       return note;

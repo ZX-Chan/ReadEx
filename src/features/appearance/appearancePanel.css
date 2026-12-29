@@ -51,6 +51,19 @@
 }
 .rx-panorama-link:hover { background: var(--pq-hover); }
 .rx-appearance { font-size: var(--pq-ui-font-size, 14px); container: appearance / inline-size; }
+.rx-layout-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  color: var(--pq-text);
+}
+.rx-layout-choice .rx-mode-strip {
+  grid-template-columns: repeat(2, minmax(70px, 1fr));
+}
+.rx-layout-choice button { padding-inline: 10px; }
 .rx-mode-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

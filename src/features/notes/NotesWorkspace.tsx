@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
+import { Fold, navigateBranch, useDragExpand } from '../../components/Fold';
+import { countFolderItems } from '../../utils/folderTree';
+import { SideDrawer } from '../../components/SideDrawer';
+import { useClosingPanel } from '../../hooks/usePanelMotion';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import {
   Check,
-  ChevronDown,
   ChevronRight,
   Copy,
   FileText,
@@ -33,7 +36,7 @@ import {
   type OpenNoteEventDetail,
 } from '../../app/appEvents';
 import { listLibraryPapers } from '../../services/library';
-import { listNoteFolders, restoreNote, saveNoteFolders } from '../../services/notes';
+import { getNote, listNoteFolders, restoreNote, saveNoteFolders } from '../../services/notes';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import { useNotesStore } from '../../stores/useNotesStore';
@@ -42,7 +45,7 @@ import type { LiteraturePaper } from '../../types/library';
 import type { Note, NoteAnchor } from '../../types/notes';
 import { cn } from '../../utils/cn';
 import LibraryConfirmDialog from '../literature/components/LibraryConfirmDialog';
-import { NoteEditor } from './NoteEditor';
+import { NoteEditor, NotePreview } from './NoteEditor';
 import {
   copyTextToClipboard,
   NotesContextMenu,
@@ -132,7 +135,9 @@ function getFolderPath(folder: NoteFolder, folders: NoteFolder[]) {
   const names = [folder.name];
   let parentId = folder.parentId;
 
-  while (parentId) {
+  const seen = new Set([folder.id]);
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId);
     const parent = byId.get(parentId);
     if (!parent) break;
     names.unshift(parent.name);
@@ -140,24 +145,6 @@ function getFolderPath(folder: NoteFolder, folders: NoteFolder[]) {
   }
 
   return names.join(' / ');
-}
-
-function noteMatchesFolder(note: Note, folders: NoteFolder[], activeFolderId: string | null) {
-  if (!activeFolderId) return true;
-
-  const knownFolderIds = new Set(folders.map((folder) => folder.id));
-  const noteFolderId = note.folderId && knownFolderIds.has(note.folderId) ? note.folderId : null;
-
-  if (activeFolderId === UNCATEGORIZED_FOLDER_ID) {
-    return !noteFolderId;
-  }
-
-  const scopeIds = new Set([activeFolderId, ...getFolderDescendantIds(activeFolderId, folders)]);
-  return Boolean(noteFolderId && scopeIds.has(noteFolderId));
-}
-
-function filterNotesByFolder(notes: Note[], folders: NoteFolder[], activeFolderId: string | null) {
-  return notes.filter((note) => noteMatchesFolder(note, folders, activeFolderId));
 }
 
 function compareTreeNotes(left: Note, right: Note) {
@@ -302,7 +289,8 @@ interface FolderNoteTreeItemProps {
   depth: number;
   active: boolean;
   dragging: boolean;
-  onSelect: (noteId: string) => void;
+  onSelect: (noteId: string, keepDirectory?: boolean) => void;
+  onOpen: (noteId: string) => void;
   onDragStart: (event: DragEvent<HTMLElement>, note: Note) => void;
   onDragEnd: () => void;
   onContextMenu: (event: MouseEvent, note: Note) => void;
@@ -314,12 +302,14 @@ function FolderNoteTreeItem({
   active,
   dragging,
   onSelect,
+  onOpen,
   onDragStart,
   onDragEnd,
   onContextMenu,
 }: FolderNoteTreeItemProps) {
   return (
     <article
+      data-branch
       draggable
       aria-grabbed={dragging}
       className={cn('group relative py-0.5 transition-opacity', dragging ? 'opacity-45' : '')}
@@ -330,7 +320,29 @@ function FolderNoteTreeItem({
     >
       <button
         type="button"
+        data-branch-label
+        data-directory-note={note.id}
+        aria-current={active ? 'true' : undefined}
+        title={note.title}
         onClick={() => onSelect(note.id)}
+        onDoubleClick={() => onOpen(note.id)}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            if (!event.repeat) onOpen(note.id);
+          } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            const rows = Array.from(event.currentTarget.closest('[data-note-directory]')
+              ?.querySelectorAll<HTMLButtonElement>('[data-directory-note]') ?? []).filter(row => !row.closest('[inert]'));
+            const next = rows[rows.indexOf(event.currentTarget) + (event.key === 'ArrowUp' ? -1 : 1)];
+            if (next?.dataset.directoryNote) {
+              next.focus({ preventScroll: true });
+              next.scrollIntoView({ block: 'nearest' });
+              onSelect(next.dataset.directoryNote, true);
+            }
+          }
+        }}
         className={cn(
           'relative flex w-full min-w-0 items-center gap-2 rounded-[var(--pq-radius-sm)] px-2 py-1.5 text-left text-xs transition',
           active
@@ -367,7 +379,8 @@ interface FolderTreeItemProps {
   folderEditDraft: FolderEditDraft | null;
   onSelect: (folderId: string) => void;
   onToggle: (folderId: string) => void;
-  onNoteSelect: (noteId: string) => void;
+  onNoteSelect: (noteId: string, keepDirectory?: boolean) => void;
+  onNoteOpen: (noteId: string) => void;
   onNoteDragStart: (event: DragEvent<HTMLElement>, note: Note) => void;
   onNoteDragEnd: () => void;
   onNoteContextMenu: (event: MouseEvent, note: Note) => void;
@@ -395,6 +408,7 @@ function FolderTreeItem({
   onSelect,
   onToggle,
   onNoteSelect,
+  onNoteOpen,
   onNoteDragStart,
   onNoteDragEnd,
   onNoteContextMenu,
@@ -406,6 +420,7 @@ function FolderTreeItem({
   onFolderEditCancel,
   onContextMenu,
 }: FolderTreeItemProps) {
+  const l = useLocaleText();
   const children = childrenByParent.get(folder.id) ?? [];
   const directNotes = notesByFolder.get(folder.id) ?? [];
   const expanded = expandedFolderIds.has(folder.id);
@@ -416,7 +431,7 @@ function FolderTreeItem({
   const expandable = children.length > 0 || directNotes.length > 0 || creatingChild;
 
   return (
-    <div>
+    <div data-branch>
       {renaming ? (
         <FolderInlineEditor
           depth={depth}
@@ -443,25 +458,22 @@ function FolderTreeItem({
               'flex h-6 w-5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition',
               expandable ? 'hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]' : 'opacity-0',
             )}
-            aria-label={expanded ? '折叠分类' : '展开分类'}
+            data-branch-toggle
+            aria-expanded={expandable ? expanded : undefined}
+            aria-label={(expanded ? l('收起', 'Collapse') : l('展开', 'Expand')) + ' ' + folder.name}
             disabled={!expandable}
           >
-            {expanded ? (
-              <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.8} />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.8} />
-            )}
+            <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.8} />
           </button>
 
           <button
             type="button"
+            data-branch-label
+            aria-expanded={expandable ? expanded : undefined}
             onClick={() => onSelect(folder.id)}
             onDragOver={(event) => onFolderDragOver(event, folder)}
             onDragLeave={(event) => onFolderDragLeave(event, folder)}
             onDrop={(event) => onFolderDrop(event, folder)}
-            onDoubleClick={() => {
-              if (expandable) onToggle(folder.id);
-            }}
             className={cn(
               'flex min-w-0 flex-1 items-center justify-between gap-2 rounded-[var(--pq-radius-sm)] border border-transparent px-2 py-1.5 text-xs transition',
               dragTarget
@@ -487,8 +499,8 @@ function FolderTreeItem({
         </div>
       )}
 
-      {(expanded || creatingChild) && (directNotes.length > 0 || children.length > 0 || creatingChild) ? (
-        <div className="mt-0.5 space-y-0.5">
+      {expandable && <Fold open={expanded || creatingChild}>{() => (
+        <div className="pt-0.5 space-y-0.5">
           {creatingChild ? (
             <FolderInlineEditor
               depth={depth + 1}
@@ -508,6 +520,7 @@ function FolderTreeItem({
               active={note.id === activeNoteId}
               dragging={draggingNoteId === note.id}
               onSelect={onNoteSelect}
+              onOpen={onNoteOpen}
               onDragStart={onNoteDragStart}
               onDragEnd={onNoteDragEnd}
               onContextMenu={onNoteContextMenu}
@@ -530,6 +543,7 @@ function FolderTreeItem({
               onSelect={onSelect}
               onToggle={onToggle}
               onNoteSelect={onNoteSelect}
+              onNoteOpen={onNoteOpen}
               onNoteDragStart={onNoteDragStart}
               onNoteDragEnd={onNoteDragEnd}
               onNoteContextMenu={onNoteContextMenu}
@@ -543,7 +557,7 @@ function FolderTreeItem({
             />
           ))}
         </div>
-      ) : null}
+      )}</Fold>}
     </div>
   );
 }
@@ -742,7 +756,9 @@ export function NotesWorkspace() {
   const [contextMenu, setContextMenu] = useState<WorkspaceContextMenu | null>(null);
   const [folders, setFolders] = useState<NoteFolder[]>([]);
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
-  const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(() => new Set());
+  // Notes and folders load separately. The first paint of either collection
+  // must already have its default expansion state.
+  const [expandedFolderIds, setExpandedFolderIds] = useState(() => new Set([UNCATEGORIZED_FOLDER_ID]));
   const hasAutoExpandedFoldersRef = useRef(false);
   const [draggingNoteId, setDraggingNoteId] = useState<string | null>(null);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
@@ -829,63 +845,65 @@ export function NotesWorkspace() {
     [activeTabId, tabs],
   );
 
-  const activeNote = useMemo(
-    () => {
-      const targetNoteId = activeNoteTab?.noteId ?? activeNoteId;
-
-      return notes.find((note) => note.id === targetNoteId) ?? notes[0] ?? null;
-    },
-    [activeNoteId, activeNoteTab?.noteId, notes],
-  );
-
+  // The directory can be filtered while an independently opened note is still
+  // being edited. Never substitute the first search result for an open tab.
+  const editedId = activeNoteTab?.noteId;
+  const listed = notes.find(item => item.id === (editedId ?? activeNoteId));
+  const [outsideList, setOutsideList] = useState<Note | null>(null);
+  useEffect(() => {
+    if (!editedId || listed) {
+      // Keep the displayed note mounted while a changed filter removes its
+      // row and the individual record is fetched.
+      setOutsideList(editedId && listed ? listed : null);
+      return;
+    }
+    let current = true;
+    void getNote(editedId).then(item => {
+      if (current) setOutsideList(item);
+    }).catch(() => { if (current) setOutsideList(null); });
+    return () => { current = false; };
+  }, [editedId, listed, notes]);
+  const activeNote = listed ?? (editedId
+    ? outsideList?.id === editedId ? outsideList : null
+    : notes[0] ?? null);
+  useEffect(() => { setLiveOutline(null); }, [editedId]);
   const childrenByParent = useMemo(() => buildFolderChildren(folders), [folders]);
   const notesByFolder = useMemo(() => groupNotesByDirectFolder(notes, folders), [folders, notes]);
-  const uncategorizedCount = useMemo(
-    () => filterNotesByFolder(notes, folders, UNCATEGORIZED_FOLDER_ID).length,
-    [folders, notes],
-  );
-  const folderNoteCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-
-    for (const folder of folders) {
-      counts.set(folder.id, filterNotesByFolder(notes, folders, folder.id).length);
-    }
-
-    return counts;
-  }, [folders, notes]);
+  const uncategorizedCount = notesByFolder.get(null)?.length ?? 0;
+  const folderNoteCounts = useMemo(() => countFolderItems(folders, notesByFolder), [folders, notesByFolder]);
   const creatingRootFolder = folderEditDraft?.kind === 'create' && folderEditDraft.parentId === null;
 
-  useEffect(() => {
-    if (loading || hasAutoExpandedFoldersRef.current) return;
-    if (folders.length === 0 && notes.length === 0) return;
+  useLayoutEffect(() => {
+    if (!folders.length || hasAutoExpandedFoldersRef.current) return;
     hasAutoExpandedFoldersRef.current = true;
-    setExpandedFolderIds((current) => {
+    setExpandedFolderIds(current => {
       const next = new Set(current);
-      if (notes.some((note) => !note.folderId)) {
-        next.add(UNCATEGORIZED_FOLDER_ID);
-      }
       for (const folder of folders) {
-        if (!folder.parentId) {
-          next.add(folder.id);
-        }
+        if (!folder.parentId) next.add(folder.id);
       }
       return next;
     });
-  }, [folders, loading, notes]);
+  }, [folders]);
 
+  // A search reveals matching paths without changing the normal directory.
+  // A manual collapse wins until the filter changes, even while results load.
+  const query = search.trim();
+  const filtering = Boolean(query || tag);
+  const [filterFolds, setFilterFolds] = useState(() => new Map<string, boolean>());
+  useLayoutEffect(() => {
+    setFilterFolds(current => current.size ? new Map() : current);
+  }, [query, tag]);
   const effectiveExpandedFolderIds = useMemo(() => {
-    if (!search.trim()) return expandedFolderIds;
+    if (!filtering) return expandedFolderIds;
     const next = new Set(expandedFolderIds);
-    if (uncategorizedCount > 0) {
-      next.add(UNCATEGORIZED_FOLDER_ID);
-    }
-    for (const folder of folders) {
-      if ((folderNoteCounts.get(folder.id) ?? 0) > 0) {
-        next.add(folder.id);
-      }
+    if (uncategorizedCount) next.add(UNCATEGORIZED_FOLDER_ID);
+    for (const id of folderNoteCounts.keys()) next.add(id);
+    for (const [id, open] of filterFolds) {
+      if (open) next.add(id);
+      else next.delete(id);
     }
     return next;
-  }, [expandedFolderIds, folderNoteCounts, folders, search, uncategorizedCount]);
+  }, [expandedFolderIds, folderNoteCounts, filtering, filterFolds, uncategorizedCount]);
 
   const uncategorizedExpanded = effectiveExpandedFolderIds.has(UNCATEGORIZED_FOLDER_ID);
 
@@ -903,38 +921,48 @@ export function NotesWorkspace() {
   const openNote = useCallback(
     (noteId: string) => {
       const note = notes.find((item) => item.id === noteId);
-
       setActiveNoteId(noteId);
-      if (note) {
-        openNoteTab(note.id, note.title || '未命名笔记');
-      }
+      setLeftDrawerOpen(false);
+      setRightDrawerOpen(false);
+      openNoteTab(noteId, note?.title || '未命名笔记');
     },
     [notes, openNoteTab, setActiveNoteId],
   );
 
-  const toggleFolder = useCallback((folderId: string) => {
-    setExpandedFolderIds((current) => {
+  const previewNote = (noteId: string, keepDirectory = false) => {
+    setActiveNoteId(noteId);
+    if (isCompactNotes && !keepDirectory) setLeftDrawerOpen(false);
+  };
+
+  const setFolderOpen = useCallback((id: string, open: boolean) => {
+    if (filtering) {
+      setFilterFolds(current => new Map(current).set(id, open));
+      return;
+    }
+    setExpandedFolderIds(current => {
+      if (current.has(id) === open) return current;
       const next = new Set(current);
-      if (next.has(folderId)) {
-        next.delete(folderId);
-      } else {
-        next.add(folderId);
-      }
+      if (open) next.add(id);
+      else next.delete(id);
       return next;
     });
-  }, []);
+  }, [filtering]);
+
+  const toggleFolder = (id: string) => setFolderOpen(id, !effectiveExpandedFolderIds.has(id));
+  const expandFolder = useCallback((id: string) => setFolderOpen(id, true), [setFolderOpen]);
+  useDragExpand(draggingNoteId && dragOverFolderId && !effectiveExpandedFolderIds.has(dragOverFolderId)
+    && childrenByParent.has(dragOverFolderId) ? dragOverFolderId : null, expandFolder);
 
   const selectFolder = useCallback((folderId: string | null) => {
     setActiveFolderId(folderId);
+    if (folderId) expandFolder(folderId);
     setTag(null);
-  }, [setTag]);
+  }, [expandFolder, setTag]);
 
   const startCreateFolder = useCallback((parentId: string | null = null) => {
     setFolderEditDraft({ kind: 'create', parentId, value: '' });
-    if (parentId) {
-      setExpandedFolderIds((current) => new Set(current).add(parentId));
-    }
-  }, []);
+    if (parentId) expandFolder(parentId);
+  }, [expandFolder]);
 
   const startRenameFolder = useCallback((folder: NoteFolder) => {
     setFolderEditDraft({ kind: 'rename', folderId: folder.id, value: folder.name });
@@ -963,9 +991,7 @@ export function NotesWorkspace() {
       persistFolders([...folders, { id, name, parentId }]);
       setActiveFolderId(id);
       setTag(null);
-      if (parentId) {
-        setExpandedFolderIds((current) => new Set(current).add(parentId));
-      }
+      if (parentId) expandFolder(parentId);
     } else {
       persistFolders(
         folders.map((item) => (item.id === folderEditDraft.folderId ? { ...item, name } : item)),
@@ -973,7 +999,7 @@ export function NotesWorkspace() {
     }
 
     setFolderEditDraft(null);
-  }, [folderEditDraft, folders, persistFolders, setTag]);
+  }, [folderEditDraft, folders, persistFolders, setTag, expandFolder]);
 
   const deleteFolder = useCallback((folder: NoteFolder) => {
     const removedIds = new Set([folder.id, ...getFolderDescendantIds(folder.id, folders)]);
@@ -987,7 +1013,6 @@ export function NotesWorkspace() {
     setPendingDeleteFolder(null);
     const removedIds = new Set([folder.id, ...getFolderDescendantIds(folder.id, folders)]);
 
-    const previousActiveNoteId = activeNoteId;
     persistFolders(folders.filter((item) => !removedIds.has(item.id)));
     setExpandedFolderIds((current) => {
       const next = new Set(current);
@@ -1006,12 +1031,9 @@ export function NotesWorkspace() {
 
     const affectedNotes = notes.filter((note) => note.folderId && removedIds.has(note.folderId));
     if (affectedNotes.length > 0) {
-      void Promise.all(affectedNotes.map((note) => updateWorkspaceNote(note.id, { folderId: null })))
-        .finally(() => {
-          if (previousActiveNoteId) setActiveNoteId(previousActiveNoteId);
-        });
+      void Promise.allSettled(affectedNotes.map(note => updateWorkspaceNote(note.id, { folderId: null })));
     }
-  }, [activeFolderId, activeNoteId, folders, notes, pendingDeleteFolder, persistFolders, setActiveNoteId, updateWorkspaceNote]);
+  }, [activeFolderId, folders, notes, pendingDeleteFolder, persistFolders, updateWorkspaceNote]);
 
   useEffect(() => {
     if (!activeNoteTab) {
@@ -1030,17 +1052,16 @@ export function NotesWorkspace() {
   }, [activeNote, updateNoteTabTitle]);
 
   useEffect(() => {
-    void loadNotes();
     void refreshTags();
     void listLibraryPapers({ allMatches: true, sortBy: 'updatedAt', sortDirection: 'desc' })
       .then(setPapers)
       .catch(() => setPapers([]));
-  }, [loadNotes, refreshTags]);
+  }, [refreshTags]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadNotes();
-    }, 220);
+    }, search ? 180 : 0);
 
     return () => window.clearTimeout(timer);
   }, [loadNotes, search, tag]);
@@ -1132,10 +1153,7 @@ export function NotesWorkspace() {
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     setDragOverFolderId(folder.id);
-    if ((childrenByParent.get(folder.id) ?? []).length > 0) {
-      setExpandedFolderIds((current) => new Set(current).add(folder.id));
-    }
-  }, [childrenByParent, draggingNoteId]);
+  }, [draggingNoteId]);
 
   const handleFolderDragLeave = useCallback((event: DragEvent<HTMLElement>, folder: NoteFolder) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -1246,7 +1264,7 @@ export function NotesWorkspace() {
       return [
         {
           id: 'open-note',
-          label: '打开笔记',
+          label: l('在新标签页编辑', 'Edit in tab'),
           tone: 'accent',
           icon: <FileText className="h-4 w-4" strokeWidth={1.8} />,
           onSelect: () => openNote(note.id),
@@ -1417,16 +1435,30 @@ export function NotesWorkspace() {
           </div>
         </div>
 
-        <label className="pq-input mt-3 flex h-8 items-center gap-2 rounded-[var(--pq-radius-md)] px-2.5">
+        <div className="pq-input mt-3 flex h-8 items-center gap-2 rounded-[var(--pq-radius-md)] px-2.5">
           <Search className="h-3.5 w-3.5 text-[var(--pq-text-faint)]" strokeWidth={1.8} />
           <input
             ref={searchInputRef}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder={l('搜索笔记...', 'Search notes...')}
+            onKeyDown={event => {
+              if (event.key !== 'Escape' || !search || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setSearch('');
+            }}
+            aria-label={l('搜索笔记', 'Search notes')}
+            placeholder={l('搜索笔记', 'Search notes')}
             className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--pq-text-faint)]"
           />
-        </label>
+          {search && (
+            <button type="button" className="pq-icon-button h-5 w-5 shrink-0"
+              aria-label={l('清空搜索', 'Clear search')}
+              onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}>
+              <X size={14} />
+            </button>
+          )}
+        </div>
 
         {error ? (
           <div className="mt-3 rounded-[var(--pq-radius-sm)] border border-[var(--pq-error-bg)] bg-[var(--pq-error-bg)] px-2.5 py-1.5 text-xs text-[var(--pq-error)]">
@@ -1436,14 +1468,14 @@ export function NotesWorkspace() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-3">
-        {loading ? (
+        {loading && !notes.length ? (
           <div className="space-y-1">
             <div className="h-7 animate-pulse rounded-[var(--pq-radius-sm)] bg-[var(--pq-bg-secondary)]" />
             <div className="h-7 animate-pulse rounded-[var(--pq-radius-sm)] bg-[var(--pq-bg-secondary)]" />
             <div className="h-7 animate-pulse rounded-[var(--pq-radius-sm)] bg-[var(--pq-bg-secondary)]" />
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-4" onKeyDown={navigateBranch}>
             <section className="space-y-1">
               <div className="px-2 text-pq-xs font-medium text-[var(--pq-text-faint)]">
                 {l('工作区', 'Workspace')}
@@ -1453,7 +1485,6 @@ export function NotesWorkspace() {
                 type="button"
                 onClick={() => {
                   selectFolder(null);
-                  if (isCompactNotes) setLeftDrawerOpen(false);
                 }}
                 className={cn(
                   'flex h-8 w-full items-center justify-between rounded-[var(--pq-radius-md)] px-2 text-xs transition',
@@ -1469,7 +1500,7 @@ export function NotesWorkspace() {
                 <span className="shrink-0 text-pq-xs text-[var(--pq-text-faint)]">{notes.length}</span>
               </button>
 
-              <div>
+              <div data-branch>
                 <div className="group flex items-center gap-1">
                   <button
                     type="button"
@@ -1481,24 +1512,18 @@ export function NotesWorkspace() {
                       'flex h-7 w-5 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-faint)] transition',
                       uncategorizedCount > 0 ? 'hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]' : 'opacity-0',
                     )}
-                    aria-label={uncategorizedExpanded ? '折叠未分类' : '展开未分类'}
+                    data-branch-toggle
+                    aria-expanded={uncategorizedCount ? uncategorizedExpanded : undefined}
+                    aria-label={uncategorizedExpanded ? l('收起未分类', 'Collapse uncategorized') : l('展开未分类', 'Expand uncategorized')}
                     disabled={uncategorizedCount === 0}
                   >
-                    {uncategorizedExpanded ? (
-                      <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    )}
+                    <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.8} />
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      selectFolder(UNCATEGORIZED_FOLDER_ID);
-                      if (isCompactNotes) setLeftDrawerOpen(false);
-                    }}
-                    onDoubleClick={() => {
-                      if (uncategorizedCount > 0) toggleFolder(UNCATEGORIZED_FOLDER_ID);
-                    }}
+                    data-branch-label
+                    aria-expanded={uncategorizedCount ? uncategorizedExpanded : undefined}
+                    onClick={() => selectFolder(UNCATEGORIZED_FOLDER_ID)}
                     onDragOver={handleUncategorizedDragOver}
                     onDragLeave={handleUncategorizedDragLeave}
                     onDrop={handleUncategorizedDrop}
@@ -1524,8 +1549,8 @@ export function NotesWorkspace() {
                   </button>
                 </div>
 
-                {uncategorizedExpanded ? (
-                  <div className="mt-0.5 space-y-0.5">
+                <Fold open={uncategorizedExpanded}>{() => (
+                  <div className="pt-0.5 space-y-0.5">
                     {(notesByFolder.get(null) ?? []).map((note) => (
                       <FolderNoteTreeItem
                         key={note.id}
@@ -1533,17 +1558,15 @@ export function NotesWorkspace() {
                         depth={1}
                         active={note.id === activeNote?.id}
                         dragging={draggingNoteId === note.id}
-                        onSelect={(noteId) => {
-                          openNote(noteId);
-                          if (isCompactNotes) setLeftDrawerOpen(false);
-                        }}
+                        onSelect={previewNote}
+                        onOpen={openNote}
                         onDragStart={handleNoteDragStart}
                         onDragEnd={handleNoteDragEnd}
                         onContextMenu={openNoteContextMenu}
                       />
                     ))}
                   </div>
-                ) : null}
+                )}</Fold>
               </div>
             </section>
 
@@ -1589,15 +1612,10 @@ export function NotesWorkspace() {
                   draggingNoteId={draggingNoteId}
                   dragOverFolderId={dragOverFolderId}
                   folderEditDraft={folderEditDraft}
-                  onSelect={(folderId) => {
-                    selectFolder(folderId);
-                    if (isCompactNotes) setLeftDrawerOpen(false);
-                  }}
+                  onSelect={selectFolder}
                   onToggle={toggleFolder}
-                  onNoteSelect={(noteId) => {
-                    openNote(noteId);
-                    if (isCompactNotes) setLeftDrawerOpen(false);
-                  }}
+                  onNoteSelect={previewNote}
+                  onNoteOpen={openNote}
                   onNoteDragStart={handleNoteDragStart}
                   onNoteDragEnd={handleNoteDragEnd}
                   onNoteContextMenu={openNoteContextMenu}
@@ -1629,23 +1647,44 @@ export function NotesWorkspace() {
   );
 
   const isStandaloneNoteTab = Boolean(activeNoteTab);
-  const notesGridTemplateColumns = isCompactNotes || isStandaloneNoteTab
-    ? isWideNotes && rightPanelOpen && isStandaloneNoteTab
-      ? 'minmax(0, 1fr) clamp(244px, 22vw, 300px)'
-      : 'minmax(0, 1fr)'
-    : isWideNotes && rightPanelOpen
-      ? 'clamp(236px, 20vw, 284px) minmax(0, 1fr) clamp(244px, 22vw, 300px)'
-      : 'clamp(228px, 22vw, 272px) minmax(0, 1fr)';
+  useLayoutEffect(() => {
+    if (isStandaloneNoteTab) return;
+    workspaceRef.current?.querySelector('[data-directory-note][aria-current=true]')
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [activeNote?.id, isStandaloneNoteTab, isCompactNotes, leftDrawerOpen]);
+
+  useEffect(() => {
+    if (!isCompactNotes) setLeftDrawerOpen(false);
+    if (isWideNotes) setRightDrawerOpen(false);
+  }, [isCompactNotes, isWideNotes]);
+
+  const outlineRef = useRef<HTMLDivElement>(null);
+  const showOutline = useClosingPanel(outlineRef, isWideNotes && rightPanelOpen ? 'outline' : null);
+  const directory = !isCompactNotes && !isStandaloneNoteTab;
+  const directoryWidth = isWideNotes ? 'clamp(236px, 20vw, 284px)' : 'clamp(228px, 22vw, 272px)';
+  const notesGridTemplateColumns = [directory && directoryWidth, 'minmax(0, 1fr)', isWideNotes && 'auto'].filter(Boolean).join(' ');
 
   return (
     <div
       ref={workspaceRef}
+      data-note-directory={!isStandaloneNoteTab || undefined}
+      onKeyDown={event => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.key !== 'Escape' ||
+          contextMenu || folderEditDraft || pendingDeleteNote || pendingDeleteFolder) return;
+        if (!leftDrawerOpen && !rightDrawerOpen) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const trigger = leftDrawerOpen ? '[data-note-sidebar]' : '[data-note-outline]';
+        setLeftDrawerOpen(false);
+        setRightDrawerOpen(false);
+        workspaceRef.current?.querySelector<HTMLButtonElement>(trigger)?.focus();
+      }}
       className="pq-notes-workspace relative grid h-full min-h-0 overflow-hidden bg-[var(--pq-surface-1)] text-[var(--pq-text)]"
       style={{
         gridTemplateColumns: notesGridTemplateColumns,
       }}
     >
-      {!isCompactNotes && !isStandaloneNoteTab ? leftSidebarContent : null}
+      {directory ? leftSidebarContent : null}
 
       <main className="relative flex h-full min-w-0 flex-col overflow-hidden bg-[var(--pq-bg-primary)]">
         {((isCompactNotes && !isStandaloneNoteTab) || !isWideNotes || !rightPanelOpen) ? (
@@ -1659,6 +1698,8 @@ export function NotesWorkspace() {
                     setRightDrawerOpen(false);
                   }}
                   className="pq-button h-8 px-2.5 text-xs"
+                  data-note-sidebar
+                  aria-expanded={leftDrawerOpen}
                   title={l('笔记目录', 'Notes Sidebar')}
                 >
                   <PanelLeft className="h-3.5 w-3.5" strokeWidth={1.8} />
@@ -1679,6 +1720,8 @@ export function NotesWorkspace() {
                   }
                 }}
                 className="pq-button h-8 px-2.5 text-xs"
+                data-note-outline
+                aria-expanded={rightDrawerOpen}
                 title={l('大纲与反链', 'Outline & Backlinks')}
               >
                 <PanelRightOpen className="h-3.5 w-3.5" strokeWidth={1.8} />
@@ -1688,62 +1731,74 @@ export function NotesWorkspace() {
           </div>
         ) : null}
 
-        <NoteEditor
-          key={activeNote?.id ?? 'empty'}
-          note={activeNote}
-          saving={saving}
-          notes={notes}
-          tags={tags}
-          papers={papers}
-          onUpdate={async (noteId, patch, options) => {
-            const updated = await updateWorkspaceNote(noteId, patch, {
-              ...options,
-              sourceId: options?.sourceId ?? NOTES_WORKSPACE_EDITOR_SOURCE_ID,
-            });
-            updateNoteTabTitle(updated.id, updated.title || '未命名笔记');
-            setNoteTabExternalUpdate(updated.id, false);
-            return updated;
-          }}
-          editorSourceId={NOTES_WORKSPACE_EDITOR_SOURCE_ID}
-          onExternalUpdateChange={setNoteTabExternalUpdate}
-          onOpenNote={openNote}
-          onTagClick={setTag}
-          onPaperClick={handleOpenPaper}
-          onJumpToNoteAnchor={handleJumpToNoteAnchor}
-          onLiveOutlineChange={setLiveOutline}
-        />
+        {activeNote && !isStandaloneNoteTab ? (
+          <NotePreview
+            key={activeNote.id}
+            note={activeNote}
+            onEdit={() => openNote(activeNote.id)}
+            onOpenNote={openNote}
+            onTagClick={setTag}
+            onPaperClick={handleOpenPaper}
+            onJumpToNoteAnchor={handleJumpToNoteAnchor}
+          />
+        ) : (
+          <NoteEditor
+            key={activeNote?.id ?? 'empty'}
+            note={activeNote}
+            saving={saving}
+            notes={notes}
+            tags={tags}
+            papers={papers}
+            onUpdate={async (noteId, patch, options) => {
+              const updated = await updateWorkspaceNote(noteId, patch, {
+                ...options,
+                sourceId: options?.sourceId ?? NOTES_WORKSPACE_EDITOR_SOURCE_ID,
+              });
+              setOutsideList(previous => previous?.id === updated.id ? updated : previous);
+              updateNoteTabTitle(updated.id, updated.title || '未命名笔记');
+              setNoteTabExternalUpdate(updated.id, false);
+              return updated;
+            }}
+            editorSourceId={NOTES_WORKSPACE_EDITOR_SOURCE_ID}
+            onExternalUpdateChange={setNoteTabExternalUpdate}
+            onOpenNote={openNote}
+            onTagClick={setTag}
+            onPaperClick={handleOpenPaper}
+            onJumpToNoteAnchor={handleJumpToNoteAnchor}
+            onLiveOutlineChange={setLiveOutline}
+          />
+        )}
       </main>
 
-      {isWideNotes && rightPanelOpen ? (
-        <NotesRightPanel note={activeNote} liveOutline={liveOutline} onJumpToNoteAnchor={handleJumpToNoteAnchor} onOpenNote={openNote} onClose={() => setRightPanelOpen(false)} />
-      ) : null}
+      {isWideNotes && showOutline && (
+        <div ref={outlineRef} className="rx-notes-outline min-h-0 overflow-hidden" data-closing={!rightPanelOpen || undefined}>
+          <NotesRightPanel note={activeNote} liveOutline={isStandaloneNoteTab ? liveOutline : null}
+            onJumpToNoteAnchor={handleJumpToNoteAnchor} onOpenNote={openNote} onClose={() => setRightPanelOpen(false)} />
+        </div>
+      )}
 
-      {isCompactNotes && !isStandaloneNoteTab && leftDrawerOpen ? (
-        <div
-          className="absolute inset-0 z-40 flex bg-black/30"
-          onClick={() => setLeftDrawerOpen(false)}
-        >
+      {isCompactNotes && !isStandaloneNoteTab && (
+        <SideDrawer side="left" open={leftDrawerOpen} className="z-40 bg-black/30"
+          onClose={() => setLeftDrawerOpen(false)}>
           <div
             className="h-full w-[min(288px,86%)] overflow-hidden bg-[var(--pq-surface-1)] shadow-[var(--pq-shadow-dialog)]"
             onClick={(event) => event.stopPropagation()}
           >
             {leftSidebarContent}
           </div>
-        </div>
-      ) : null}
+        </SideDrawer>
+      )}
 
-      {!isWideNotes && rightDrawerOpen ? (
-        <div
-          className="absolute inset-0 z-40 flex justify-end bg-black/30"
-          onClick={() => setRightDrawerOpen(false)}
-        >
+      {!isWideNotes && (
+        <SideDrawer side="right" open={rightDrawerOpen} className="z-40 justify-end bg-black/30"
+          onClose={() => setRightDrawerOpen(false)}>
           <div
             className="h-full w-[min(300px,86%)] overflow-hidden bg-[var(--pq-surface-1)] shadow-[var(--pq-shadow-dialog)]"
             onClick={(event) => event.stopPropagation()}
           >
             <NotesRightPanel
               note={activeNote}
-              liveOutline={liveOutline}
+              liveOutline={isStandaloneNoteTab ? liveOutline : null}
               onJumpToNoteAnchor={(note, anchor) => {
                 handleJumpToNoteAnchor(note, anchor);
                 setRightDrawerOpen(false);
@@ -1755,8 +1810,8 @@ export function NotesWorkspace() {
               onClose={() => setRightDrawerOpen(false)}
             />
           </div>
-        </div>
-      ) : null}
+        </SideDrawer>
+      )}
 
       {contextMenu ? (
         <NotesContextMenu

@@ -1097,6 +1097,16 @@ select.pq-input {
   min-height: 100%;
 }
 
+[data-note-preview] .pq-tiptap-editor .ProseMirror {
+  padding-inline: clamp(20px, 5vw, 56px);
+  cursor: text;
+  user-select: text;
+}
+
+[data-note-preview] .pq-tiptap-editor .ProseMirror > :first-child {
+  margin-top: 0;
+}
+
 .pq-note-editor-body {
   position: relative;
 }
@@ -1192,6 +1202,12 @@ select.pq-input {
   margin-top: 0.9em;
   font-size: 1.15rem;
   color: color-mix(in srgb, var(--pq-accent) 62%, var(--pq-text));
+}
+
+.pq-tiptap-editor .ProseMirror :is(h4, h5, h6) {
+  margin-top: 1em;
+  font-weight: 650;
+  line-height: 1.45;
 }
 
 .pq-tiptap-editor .ProseMirror strong {
@@ -1872,17 +1888,26 @@ select.pq-input {
 @keyframes pq-menu-drop {
   from {
     opacity: 0;
-    transform: translateY(-4px) scale(0.985);
+    translate: 0 var(--rx-menu-start, -4px);
+    scale: .99;
   }
   to {
     opacity: 1;
-    transform: none;
+    translate: none;
+    scale: none;
   }
 }
 
 .pq-model-menu,
-.pq-popover-in {
-  animation: pq-menu-drop 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.pq-popover-in,
+[data-menu-side] {
+  animation: pq-menu-drop 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-menu-side="down"] { transform-origin: center top; }
+[data-menu-side="up"] {
+  --rx-menu-start: 4px;
+  transform-origin: center bottom;
 }
 
 @keyframes pq-dialog-in {
@@ -1913,19 +1938,13 @@ select.pq-input {
   animation: pq-fade-in 160ms ease-out both;
 }
 
+/* Keep fixed menus and the PDF text layer in the same coordinate space. */
 @keyframes pq-view-in {
-  from {
-    opacity: 0;
-    transform: translateY(3px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  from { opacity: .74; }
 }
 
 .pq-view-in {
-  animation: pq-view-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pq-view-in 150ms ease-out;
 }
 
 .pq-shimmer-text {
@@ -2015,8 +2034,11 @@ select.pq-input {
 
 html[data-animations='off'] *,
 html[data-animations='off'] *::before,
-html[data-animations='off'] *::after {
+html[data-animations='off'] *::after,
+html[data-animations='off'] dialog::backdrop,
+html[data-animations='off'] details::details-content {
   transition-duration: 0ms !important;
+  transition-delay: 0ms !important;
   animation-duration: 0ms !important;
   animation-delay: 0ms !important;
   scroll-behavior: auto !important;
@@ -2025,8 +2047,11 @@ html[data-animations='off'] *::after {
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
+  *::after,
+  dialog::backdrop,
+  details::details-content {
     transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
     animation-duration: 0ms !important;
     animation-delay: 0ms !important;
     scroll-behavior: auto !important;

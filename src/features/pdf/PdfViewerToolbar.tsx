@@ -405,6 +405,7 @@ export function PdfViewerToolbar({
           return (
             <button
               key={`${activeColorTool}-${preset.id}`}
+              data-annotation-color
               type="button"
               aria-pressed={active}
               onClick={() => {
@@ -556,7 +557,7 @@ export function PdfViewerToolbar({
               const rect = event.currentTarget.getBoundingClientRect();
               setColorMenu({ x: rect.left, y: rect.bottom + 5 });
             }}>
-            <span className="h-4 w-4 rounded-full border border-[var(--pq-border)]" style={{ backgroundColor: activeToolColor }} />
+            <span key={activeToolColor} className="h-4 w-4 rounded-full border border-[var(--pq-border)]" style={{ backgroundColor: activeToolColor }} />
           </button>
           {colorMenu && (
             <FloatingMenuSurface x={colorMenu.x} y={colorMenu.y} onClose={() => setColorMenu(null)}

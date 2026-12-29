@@ -8,6 +8,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
+import { openExternalUrl } from '../../services/desktop';
 import { registerInstallSave } from '../../services/pendingWrites';
 import { mergeAttributes, Node as TiptapNode, type Editor, type Range } from '@tiptap/core';
 import {
@@ -35,7 +36,7 @@ import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import Mathematics from '@tiptap/extension-mathematics';
 import { Markdown } from '@tiptap/markdown';
 import { useLocaleText } from '../../i18n/uiLanguage';
-import { normalizeMarkdownMath } from '../../utils/markdown';
+import { noteMarkdownSource, parseNoteMarkdown, pasteNoteMarkdown } from './noteMarkdown';
 import { LiveMathInputRules } from './extensions/LiveMathInputRules';
 import { MathEditPopover, type MathEditTarget } from './MathEditPopover';
 import type { ResolvedPos } from '@tiptap/pm/model';
@@ -47,6 +48,7 @@ import {
   Bold,
   Code2,
   ClipboardPaste,
+  Pencil,
   Copy,
   FileText,
   Heading1,
@@ -112,7 +114,7 @@ import {
   type NoteEditorContextMenuState,
 } from './noteEditorBlockUtils.ts';
 import { normalizeTagInput, noteAnchorBlockFromAnchor } from './noteUtils';
-import { noteAnchorMarkdown, restoreNoteReferences } from './noteAnchorMarkdown';
+import { noteAnchorMarkdown } from './noteAnchorMarkdown';
 import {
   componentBlockNode,
   clearNoteEditorDraft,
@@ -296,7 +298,7 @@ function createNoteEditorSourceId() {
   return `note-editor-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
 }
 
-function NoteComponentBlockView({ node, selected, updateAttributes }: NodeViewProps) {
+function NoteComponentBlockView({ node, selected, updateAttributes, editor }: NodeViewProps) {
   const title = typeof node.attrs.title === 'string' && node.attrs.title.trim()
     ? node.attrs.title
     : 'Component';
@@ -310,6 +312,7 @@ function NoteComponentBlockView({ node, selected, updateAttributes }: NodeViewPr
         <div className="pq-note-component-kicker">Component</div>
         <input
           value={title}
+          readOnly={!editor.isEditable}
           onChange={(event) => updateAttributes({ title: event.target.value })}
           onMouseDown={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
@@ -633,34 +636,6 @@ async function readTextFromClipboard() {
 
 type NoteEditorViewMode = 'rich' | 'md-edit';
 
-function hasRichTiptapNodes(node: unknown): boolean {
-  if (!node || typeof node !== 'object') return false;
-  const record = node as { type?: string; content?: unknown[] };
-  if (
-    record.type === 'noteAnchorBlock' ||
-    record.type === 'noteAnchorLink' ||
-    record.type === 'wikiLink' ||
-    record.type === 'paperReference' ||
-    record.type === 'table' ||
-    record.type === 'image' ||
-    record.type === 'noteComponentBlock' ||
-    record.type === 'inlineMath' ||
-    record.type === 'blockMath'
-  ) {
-    return true;
-  }
-  return Array.isArray(record.content) && record.content.some(hasRichTiptapNodes);
-}
-
-function looksLikeMarkdownOrLatex(value: string): boolean {
-  return /(^|\n)#{1,6}\s|\$\$|\\\(|\\\[|\\begin\{|```|(^|\n)\s*[-*]\s+\S|\$[^$\n]+\$/m.test(value);
-}
-
-function detectDefaultNoteMode(_note: Note | null, _compact: boolean): NoteEditorViewMode {
-  // Always open in the single unified MarkText / Feishu-style WYSIWYG document mode.
-  return 'rich';
-}
-
 function getEditorMarkdownSafe(editor: Editor | null): string {
   if (!editor || editor.isDestroyed) return '';
   try {
@@ -680,6 +655,63 @@ function countMarkdownWords(value: string): number {
   const cjk = (cleaned.match(/[\u4e00-\u9fff]/g) ?? []).length;
   const words = (cleaned.replace(/[\u4e00-\u9fff]/g, ' ').match(/[A-Za-z0-9_]+/g) ?? []).length;
   return cjk + words;
+}
+
+/** A directory selection never registers editor drafts, mutations or autosave. */
+export function NotePreview({ note, onEdit, onJumpToNoteAnchor, onOpenNote, onTagClick, onPaperClick }:
+  Pick<NoteEditorProps, 'onJumpToNoteAnchor' | 'onOpenNote' | 'onTagClick' | 'onPaperClick'> & {
+    note: Note; onEdit: () => void;
+  }) {
+  const l = useLocaleText();
+  const jump = (id: string) => {
+    const anchor = note.anchors.find(item => item.id === id);
+    if (anchor) onJumpToNoteAnchor?.(note, anchor);
+  };
+  const content = useMemo(() => noteContentToTiptap(note), [note]);
+  const editor = useEditor({
+    editable: false, immediatelyRender: false, shouldRerenderOnTransaction: false,
+    content,
+    extensions: [
+      StarterKit.configure({ link: false, undoRedo: false, codeBlock: false }),
+      Link.configure({ openOnClick: false }), CodeBlockLowlight.configure({ lowlight }),
+      Highlight.configure({ multicolor: true }), TextStyle, Color, Image.configure({ allowBase64: true }),
+      EditableTable.configure({ resizable: false }), TableRow, TableCell, TableHeader,
+      TaskList, TaskItem.configure({ nested: true }),
+      Mathematics.configure({ katexOptions: { throwOnError: false, strict: 'ignore' } }),
+      NoteComponentBlock, NoteAnchorBlock.configure({ onClick: jump }),
+      NoteAnchorLink.configure({ HTMLAttributes: { class: 'pq-tiptap-token pq-tiptap-note-anchor' }, onClick: jump }),
+      WikiLink.configure({ HTMLAttributes: { class: 'pq-tiptap-token pq-tiptap-wiki-link' }, onClick: onOpenNote }),
+      HashTag.configure({ HTMLAttributes: { class: 'pq-tiptap-token pq-tiptap-hash-tag' }, onClick: onTagClick }),
+      PaperReference.configure({ HTMLAttributes: { class: 'pq-tiptap-token pq-tiptap-paper-ref' }, onClick: onPaperClick }),
+    ],
+  }, [note.id, note.updatedAt]);
+  return (
+    <section data-note-preview={note.id} className="flex min-h-0 flex-1 flex-col bg-[var(--pq-surface-1)]">
+      <header className="flex shrink-0 items-center gap-3 border-b border-[var(--pq-border-subtle)] px-5 py-3">
+        <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-[var(--pq-text)]" title={note.title}>
+          {note.title || l('未命名笔记', 'Untitled')}
+        </h2>
+        <button type="button" data-note-edit className="pq-button h-7 gap-1.5 px-2.5 text-pq-sm" onClick={onEdit}>
+          <Pencil size={14} />{l('编辑', 'Edit')}
+        </button>
+      </header>
+      <div className="pq-note-editor-body min-h-0 flex-1 overflow-y-auto" onClick={event => {
+        const link = (event.target as Element).closest('a');
+        if (!link) return;
+        event.preventDefault();
+        const href = link.getAttribute('href');
+        if (href && /^https?:\/\//i.test(href)) void openExternalUrl(href);
+      }} onKeyDown={event => {
+        const id = (event.target as Element).closest('[data-type="noteAnchorLink"]')?.getAttribute('data-note-anchor-id');
+        if (id && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          if (!event.repeat) jump(id);
+        }
+      }}>
+        <EditorContent editor={editor} className="pq-tiptap-editor" />
+      </div>
+    </section>
+  );
 }
 
 export function NoteEditor({
@@ -721,11 +753,12 @@ export function NoteEditor({
   const paperLinkRef = useRef<HTMLDivElement | null>(null);
   const [color, setColor] = useState(() => note?.color ?? '#fef3c7');
   const [revision, setRevision] = useState(0);
-  const [viewMode, setViewMode] = useState<NoteEditorViewMode>(() => detectDefaultNoteMode(note, compact));
+  const [viewMode, setViewMode] = useState<NoteEditorViewMode>('rich');
   const [markdownDraft, setMarkdownDraft] = useState(() => note?.content || note?.contentText || '');
   const [mathEditTarget, setMathEditTarget] = useState<MathEditTarget | null>(null);
   const editorInstanceRef = useRef<Editor | null>(null);
   const mdTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const sourceAtEntryRef = useRef('');
   const savedMarkdownRef = useRef(note?.content || note?.contentText || '');
   const savedMetaRef = useRef({
     title: note?.title ?? '',
@@ -945,7 +978,7 @@ export function NoteEditor({
 
   const editor = useEditor({
     extensions,
-    content: noteContentToTiptap(note),
+    content: noteContentToTiptap(null),
     immediatelyRender: false,
     shouldRerenderOnTransaction: false,
     editorProps: {
@@ -980,7 +1013,14 @@ export function NoteEditor({
       },
       handlePaste: (view, event) => {
         const files = getImageFilesFromDataTransfer(event.clipboardData);
-        if (files.length === 0) return false;
+        if (files.length === 0) {
+          if (event.clipboardData?.getData('text/html')) return false;
+          const current = editorInstanceRef.current;
+          if (!current || current.isDestroyed) return false;
+          const doc = pasteNoteMarkdown(event.clipboardData?.getData('text/plain') ?? '',
+            current.isActive('codeBlock') || current.isActive('code'));
+          return doc?.content ? current.commands.insertContent(doc.content) : false;
+        }
 
         event.preventDefault();
         return insertImageFilesIntoView(view, files);
@@ -1054,13 +1094,10 @@ export function NoteEditor({
 
       if (!text || editor.isDestroyed) return;
 
-      if (hasSelection) {
-        editor.chain().focus().insertContent(text).run();
-        return;
-      }
-
-      focusNoteBlock(editor, context.block, context.position);
-      editor.commands.insertContent(text);
+      if (!hasSelection) focusNoteBlock(editor, context.block, context.position);
+      const doc = pasteNoteMarkdown(text, editor.isActive('codeBlock') || editor.isActive('code'));
+      if (doc?.content) editor.chain().focus().insertContent(doc.content).run();
+      else editor.view.pasteText(text);
     };
 
     const tableEntries: NotesContextMenuEntry[] = context.inTable
@@ -1444,9 +1481,16 @@ export function NoteEditor({
       setTitle(draft.title);
       setTagText(draft.tagText);
       setColor(draft.color);
+      if (draft.markdown !== undefined) {
+        savedMarkdownRef.current = note?.content ?? '';
+        savedMetaRef.current = { title: nextTitle, tagText: nextTagText, color: nextColor };
+        sourceAtEntryRef.current = savedMarkdownRef.current;
+        setMarkdownDraft(draft.markdown);
+        setViewMode('md-edit');
+      }
 
       if (editor && !editor.isDestroyed) {
-        editor.commands.setContent(draft.snapshot.contentJson, { emitUpdate: false });
+        editor.chain().setMeta('addToHistory', false).setContent(draft.snapshot.contentJson, { emitUpdate: false }).run();
       }
 
       snapshotRef.current = draft.snapshot;
@@ -1501,50 +1545,18 @@ export function NoteEditor({
       savedMarkdownRef.current = nextMd;
       savedMetaRef.current = { title: nextTitle, tagText: nextTagText, color: nextColor };
       if (!sameNote || forceApplyIncoming) {
-        setViewMode(detectDefaultNoteMode(note, compact));
+        setViewMode('rich');
       }
     }
 
-    let appliedSignature = incomingSignature;
-    if (editor && !editor.isDestroyed) {
-      const isRawMarkdownNote = Boolean(!note?.contentJson && (note?.content || note?.contentText)?.trim());
-      const editorContentChanged = isRawMarkdownNote
-        ? true
-        : JSON.stringify(editor.getJSON()) !== JSON.stringify(incomingSnapshot.contentJson);
-      const shouldApplyContent =
-        !sameNote ||
-        forceApplyIncoming ||
-        (acceptSidebarWrite || (!editor.isFocused && !dirtyRef.current && editorContentChanged));
-
-      if (shouldApplyContent) {
-        if (isRawMarkdownNote) {
-          const mdSource = normalizeMarkdownMath(note?.content || note?.contentText || '');
-          try {
-            const parsed = editor.markdown?.parse(mdSource);
-            if (parsed) editor.commands.setContent(restoreNoteReferences(parsed, note?.anchors ?? []), { emitUpdate: false });
-            else editor.commands.setContent(mdSource, { contentType: 'markdown', emitUpdate: false });
-          } catch {
-            editor.commands.setContent(incomingSnapshot.contentJson, { emitUpdate: false });
-          }
-          snapshotRef.current = snapshotFromEditor(editor);
-          appliedSignature = signature({
-            title: nextTitle,
-            tagText: nextTagText,
-            color: nextColor,
-            snapshot: snapshotRef.current,
-          });
-        } else {
-          editor.commands.setContent(incomingSnapshot.contentJson, { emitUpdate: false });
-          snapshotRef.current = incomingSnapshot;
-        }
-      }
-    } else {
+    if (!sameNote || forceApplyIncoming || acceptSidebarWrite ||
+        (!editor.isFocused && !dirtyRef.current && incomingSignature !== lastSavedSignatureRef.current)) {
+      editor.chain().setMeta('addToHistory', false).setContent(incomingSnapshot.contentJson, { emitUpdate: false }).run();
       snapshotRef.current = incomingSnapshot;
     }
-
     loadedNoteIdRef.current = noteId;
     appliedUpdatedAtRef.current = note?.updatedAt ?? null;
-    lastSavedSignatureRef.current = appliedSignature;
+    lastSavedSignatureRef.current = incomingSignature;
     if (forceApplyIncoming || !sameNote) {
       externalNoteRef.current = null;
       setExternalUpdateState(false, noteId ?? undefined);
@@ -1566,7 +1578,8 @@ export function NoteEditor({
       noteId: note.id,
       baseUpdatedAt: appliedUpdatedAtRef.current ?? note.updatedAt ?? null,
       savedSignature: lastSavedSignatureRef.current,
-      draftSignature: currentSignature,
+      draftSignature: isMarkdownMode ? JSON.stringify([currentSignature, markdownDraft]) : currentSignature,
+      markdown: isMarkdownMode ? markdownDraft : undefined,
       title,
       tagText,
       color,
@@ -1574,7 +1587,7 @@ export function NoteEditor({
       pendingAnchors: Array.from(pendingAnchorsRef.current.values()),
       updatedAt: Date.now(),
     });
-  }, [color, currentSignature, dirty, hydrated, note, note?.id, note?.updatedAt, revision, tagText, title]);
+  }, [color, currentSignature, dirty, hydrated, isMarkdownMode, markdownDraft, note, note?.id, note?.updatedAt, revision, tagText, title]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed || !note || !pendingAnchorInsert) return;
@@ -1608,90 +1621,58 @@ export function NoteEditor({
     });
   }, [editor, note, onPendingAnchorInsertHandled, pendingAnchorInsert]);
 
+  // Build one patch for manual save, idle save and navigation. A rename
+  // must not regenerate the document or clear rich nodes in source mode.
+  const pendingPatch = useMemo(() => {
+    if (!note || !dirty) return null;
+    const snapshot = snapshotRef.current;
+    const text = isMarkdownMode ? markdownDraft : snapshot.contentText || collectText(snapshot.contentJson);
+    const meta = {
+      title: title.trim() || titleFromNoteContent(text),
+      color,
+      tags: normalizeTagInput(tagText),
+    };
+    const unchanged = isMarkdownMode
+      ? markdownDraft === savedMarkdownRef.current
+      : signature({ ...savedMetaRef.current, snapshot }) === lastSavedSignatureRef.current;
+    if (unchanged) return meta;
+
+    const links = {
+      linkedNoteTitles: extractWikiTitles(text),
+      linkedPaperIds: [...new Set([...linkedPaperIds, ...extractPaperRefs(text)])],
+      linkedPaperId: linkedPaperIds[0] ?? note.linkedPaperId ?? null,
+    };
+    const anchors = mergeAnchors(note.anchors, pendingAnchorsRef.current.values());
+    if (isMarkdownMode) {
+      return {
+        ...meta, ...links, anchors,
+        content: text, contentJson: null, contentHtml: null, contentText: text,
+        wordCount: countMarkdownWords(text),
+      };
+    }
+    const ids = extractNoteAnchorIds(snapshot.contentJson);
+    const used = anchors.filter(anchor => ids.has(anchor.id));
+    return {
+      ...meta, ...links,
+      content: getEditorMarkdownSafe(editor) || text,
+      contentJson: snapshot.contentJson, contentHtml: snapshot.contentHtml, contentText: text,
+      wordCount: snapshot.wordCount, anchors: used, pdfLocation: used[0]?.pdfLocation ?? null,
+    };
+  }, [color, dirty, editor, isMarkdownMode, linkedPaperIds, markdownDraft, note, revision, tagText, title]);
+
   const save = useCallback(async () => {
-    if (!note || saving || !dirty || selfSavingNoteIdRef.current === note.id) return;
+    if (!note || saving || !pendingPatch || selfSavingNoteIdRef.current === note.id) return;
     setFailedSaveId(null);
     const targetNoteId = note.id;
     const startedSeq = dirtySeqRef.current;
-    const tags = normalizeTagInput(tagText);
+    const snapshot = snapshotRef.current;
+    const nextTitle = pendingPatch.title;
     const sourceId = editorSourceIdRef.current;
     const expectedUpdatedAt = appliedUpdatedAtRef.current ?? note.updatedAt;
     selfSavingNoteIdRef.current = targetNoteId;
     try {
-      if (viewMode !== 'rich') {
-        const nextTitle = title.trim() || titleFromNoteContent(markdownDraft);
-        const wordCount = countMarkdownWords(markdownDraft);
-        const updatedNote = await onUpdate(
-          targetNoteId,
-          {
-            expectedUpdatedAt,
-            title: nextTitle,
-            color,
-            tags,
-            content: markdownDraft,
-            contentJson: null,
-            contentHtml: null,
-            contentText: markdownDraft,
-            wordCount,
-            linkedNoteTitles: extractWikiTitles(markdownDraft),
-            linkedPaperIds: [...new Set([...linkedPaperIds, ...extractPaperRefs(markdownDraft)])],
-            linkedPaperId: linkedPaperIds[0] ?? note.linkedPaperId ?? null,
-          },
-          { sourceId },
-        );
-        if (!updatedNote) { setFailedSaveId(targetNoteId); return; }
-        if (
-          lastDirtyPayloadRef.current?.noteId === targetNoteId &&
-          lastDirtyPayloadRef.current.seq === startedSeq
-        ) {
-          lastDirtyPayloadRef.current = null;
-          clearNoteEditorDraft(sourceId, targetNoteId);
-        }
-        if (loadedNoteIdRef.current === targetNoteId) {
-          appliedUpdatedAtRef.current = updatedNote?.updatedAt ?? note.updatedAt ?? Date.now();
-          savedMarkdownRef.current = markdownDraft;
-          savedMetaRef.current = { title: nextTitle, tagText, color };
-          setExternalUpdateState(false, targetNoteId);
-          setTitle(current => current === title ? nextTitle : current);
-          setRevision((value) => value + 1);
-        }
-        return;
-      }
-
-      const snapshot = editor ? snapshotFromEditor(editor) : snapshotRef.current;
-      snapshotRef.current = snapshot;
-      const contentText = snapshot.contentText || collectText(snapshot.contentJson);
-      const nextTitle = title.trim() || titleFromNoteContent(contentText);
-      const contentAnchorIds = extractNoteAnchorIds(snapshot.contentJson);
-      const pendingAnchors = Array.from(pendingAnchorsRef.current.values()).filter((anchor) =>
-        contentAnchorIds.has(anchor.id),
-      );
-      const nextAnchors = mergeAnchors(note.anchors, pendingAnchors).filter((anchor) =>
-        contentAnchorIds.has(anchor.id),
-      );
-
-      const updatedNote = await onUpdate(
-        targetNoteId,
-        {
-          expectedUpdatedAt,
-          title: nextTitle,
-          color,
-          tags,
-          content: getEditorMarkdownSafe(editor) || contentText,
-          contentJson: snapshot.contentJson,
-          contentHtml: snapshot.contentHtml,
-          contentText,
-          wordCount: snapshot.wordCount,
-          anchors: nextAnchors,
-          pdfLocation: nextAnchors[0]?.pdfLocation ?? null,
-          linkedNoteTitles: extractWikiTitles(contentText),
-          linkedPaperIds: [...new Set([...linkedPaperIds, ...extractPaperRefs(contentText)])],
-          linkedPaperId: linkedPaperIds[0] ?? note.linkedPaperId ?? null,
-        },
-        { sourceId },
-      );
+      const updatedNote = await onUpdate(targetNoteId, { ...pendingPatch, expectedUpdatedAt }, { sourceId });
       if (!updatedNote) { setFailedSaveId(targetNoteId); return; }
-
       if (
         lastDirtyPayloadRef.current?.noteId === targetNoteId &&
         lastDirtyPayloadRef.current.seq === startedSeq
@@ -1700,25 +1681,22 @@ export function NoteEditor({
         clearNoteEditorDraft(sourceId, targetNoteId);
       }
       if (loadedNoteIdRef.current === targetNoteId) {
-        for (const anchorId of Array.from(pendingAnchorsRef.current.keys())) {
-          if (!contentAnchorIds.has(anchorId)) pendingAnchorsRef.current.delete(anchorId);
-        }
-        appliedUpdatedAtRef.current = updatedNote?.updatedAt ?? note.updatedAt ?? Date.now();
-        savedMetaRef.current = { title: nextTitle, tagText, color };
+        if (isMarkdownMode) savedMarkdownRef.current = markdownDraft;
+        appliedUpdatedAtRef.current = updatedNote.updatedAt ?? note.updatedAt ?? Date.now();
+        const meta = { title: nextTitle, tagText, color };
+        savedMetaRef.current = meta;
         setExternalUpdateState(false, targetNoteId);
-        lastSavedSignatureRef.current = signature({ title: nextTitle, tagText, color, snapshot });
+        lastSavedSignatureRef.current = signature({ ...meta, snapshot: isMarkdownMode ? snapshotFromNote(updatedNote) : snapshot });
         setTitle(current => current === title ? nextTitle : current);
-        setRevision((value) => value + 1);
+        setRevision(value => value + 1);
       }
     } catch {
       // Never mark a failed IPC write as saved or discard its recoverable draft.
       setFailedSaveId(targetNoteId);
     } finally {
-      if (selfSavingNoteIdRef.current === targetNoteId) {
-        selfSavingNoteIdRef.current = null;
-      }
+      if (selfSavingNoteIdRef.current === targetNoteId) selfSavingNoteIdRef.current = null;
     }
-  }, [color, dirty, editor, linkedPaperIds, markdownDraft, note, onUpdate, saving, setExternalUpdateState, tagText, title, viewMode]);
+  }, [color, isMarkdownMode, markdownDraft, note, onUpdate, pendingPatch, saving, setExternalUpdateState, tagText, title]);
 
   const autoSaveTimerRef = useRef<number | null>(null);
   const saveRef = useRef(save);
@@ -1780,82 +1758,32 @@ export function NoteEditor({
   }, [flushPendingAutoSave, note?.id]);
 
   useEffect(() => {
-    if (!note || !dirty) {
-      if (lastDirtyPayloadRef.current && lastDirtyPayloadRef.current.noteId === (note?.id ?? null)) {
-        lastDirtyPayloadRef.current = null;
-      }
-      if (autoSaveTimerRef.current !== null) {
-        window.clearTimeout(autoSaveTimerRef.current);
-        autoSaveTimerRef.current = null;
-      }
+    if (!note || !pendingPatch) {
+      if (lastDirtyPayloadRef.current?.noteId === note?.id) lastDirtyPayloadRef.current = null;
       return;
     }
-    if (loadedNoteIdRef.current !== note.id) {
-      return;
-    }
-
-    const tags = normalizeTagInput(tagText);
-    const patch: Parameters<typeof onUpdate>[1] = viewMode !== 'rich'
-      ? {
-          title: title.trim() || titleFromNoteContent(markdownDraft),
-          color,
-          tags,
-          content: markdownDraft,
-          contentJson: null,
-          contentHtml: null,
-          contentText: markdownDraft,
-          wordCount: countMarkdownWords(markdownDraft),
-          linkedNoteTitles: extractWikiTitles(markdownDraft),
-          linkedPaperIds: [...new Set([...linkedPaperIds, ...extractPaperRefs(markdownDraft)])],
-          linkedPaperId: linkedPaperIds[0] ?? note.linkedPaperId ?? null,
-        }
-      : (() => {
-          const snapshot = snapshotRef.current;
-          const contentText = snapshot.contentText || collectText(snapshot.contentJson);
-          const contentAnchorIds = extractNoteAnchorIds(snapshot.contentJson);
-          const pendingAnchors = Array.from(pendingAnchorsRef.current.values()).filter((anchor) =>
-            contentAnchorIds.has(anchor.id),
-          );
-          const nextAnchors = mergeAnchors(note.anchors, pendingAnchors).filter((anchor) =>
-            contentAnchorIds.has(anchor.id),
-          );
-          return {
-            title: title.trim() || titleFromNoteContent(contentText),
-            color,
-            tags,
-            content: getEditorMarkdownSafe(editor) || contentText,
-            contentJson: snapshot.contentJson,
-            contentHtml: snapshot.contentHtml,
-            contentText,
-            wordCount: snapshot.wordCount,
-            anchors: nextAnchors,
-            pdfLocation: nextAnchors[0]?.pdfLocation ?? null,
-            linkedNoteTitles: extractWikiTitles(contentText),
-            linkedPaperIds: [...new Set([...linkedPaperIds, ...extractPaperRefs(contentText)])],
-            linkedPaperId: linkedPaperIds[0] ?? note.linkedPaperId ?? null,
-          };
-        })();
-
-    dirtySeqRef.current += 1;
+    if (loadedNoteIdRef.current !== note.id) return;
     lastDirtyPayloadRef.current = {
       noteId: note.id,
-      seq: dirtySeqRef.current,
-      patch: { ...patch, expectedUpdatedAt: appliedUpdatedAtRef.current ?? note.updatedAt },
+      seq: ++dirtySeqRef.current,
+      patch: { ...pendingPatch, expectedUpdatedAt: appliedUpdatedAtRef.current ?? note.updatedAt },
       sourceId: editorSourceIdRef.current,
     };
+  }, [note, pendingPatch]);
 
+  useEffect(() => {
     if (autoSaveTimerRef.current !== null) {
       window.clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
-    if (saving || failedSave || externalUpdateAvailable) return;
+    if (!pendingPatch || saving || failedSave || externalUpdateAvailable) return;
     autoSaveTimerRef.current = window.setTimeout(() => {
       autoSaveTimerRef.current = null;
       if (dirtyRef.current && !savingRef.current) {
         void saveRef.current();
       }
     }, 800);
-  }, [color, dirty, editor, externalUpdateAvailable, failedSave, linkedPaperIds, markdownDraft, note, revision, saving, tagText, title, viewMode]);
+  }, [externalUpdateAvailable, failedSave, pendingPatch, saving]);
 
   useEffect(() => {
     const handleBeforeUnload = () => {
@@ -1895,7 +1823,7 @@ export function NoteEditor({
     savedMarkdownRef.current = nextMd;
     savedMetaRef.current = { title: nextTitle, tagText: nextTagText, color: nextColor };
     if (editor && !editor.isDestroyed) {
-      editor.commands.setContent(incomingSnapshot.contentJson, { emitUpdate: false });
+      editor.chain().setMeta('addToHistory', false).setContent(incomingSnapshot.contentJson, { emitUpdate: false }).run();
     }
     snapshotRef.current = incomingSnapshot;
     loadedNoteIdRef.current = incomingNote.id;
@@ -1988,11 +1916,9 @@ export function NoteEditor({
           <FileText className="h-5 w-5" strokeWidth={1.75} />
         </div>
         <div className="mt-4 text-pq-md font-semibold text-[var(--pq-text)]">
-          尚未选择笔记
+          {l('尚未选择笔记', 'No note selected')}
         </div>
-        <p className="mt-1.5 max-w-xs text-pq-sm leading-5 text-[var(--pq-text-muted)]">
-          从左侧目录选择一篇笔记，或点击左上角 + 按钮开始记录你的阅读灵感与论文摘录。
-        </p>
+
       </div>
     );
   }
@@ -2046,22 +1972,24 @@ export function NoteEditor({
                   onClick={() => {
                     if (mode.id === viewMode) return;
                     if (viewMode === 'rich' && mode.id === 'md-edit') {
-                      const exported = getEditorMarkdownSafe(editor);
-                      setMarkdownDraft(exported || note.content || note.contentText || '');
-                      savedMarkdownRef.current = exported || note.content || note.contentText || '';
-                    } else if (viewMode !== 'rich' && mode.id === 'rich' && editor && !editor.isDestroyed &&
-                      markdownDraft !== getEditorMarkdownSafe(editor)) {
+                      const bodyEdited = dirty && signature({ ...savedMetaRef.current, snapshot: snapshotRef.current }) !== lastSavedSignatureRef.current;
+                      const saved = !bodyEdited && noteMarkdownSource(note);
+                      const exported = saved || (editor?.isEmpty ? '' : getEditorMarkdownSafe(editor));
+                      sourceAtEntryRef.current = exported;
+                      setMarkdownDraft(exported);
+                      savedMarkdownRef.current = bodyEdited ? note.content ?? '' : exported;
+                    } else if (editor && !editor.isDestroyed && markdownDraft !== sourceAtEntryRef.current) {
                       try {
-                        const source = normalizeMarkdownMath(markdownDraft);
-                        const parsed = editor.markdown?.parse(source);
                         const anchors = mergeAnchors(note.anchors, pendingAnchorsRef.current.values());
-                        if (parsed) editor.commands.setContent(restoreNoteReferences(parsed, anchors));
-                        else editor.commands.setContent(source, { contentType: 'markdown' });
+                        const parsed = parseNoteMarkdown(markdownDraft, anchors);
+                        editor.chain().setMeta('addToHistory', false).setContent(parsed, { emitUpdate: false }).run();
+                        snapshotRef.current = dirty ? snapshotFromEditor(editor) : snapshotFromNote(note);
+                        if (!dirty) lastSavedSignatureRef.current = signature({ title, tagText, color, snapshot: snapshotRef.current });
+                        setRevision((value) => value + 1);
                       } catch {
-                        editor.commands.setContent(noteContentToTiptap({ ...note, content: markdownDraft, contentJson: null }));
+                        setFailedSaveId(note.id);
+                        return;
                       }
-                      snapshotRef.current = snapshotFromEditor(editor);
-                      setRevision((value) => value + 1);
                     }
                     setViewMode(mode.id);
                   }}
@@ -2330,6 +2258,7 @@ export function NoteEditor({
         </>
       ) : (
         <textarea
+          aria-label={l('Markdown 源码', 'Markdown source')}
           ref={mdTextareaRef}
           value={markdownDraft}
           onChange={(event) => setMarkdownDraft(event.target.value)}

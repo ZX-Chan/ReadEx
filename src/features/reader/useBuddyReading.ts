@@ -5,6 +5,7 @@ import type { PaperReference } from '../pdf/pdfReferenceIndex';
 import { planBuddyTurn, type BuddyPlan, type ReadingPosition } from './buddyContext';
 
 export interface BuddyControls {
+  setEdit?: (edit?: import('./buddyDrafts').Draft['edit']) => void;
   drafts?: ReadonlyMap<string, import('./buddyDrafts').Draft>;
   swapSaved?: (id: string, index: number) => void;
   composePrompt?: (prompt: import('./buddyDrafts').DraftPrompt) => void;
@@ -19,6 +20,7 @@ export interface BuddyControls {
   viewportHeading?: string;
   focusHeading?: string;
   togglePin: () => void;
+  chooseFocus: (source: 'previous' | 'viewport') => void;
   pinFragment: (fragment: ReadingFragment) => void;
   preview?: BuddyPlan;
   index?: BuddyIndex;
@@ -38,6 +40,8 @@ interface ReadingOptions {
   currentPage: number;
   active: boolean;
   sessionId: string;
+  pinned: ReadingPosition | null;
+  setPinned: (update: SetStateAction<ReadingPosition | null | undefined>) => void;
   sections: BuddySectionRange[];
   chooseSections: (ranges: BuddySectionRange[]) => void;
   scope: BuddyScope;
@@ -74,10 +78,15 @@ async function waitForIndex(pending: Promise<BuddyIndex>, signal: AbortSignal) {
 }
 
 export function useBuddyReading({
-  sourceKey, currentPage, active, sessionId, scope, setScope, sections, chooseSections, title, loadText, question, history, streaming, attachments,
+  sourceKey, currentPage, active, sessionId, pinned, setPinned, scope, setScope, sections, chooseSections, title, loadText, question, history, streaming, attachments,
   lens, systemPromptFor, onCrop, inspectReference, loadingAttachments,
 }: ReadingOptions) {
-  const [pinned, setPinned] = useState<ReadingPosition | null>(null);
+  const [focusChoice, chooseFocus] = useState<'previous' | 'viewport'>();
+  const lastId = history[history.length - 1]?.id;
+  // A PDF jump can cross several pages after the user has made a choice.
+  // Keep that choice for this draft, even while the viewport settles.
+  const hasDraft = Boolean(question.trim());
+  useEffect(() => { chooseFocus(undefined); }, [sourceKey, sessionId, lastId, scope, pinned, attachments.length, hasDraft]);
   const [viewport, setViewport] = useState<ReadingPosition | null>(null);
   const [loaded, setLoaded] = useState<{ key: string; index: BuddyIndex } | null>(null);
   const index = sourceKey && loaded?.key === sourceKey ? loaded.index : undefined;
@@ -85,7 +94,6 @@ export function useBuddyReading({
     [currentPage, viewport]);
 
   useEffect(() => {
-    setPinned(null);
     // Don't leave an expensive one-shot choice armed in another chat.
     return () => setScope(current => current === 'full' ? 'auto' : current);
   }, [sourceKey, sessionId, setScope]);
@@ -145,8 +153,8 @@ export function useBuddyReading({
     };
   }, [active, sourceKey, getIndex, index]);
 
-  const context = useMemo(() => ({ scope, sections, pinned, position, title, lens, systemPrompt: systemPromptFor(scope) }),
-    [scope, sections, pinned, position, title, lens, systemPromptFor]);
+  const context = useMemo(() => ({ scope, sections, pinned, position, title, lens, focusChoice, systemPrompt: systemPromptFor(scope) }),
+    [scope, sections, pinned, position, title, lens, focusChoice, systemPromptFor]);
   const deferredQuestion = useDeferredValue(question.trim());
   // Streaming deltas should only re-render the answer, never re-run retrieval.
   const previewHistory = streaming ? emptyHistory : history;
@@ -157,13 +165,13 @@ export function useBuddyReading({
 
   const pinFragment = useCallback(({ page, start, text }: ReadingFragment) => {
     setPinned({ page, offset: start, needle: text.slice(0, 100) });
-  }, []);
+  }, [setPinned]);
 
   // Automatic retrieval can point to a different page. Pin the visible text,
   // including the line under the guide. Reference chips pin their own target.
   const togglePin = useCallback(() => {
     setPinned(current => current ? null : position);
-  }, [position]);
+  }, [position, setPinned]);
   const viewportHeading = useMemo(() => index &&
     findReadingPassage(index, position.page, position.needle, position.ratio, position.offset)?.heading,
   [index, position]);
@@ -190,7 +198,7 @@ export function useBuddyReading({
   }, [context, getIndex, index, scope, sourceKey, systemPromptFor]);
 
   const controls = useMemo<BuddyControls>(() => ({
-    scope, setScope, sections, chooseSections, pinned: Boolean(pinned), togglePin, pinFragment, preview, index, fullTokens: index?.fullTokens,
+    scope, setScope, sections, chooseSections, pinned: Boolean(pinned), chooseFocus, togglePin, pinFragment, preview, index, fullTokens: index?.fullTokens,
     currentPage, pinnedPage: pinned?.page, viewportHeading, focusHeading,
     viewport: position, visibleLine: preview?.guideQuote?.text || (pinned ?? position).needle, ready: Boolean(index), onCrop, inspectReference, loadingAttachments,
   }), [scope, setScope, sections, chooseSections, pinned, togglePin, pinFragment, preview, index, currentPage, viewportHeading, focusHeading, position, onCrop, inspectReference, loadingAttachments]);

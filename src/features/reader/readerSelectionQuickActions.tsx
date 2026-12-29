@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { findTermOccurrences, type BuddyIndex } from './buddyIndex';
 import { createPortal } from 'react-dom';
 import { BookA, Image as ImageIcon, MoreHorizontal, X } from 'lucide-react';
-import { matchAcronym, paperAcronyms, type PaperAcronym } from './paperAcronyms';
+import { inlineAcronyms, matchAcronym, paperAcronyms, type PaperAcronym } from './paperAcronyms';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import type { ClientAnchorRect, SelectedExcerpt } from '../../types/reader';
 import { MarkdownPreview } from './assistantSidebarPrimitives';
@@ -186,6 +186,7 @@ export function SelectionQuickActions({
   useEffect(() => setShowTerm(false), [selectedExcerpt]);
   const occurrences = useMemo(() => showTerm && buddyIndex ? findTermOccurrences(buddyIndex, term) : [],
     [buddyIndex, showTerm, term]);
+  const inline = useMemo(() => buddyIndex ? inlineAcronyms(buddyIndex, term) : [], [buddyIndex, term]);
   const acronyms = showTerm && buddyIndex ? paperAcronyms(buddyIndex) : [];
   const pairs = useMemo(() => acronyms.filter(row => matchAcronym(row, term)), [acronyms, term]);
   const [popoverSize, setPopoverSize] = useState({
@@ -357,7 +358,7 @@ export function SelectionQuickActions({
       ? selectedExcerptError
       : selectedExcerptTranslation.trim()
         ? selectedExcerptTranslation
-        : aiConfigured
+        : aiConfigured || inline.length > 0
           ? ''
           : l('请先在设置中配置模型。', 'Configure a model in Settings.');
 
@@ -388,6 +389,16 @@ export function SelectionQuickActions({
           </button>
         </div>
 
+        {!showTerm && inline.length > 0 && (
+          <button type="button" data-inline-acronym
+            className="mt-2 flex w-full items-center gap-2 rounded px-1 py-1 text-left text-pq-sm text-[var(--pq-accent)] hover:bg-[var(--pq-hover)]"
+            onClick={() => inline.length === 1 ? onInspectAcronym(inline[0]) : setShowTerm(true)}>
+            <BookA className="h-3.5 w-3.5 shrink-0" />
+            {inline.length === 1 ? (
+              <><span>{inline[0].long}</span><span className="ml-auto whitespace-nowrap">p.{inline[0].page}</span></>
+            ) : l(inline.length + ' 种释义', inline.length + ' definitions')}
+          </button>
+        )}
         {translationText ? (
           <div className="mt-2.5 max-h-[min(56vh,420px)] overflow-y-auto border-t border-[var(--pq-border-subtle)] pt-2.5 text-pq-base leading-[1.65] text-[var(--pq-text)]">
             {selectedExcerptTranslating ? (

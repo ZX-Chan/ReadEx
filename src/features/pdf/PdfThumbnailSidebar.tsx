@@ -2,6 +2,7 @@ import {
   memo, useCallback, useEffect, useMemo, useRef, useState,
 } from 'react';
 import { Bookmark, ListTree, PanelLeftClose } from 'lucide-react';
+import { useClosingPanel, useTabMarker } from '../../hooks/usePanelMotion';
 import { usePageCommands } from '../../components/pageCommands';
 import type { BuddySectionRange, PaperAnnotation } from '../../types/reader';
 import type { BuddyIndex } from '../reader/buddyIndex';
@@ -53,8 +54,19 @@ export const PdfThumbnailSidebar = memo(function PdfThumbnailSidebar({
 }: SidebarProps) {
   const l = useLocaleText();
   const [width, setWidth] = useState(readWidth);
+  const [foldedSections, setFoldedSections] = useState(() => new Set<string>());
+  useEffect(() => setFoldedSections(new Set()), [documentId]);
+  const toggleSection = (id: string) => setFoldedSections(current => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
   const drag = useRef<{ left: number; width: number }>();
   const panel = useRef<HTMLElement | null>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const shown = useClosingPanel(panel, !collapsed && pageCount && pdf ? mode : null);
+  useTabMarker(tabsRef, shown);
   const toggle = useRef<HTMLButtonElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const { bookmarks: all, update, feedback } = usePdfBookmarks(documentId);
@@ -163,10 +175,10 @@ export const PdfThumbnailSidebar = memo(function PdfThumbnailSidebar({
           )}
         </div>
       )}
-      {!collapsed && (
-        <aside ref={panel} style={{ width }} className="pq-pdf-navigation" aria-label={label}>
+      {shown && (
+        <aside ref={panel} data-closing={collapsed || undefined} style={{ width }} className="pq-pdf-navigation" aria-label={label}>
           <div className="pq-navigation-header">
-            <div role="group" aria-label={label}>
+            <div role="group" ref={tabsRef} aria-label={label}>
               {tabs.map(([name, title]) => (
                 <button type="button" key={name} data-pdf-panel={name} aria-pressed={mode === name}
                   title={name === 'references' ? l('图表、公式与参考文献', 'Figures, tables, equations and references') : undefined}
@@ -186,7 +198,7 @@ export const PdfThumbnailSidebar = memo(function PdfThumbnailSidebar({
               onJump={page => navigate({ kind: 'page', page })} />
           ) : (
             <PdfNavigationList key={mode} page={currentPage} annotations={notes}
-              {...{ mode, position, sections, inferred, loading, index, bookmarks, update }}
+              {...{ mode, position, sections, inferred, loading, index, bookmarks, update, foldedSections, toggleSection }}
               onPickHighlights={onPickHighlights && (() => {
                 if (!docked()) setCollapsed(true);
                 onPickHighlights();

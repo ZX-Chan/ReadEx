@@ -1,4 +1,5 @@
-import { Component, Suspense, lazy, useEffect, useMemo, useState, type CSSProperties, type ErrorInfo, type ReactNode } from 'react';
+import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type CSSProperties, type ErrorInfo, type ReactNode } from 'react';
+import { useTabMarker } from '../hooks/usePanelMotion';
 import { topModal } from '../components/ui/Modal';
 import { startSqliteUiMetaSync } from '../utils/sqliteUiMetaSync';
 import {
@@ -201,6 +202,8 @@ function App() {
           : activeTab?.type === 'notes' || activeTab?.type === 'note'
             ? 'notes'
             : 'library';
+  const navRef = useRef<HTMLElement>(null);
+  useTabMarker(navRef, navLayout + activeWorkspace);
   const [visitedWorkspaces, setVisitedWorkspaces] = useState<Set<AppWorkspaceKey>>(
     () => new Set<AppWorkspaceKey>(['library', activeWorkspace]),
   );
@@ -485,7 +488,7 @@ function App() {
           ) : null}
 
           {navLayout === 'top' ? (
-            <nav
+            <nav ref={navRef}
               className="pq-top-workspaces flex h-full shrink-0 items-center gap-0.5"
               aria-label={isEnglish ? 'Workspaces' : '工作区'}
               style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
@@ -734,7 +737,8 @@ function App() {
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {navLayout === 'left' ? (
             <aside className="pq-app-rail z-10 flex w-[60px] shrink-0 flex-col items-center border-r border-[var(--pq-border)] bg-[var(--pq-sidebar)] px-1 py-2 select-none">
-              <nav className="flex w-full flex-col gap-1">
+              <nav ref={navRef} className="rx-workspace-rail flex w-full flex-col gap-1"
+                aria-label={isEnglish ? 'Workspaces' : '工作区'}>
                 {workspaces.map((workspace) => {
                   const Icon = workspace.icon;
                   const active = workspace.key === activeWorkspace;
@@ -755,9 +759,6 @@ function App() {
                           : 'bg-transparent text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
                       ].join(' ')}
                     >
-                      {active ? (
-                        <span className="absolute left-0 top-2.5 bottom-2.5 w-[2px] rounded-r bg-[var(--pq-accent)]" />
-                      ) : null}
                       <Icon className="h-[17px] w-[17px]" strokeWidth={active ? 2 : 1.75} />
                       <span className="pq-app-rail-label max-w-full truncate">{label}</span>
                     </button>

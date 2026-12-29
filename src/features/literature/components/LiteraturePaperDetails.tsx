@@ -624,7 +624,7 @@ export default function LiteraturePaperDetails({
                 ) : null}
               </div>
 
-              <h2 className="mt-2.5 break-words text-pq-md font-bold leading-[1.38] tracking-tight text-[var(--pq-text)]">
+              <h2 key={selectedPaper.id} className="rx-section-title mt-2.5 break-words text-pq-md font-bold leading-[1.38] tracking-tight text-[var(--pq-text)]">
                 {primaryTitle}
               </h2>
 
@@ -833,6 +833,7 @@ export default function LiteraturePaperDetails({
                   <button
                     type="button"
                     onClick={handleToggleFavorite}
+                    aria-pressed={Boolean(selectedPaper.isFavorite)}
                     disabled={saving}
                     className={clsx(
                       'inline-flex h-8 flex-1 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors disabled:opacity-50',

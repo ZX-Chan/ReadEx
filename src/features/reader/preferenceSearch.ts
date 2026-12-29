@@ -1,3 +1,4 @@
+import { LOCAL_CLI_KINDS } from '../../types/reader.ts';
 import type { PreferencesSectionKey } from './readerShared.ts';
 
 type Setting = { section: PreferencesSectionKey; target: string; zh: string; en: string; terms: string };
@@ -36,7 +37,7 @@ const index = [
     ['concurrency', '概览并发数', 'Overview concurrency', '并发上限 批量生成概览 batch'],
   ]),
   ...group('models', [
-    ['local-cli', '本地 Codex / agy', 'Local Codex / agy', '命令行 CLI 本地模型 路径 connection'],
+    ['local-cli', '本地 CLI', 'Local CLI', '命令行 本地模型 路径 connection ' + LOCAL_CLI_KINDS.join(' ')],
     ['prewarm-reader-cli', '本地问答预热', 'Warm up local chat', '提前启动 Codex agy 加速 prewarm warmup'],
     ['providers', 'API 平台与模型', 'API providers and models', '模型与连接 AI模型 预设 厂商 连接测试 密钥 baseurl api key openai deepseek glm gemini claude preset'],
     ['bindings', '功能绑定', 'Role bindings', '模型绑定 问答模型 标题翻译模型 划词翻译模型 文库 Buddy 阅读器问答 论文问答 概览模型 思考强度 温度 参数 reasoning effort temperature'],

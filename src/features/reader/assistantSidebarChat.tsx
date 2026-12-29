@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FloatingMenuSurface } from '../../components/FloatingMenuSurface';
 import {
   ArrowUp,
+  ArrowLeft,
   BookOpen,
   Brain,
   Camera,
@@ -45,6 +46,7 @@ import { useBuddyActions } from './useBuddyActions';
 import { ReaderBuddyToolsBar } from './ReaderBuddyToolsBar';
 import { injectPageJumpLinks } from './readerBuddyTools';
 import type { LiteraturePaper } from '../../types/library';
+import { useThemeStore } from '../../stores/useThemeStore';
 import { useWheelScrollDelegate } from '../../hooks/useWheelScrollDelegate';
 import { isImeComposing, useImeSafeTextareaValue } from '../../hooks/useImeSafeTextareaValue';
 import { useLocaleText } from '../../i18n/uiLanguage';
@@ -724,7 +726,7 @@ function HtmlAnswerPreview({ content }: { content: string }) {
 const CHAT_COMPOSER_COMPACT_WIDTH = 540;
 const CHAT_COMPOSER_ULTRA_COMPACT_WIDTH = 360;
 const CHAT_COMPOSER_MAX_TEXTAREA_HEIGHT = 240;
-const CHAT_AUTO_SCROLL_BOTTOM_THRESHOLD = 96;
+const CHAT_AUTO_SCROLL_BOTTOM_THRESHOLD = 2;
 
 function isNearScrollBottom(element: HTMLElement, threshold = CHAT_AUTO_SCROLL_BOTTOM_THRESHOLD) {
   return element.scrollHeight - element.scrollTop - element.clientHeight <= threshold;
@@ -871,12 +873,24 @@ export function ChatWorkspacePanel({
   const historyButtonRef = useRef<HTMLButtonElement | null>(null);
   const chatRootRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const pageLayout = useThemeStore(state => state.appearance.readerLayout === 'page');
   const messageEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const compactActionsMenuRef = useRef<HTMLDivElement | null>(null);
   const shouldStickToBottomRef = useRef(true);
-  const previousLastMessageIdRef = useRef<string | null>(null);
+  const lastScrollTop = useRef(0);
+  const [showLatest, setShowLatest] = useState(false);
+  const returnToLatest = useCallback(() => {
+    const el = chatScrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      lastScrollTop.current = el.scrollTop;
+    }
+    shouldStickToBottomRef.current = true;
+    setShowLatest(false);
+  }, []);
+  const lastMessageId = messages[messages.length - 1]?.id;
   const composerInput = useImeSafeTextareaValue(input, onInputChange);
   const lastSuggestion = useRef<{ original: string; result: string }>();
   useEffect(() => { lastSuggestion.current = undefined; }, [selectedSessionId, documentWorkspaceId]);
@@ -1003,16 +1017,16 @@ export function ChatWorkspacePanel({
   const [compactActionsOpen, setCompactActionsOpen] = useState(false);
   const [compactActionsAnchor, setCompactActionsAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
-  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
-  const [editingDraft, setEditingDraft] = useState('');
+  const edit = buddyControls?.drafts?.get(selectedSessionId)?.edit;
+  const editingMessageId = edit?.id;
+  const editingDraft = edit?.text ?? '';
+  const setEdit = buddyControls?.setEdit;
   const [expandedThinkingMap, setExpandedThinkingMap] = useState<Record<string, boolean>>({});
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportCopied, setExportCopied] = useState(false);
   const exportButtonRef = useRef<HTMLButtonElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    setEditingMessageId(null);
-    setEditingDraft('');
     setExportMenuOpen(false);
   }, [selectedSessionId]);
   useEffect(() => {
@@ -1075,7 +1089,7 @@ export function ChatWorkspacePanel({
   const saved = drafts?.get(selectedSessionId)?.saved[0];
   const draftCount = useMemo(() => orderedSessions.reduce((count, session) => {
     const draft = drafts?.get(session.id);
-    return count + (draft ? Number(hasDraftContent(draft)) + draft.saved.length : 0);
+    return count + (draft ? Number(hasDraftContent(draft)) + Number(!!draft.edit) + draft.saved.length : 0);
   }, 0), [drafts, orderedSessions]);
   const chatMatches = useMemo(() => historyOpen
     ? searchBuddyChats(orderedSessions, historyQuery, drafts, draftsOnly && draftCount > 0) : [],
@@ -1083,6 +1097,9 @@ export function ChatWorkspacePanel({
   const focusDraft = () => window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
   const activeSession =
     orderedSessions.find((session) => session.id === selectedSessionId) ?? orderedSessions[0] ?? null;
+  const origin = activeSession?.forkedFrom;
+  const parent = origin && orderedSessions.find(chat => chat.id === origin.sessionId &&
+    chat.messages[origin.messageIndex]?.id === origin.questionId);
   const [sourceReview, setSourceReview] = useState<{ messageId: string; index: number }>();
   useEffect(() => setSourceReview(undefined), [selectedSessionId]);
   const savedAnswerIds = useMemo(() => new Set(livingNoteMessageIds), [livingNoteMessageIds]);
@@ -1347,44 +1364,51 @@ export function ChatWorkspacePanel({
     : [];
 
   useEffect(() => {
-    const scrollElement = chatScrollRef.current;
-
-    if (!scrollElement) {
-      return;
-    }
-
-    const lastMessageId = messages[messages.length - 1]?.id ?? null;
-    const lastMessageChanged = previousLastMessageIdRef.current !== lastMessageId;
-
-    previousLastMessageIdRef.current = lastMessageId;
-
-    if (!loading && spotlightTimerRef.current !== null) return;
-    if (lastMessageChanged) {
-      shouldStickToBottomRef.current = true;
-    }
-
-    if (!shouldStickToBottomRef.current && !isNearScrollBottom(scrollElement)) {
-      return;
-    }
-
     shouldStickToBottomRef.current = true;
-    window.requestAnimationFrame(() => {
-      const nextScrollElement = chatScrollRef.current;
-
-      if (!loading && spotlightTimerRef.current !== null) return;
-      if (!nextScrollElement || (!shouldStickToBottomRef.current && !isNearScrollBottom(nextScrollElement))) {
-        return;
-      }
-
-      nextScrollElement.scrollTop = nextScrollElement.scrollHeight;
-    });
-  }, [loading, messages]);
+    lastScrollTop.current = 0;
+    setShowLatest(false);
+    const el = chatScrollRef.current;
+    if (!el) return;
+    if (!lastMessageId) {
+      el.scrollTop = 0;
+      return;
+    }
+    // Follow actual height changes, including late Markdown layout. A rapid
+    // stream of tokens should neither cancel every frame nor simulate a scroll.
+    const follow = () => {
+      if (!shouldStickToBottomRef.current) return;
+      el.scrollTop = el.scrollHeight;
+      lastScrollTop.current = el.scrollTop;
+    };
+    const frame = window.requestAnimationFrame(follow);
+    const body = messageEndRef.current?.parentElement;
+    const observer = new ResizeObserver(follow);
+    if (body) observer.observe(body);
+    observer.observe(el);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [lastMessageId, selectedSessionId]);
 
   useEffect(() => {
-    if (historyTarget?.session !== selectedSessionId || !historyTarget) return;
+    if (!historyTarget || historyTarget.session !== selectedSessionId) return;
     triggerSpotlight(historyTarget.message);
     setHistoryTarget(null);
   }, [selectedSessionId, historyTarget, triggerSpotlight]);
+
+  // A failed revision can restore an edit far above the last response.
+  useEffect(() => {
+    if (!editingMessageId) return;
+    shouldStickToBottomRef.current = false;
+    const frame = window.requestAnimationFrame(() => {
+      const field = chatScrollRef.current?.querySelector<HTMLTextAreaElement>('[data-edit-input]');
+      if (!field) return;
+      field.scrollIntoView({ block: 'nearest' });
+      field.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [editingMessageId, selectedSessionId]);
 
   useEffect(() => {
     const composerElement = composerRef.current;
@@ -1501,7 +1525,21 @@ export function ChatWorkspacePanel({
           >
             <div className="min-w-0 pr-1">
               <div className="truncate text-pq-base font-semibold text-[var(--pq-text)]" title={activeSession?.title}>
-                {messages.length ? activeSession?.title || 'Buddy' : l('Buddy 伴读', 'Buddy')}
+                {origin && parent ? (
+                  <button type="button" data-return-to-chat
+                    title={l('回到原对话', 'Back to original chat') + ' · ' + parent.title}
+                    aria-label={l('回到原对话', 'Back to original chat')}
+                    className="flex h-7 max-w-full items-center gap-1.5 rounded px-1 text-[var(--pq-accent)] hover:bg-[var(--pq-hover)]"
+                    onClick={() => resumeAnswer(parent.id, origin.questionId)}>
+                    <ArrowLeft size={15} className="shrink-0" />
+                    <span className="truncate">{l('回到原对话', 'Back to original chat')}</span>
+                  </button>
+                ) : pageLayout ? (
+                  <span className="rx-folio-title">
+                    <i>Buddy</i>
+                    {messages.length > 0 && currentPdfPage ? <span>{l('第 ' + currentPdfPage + ' 页', 'Page ' + currentPdfPage)}</span> : null}
+                  </span>
+                ) : messages.length ? activeSession?.title || 'Buddy' : l('Buddy 伴读', 'Buddy')}
               </div>
             </div>
 
@@ -1690,14 +1728,13 @@ export function ChatWorkspacePanel({
           data-wheel-scroll-target
           onMouseUp={handleChatScrollMouseUp}
           onScroll={(event) => {
-            shouldStickToBottomRef.current = isNearScrollBottom(event.currentTarget);
+            const el = event.currentTarget;
+            if (isNearScrollBottom(el)) shouldStickToBottomRef.current = true;
+            else if (el.scrollTop < lastScrollTop.current) shouldStickToBottomRef.current = false;
+            lastScrollTop.current = el.scrollTop;
+            setShowLatest(!shouldStickToBottomRef.current);
             if (selectionQuotePopover) {
               setSelectionQuotePopover(null);
-            }
-          }}
-          onWheelCapture={(event) => {
-            if (event.deltaY < 0) {
-              shouldStickToBottomRef.current = false;
             }
           }}
           className="pq-reader-sidebar-chat-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-transparent px-4 py-4"
@@ -1720,11 +1757,13 @@ export function ChatWorkspacePanel({
             ) : <div className="text-center text-pq-base text-[var(--pq-text-muted)]">ReadEx Buddy</div>
           ) : (
             <div
-              className="mx-auto max-w-3xl space-y-2.5"
+              className="rx-chat-entries mx-auto max-w-3xl space-y-2.5"
               onMouseLeave={() => scheduleClearQaHover(120)}
             >
               {messages.map((message, messageIndex) => {
                 const assistantMessage = message.role === 'assistant';
+                const hasLaterTurns = messageIndex + (assistantMessage ? 1 : 2) < messages.length;
+                const retryLabel = hasLaterTurns ? l('另开对话重答', 'Retry in a new chat') : l('重试', 'Retry');
                 const isInNote = savedAnswerIds.has(message.id);
                 const { rawMessageContent, htmlAnswer, renderHtmlPreview, checks, renderedMessageContent } =
                   presentMessage(message, streamingAssistantMessage && messages[messages.length - 1]?.id === message.id);
@@ -1788,8 +1827,10 @@ export function ChatWorkspacePanel({
                   <div
                     key={message.id}
                     data-qa-message-id={message.id}
+                    data-reader-role={message.role}
                     className={cn(
-                      'pq-msg-in group flex flex-col transition-colors duration-200',
+                      'group flex flex-col transition-colors duration-200',
+                      streamingAssistantMessage && messageIndex >= messages.length - 2 && 'pq-msg-in',
                       assistantMessage ? 'items-stretch' : 'items-end',
                       isMessageSpotlighted && !spotlightTarget?.anchorKey && 'pq-qa-spotlight',
                     )}
@@ -2278,10 +2319,11 @@ export function ChatWorkspacePanel({
                                 <button
                                   type="button"
                                   disabled={selectedSessionRunning}
+                                  data-retry-answer={message.id}
                                   onClick={() => onRegenerateAssistantMessage(message.id)}
                                   className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-45"
-                                  title={l('使用当前模型与推理设置重新生成', 'Regenerate with current model & reasoning settings')}
-                                  aria-label={l('重试', 'Retry')}
+                                  title={retryLabel}
+                                  aria-label={retryLabel}
                                 >
                                   <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.8} />
                                 </button>
@@ -2321,28 +2363,25 @@ export function ChatWorkspacePanel({
                         </div>
                       </div>
                     ) : (
-                      <div className={cn('flex flex-col items-end', editingMessageId === message.id ? 'w-full' : 'max-w-[85%]')}>
+                      <div className={cn('rx-chat-question flex flex-col items-end', editingMessageId === message.id ? 'w-full' : 'max-w-[85%]')}>
                         {editingMessageId === message.id ? (
-                          <div className="w-full rounded-[var(--pq-radius-lg)] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)] p-2 shadow-sm">
+                          <div className="rx-question-editor w-full rounded-[var(--pq-radius-lg)] border border-[var(--pq-accent-border)] bg-[var(--pq-surface-1)] p-2 shadow-sm">
                             <textarea
                               autoFocus
                               rows={3}
+                              data-edit-input
                               value={editingDraft}
-                              onChange={(event) => setEditingDraft(event.target.value)}
+                              onChange={(event) => setEdit?.({ id: message.id, text: event.target.value })}
                               onKeyDown={(event) => {
+                                if (isImeComposing(event)) return;
                                 if (event.key === 'Escape') {
                                   event.preventDefault();
-                                  setEditingMessageId(null);
-                                  setEditingDraft('');
-                                  return;
-                                }
-                                if (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)) {
+                                  event.stopPropagation();
+                                  setEdit?.(undefined);
+                                } else if (event.key === 'Enter' && !event.shiftKey) {
                                   event.preventDefault();
-                                  const nextText = editingDraft.trim();
-                                  if (nextText && onEditUserMessage) {
-                                    setEditingMessageId(null);
-                                    setEditingDraft('');
-                                    onEditUserMessage(message.id, nextText);
+                                  if (!event.repeat && editingDraft.trim() && !selectedSessionRunning) {
+                                    onEditUserMessage?.(message.id, editingDraft.trim());
                                   }
                                 }
                               }}
@@ -2351,28 +2390,19 @@ export function ChatWorkspacePanel({
                             <div className="mt-1.5 flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditingMessageId(null);
-                                  setEditingDraft('');
-                                }}
+                                onClick={() => setEdit?.(undefined)}
                                 className="rounded-[var(--pq-radius-sm)] px-2 py-1 text-pq-xs font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]"
                               >
                                 {l('取消', 'Cancel')}
                               </button>
                               <button
                                 type="button"
+                                data-send-edit
                                 disabled={!editingDraft.trim() || selectedSessionRunning}
-                                onClick={() => {
-                                  const nextText = editingDraft.trim();
-                                  if (nextText && onEditUserMessage) {
-                                    setEditingMessageId(null);
-                                    setEditingDraft('');
-                                    onEditUserMessage(message.id, nextText);
-                                  }
-                                }}
+                                onClick={() => onEditUserMessage?.(message.id, editingDraft.trim())}
                                 className="rounded-[var(--pq-radius-sm)] bg-[var(--pq-accent-button-bg)] px-2.5 py-1 text-pq-xs font-medium text-[var(--pq-accent-button-text)] transition-colors hover:bg-[var(--pq-accent-button-bg-hover)] disabled:opacity-50"
                               >
-                                {l('重新发送', 'Resend')}
+                                {hasLaterTurns ? l('另开对话发送', 'Send in a new chat') : l('重新发送', 'Resend')}
                               </button>
                             </div>
                           </div>
@@ -2446,18 +2476,16 @@ export function ChatWorkspacePanel({
                         ) : null}
 
                         {editingMessageId !== message.id ? (
-                          <span className="mt-1 flex items-center gap-1.5 px-1 text-pq-xs text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100">
+                          <span className="rx-question-actions mt-1 flex items-center gap-1.5 px-1 text-pq-xs text-[var(--pq-text-faint)] opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100">
                             <span>{formatChatSessionTime(message.createdAt, locale)}</span>
-                            {onEditUserMessage ? (
+                            {onEditUserMessage && setEdit && !editingMessageId ? (
                               <button
                                 type="button"
                                 disabled={selectedSessionRunning}
-                                onClick={() => {
-                                  setEditingMessageId(message.id);
-                                  setEditingDraft(rawMessageContent);
-                                }}
+                                data-edit-question={message.id}
+                                onClick={() => setEdit({ id: message.id, text: rawMessageContent })}
                                 className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-pq-xs font-medium text-[var(--pq-text-muted)] transition hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)] disabled:cursor-not-allowed disabled:opacity-45"
-                                title={l('编辑并重发', 'Edit and resend')}
+                                title={hasLaterTurns ? l('编辑并另开对话', 'Edit in a new chat') : l('编辑并重发', 'Edit and resend')}
                               >
                                 <Pencil className="h-3 w-3" strokeWidth={1.8} />
                               </button>
@@ -2500,6 +2528,15 @@ export function ChatWorkspacePanel({
           ) : null}
         </div>
 
+        {showLatest && messages.length > 0 && (
+          <div className="relative z-10 h-0 shrink-0">
+            <button type="button" data-chat-latest onClick={returnToLatest}
+              title={l('回到底部', 'Jump to latest')} aria-label={l('回到底部', 'Jump to latest')}
+              className="absolute bottom-2 right-4 grid h-8 w-8 place-items-center rounded-full border border-[var(--pq-border)] bg-[var(--pq-surface-1)] text-[var(--pq-text)] shadow-sm hover:bg-[var(--pq-hover)]">
+              <ArrowUp className="rotate-180" size={16} />
+            </button>
+          </div>
+        )}
         {reviewedMessage && (
           <BuddyClaimReview key={reviewedMessage.id} index={buddyControls?.index} messageId={reviewedMessage.id}
             content={cleanQaAssistantOutput(reviewedMessage.content)} selection={claimReview?.selection}
@@ -2637,7 +2674,7 @@ export function ChatWorkspacePanel({
                   }
 
                   event.preventDefault();
-                  if (canSubmit) {
+                  if (!event.repeat && canSubmit) {
                     localActions.submit(event.currentTarget.value);
                   }
                 }
@@ -2770,6 +2807,7 @@ export function ChatWorkspacePanel({
                     <button
                       type="button"
                       onClick={onStop}
+                      data-stop-reply
                       title={l('停止生成', 'Stop generating')}
                       aria-label={l('停止生成', 'Stop generating')}
                       className="inline-flex h-6 items-center gap-1 rounded-[var(--pq-radius-sm)] border border-[var(--pq-border)] bg-[var(--pq-error-bg)] px-2 text-pq-xs font-medium text-[var(--pq-error)] transition-colors hover:opacity-90"
@@ -2847,7 +2885,7 @@ export function ChatWorkspacePanel({
           >
             {chatMatches.length > 0 ? (
               <div className="space-y-0.5">
-                {chatMatches.map(({ session, messageId, page, snippet, draft, savedIndex }) => {
+                {chatMatches.map(({ session, messageId, editId, page, snippet, draft, savedIndex }) => {
                   const active = session.id === selectedSessionId;
                   const running = runningSessionIdSet.has(session.id);
                   const owner = drafts?.get(session.id);
@@ -2867,7 +2905,9 @@ export function ChatWorkspacePanel({
 
                   return (
                     <div
-                      key={messageId || (session.id + ':' + (savedIndex ?? 'current'))}
+                      key={session.id + ':' + (editId ? 'edit' : messageId ?? savedIndex ?? 'current')}
+                      data-chat-edit={editId}
+                      data-chat-session={session.id}
                       data-chat-draft={draft || undefined}
                       className={cn(
                         'group flex items-center gap-1 rounded-[var(--pq-radius-sm)] px-2 py-1.5 transition',
@@ -2877,10 +2917,12 @@ export function ChatWorkspacePanel({
                       <button
                         type="button"
                         onClick={() => {
-                          if (messageId) setHistoryTarget({ session: session.id, message: messageId });
+                          const target = editId ?? messageId;
+                          if (target) setHistoryTarget({ session: session.id, message: target });
                           if (savedIndex !== undefined) buddyControls?.swapSaved?.(session.id, savedIndex);
                           onSessionSelect(session.id);
-                          if (draft) focusDraft();
+                          if (editId) window.requestAnimationFrame(() => chatScrollRef.current?.querySelector<HTMLTextAreaElement>('[data-edit-input]')?.focus({ preventScroll: true }));
+                          else if (draft) focusDraft();
                           setHistoryOpen(false);
                         }}
                         disabled={savedIndex !== undefined && (owner?.loadingAttachments || screenshotLoading)}
@@ -2892,7 +2934,8 @@ export function ChatWorkspacePanel({
                             active ? 'text-[var(--pq-accent)]' : 'text-[var(--pq-text)]',
                           )}
                         >
-                          {draft && <span className="rx-draft-label">{savedIndex !== undefined ? l('暂存', 'Saved') : l('草稿', 'Draft')}</span>}
+                          {draft && <span className="rx-draft-label">{editId ? l('编辑中', 'Editing') : savedIndex !== undefined ? l('暂存', 'Saved') : l('草稿', 'Draft')}</span>}
+                          {!draft && session.forkedFrom && <span aria-hidden="true">↳ </span>}
                           {draft && snippet ? snippet : session.title || l('未命名对话', 'Untitled Chat')}
                         </div>
                         <div className="mt-1 flex items-center gap-1.5 text-pq-xs text-[var(--pq-text-muted)]">

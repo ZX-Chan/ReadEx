@@ -6,12 +6,13 @@ import { useLocaleText } from '../../i18n/uiLanguage';
 import { lookupLiteratureMetadata } from '../../services/metadata';
 import type { LiteraturePaper } from '../../types/library';
 import type { DocumentChatAttachment } from '../../types/reader';
+import { normalizeDoi } from '../../../electron/backend/publicationIdentifiers.mjs';
 import { cn } from '../../utils/cn';
 import { displayVenueName, lookupVenueRankings } from '../../utils/venueRankings';
 import { VenueBadges } from '../literature/components/VenueBadges';
 import {
   extractPdfReferenceEntry,
-  matchLocalLibraryPaper,
+  resolveLocalReference,
   READER_LENSES,
   type ParsedPdfReference,
 } from './readerBuddyTools';
@@ -60,6 +61,7 @@ export function ReaderBuddyToolsBar({
   const [refResult, setRefResult] = useState<{
     parsed: ParsedPdfReference;
     localPaper: LiteraturePaper | null;
+    candidates?: LiteraturePaper[];
     venue?: string;
     year?: string;
     doi?: string;
@@ -105,35 +107,41 @@ export function ReaderBuddyToolsBar({
         return;
       }
 
-      const localPaper = matchLocalLibraryPaper(parsed, libraryPapers);
+      const { paper: localPaper, doi, candidates, conflictingIds } = resolveLocalReference(parsed, libraryPapers);
       if (localPaper) {
         setRefResult({
           parsed,
           localPaper,
           venue: localPaper.publication || undefined,
           year: localPaper.year ? String(localPaper.year) : parsed.year,
-          doi: localPaper.doi || undefined,
+          doi: doi || localPaper.doi || undefined,
           url: localPaper.url || undefined,
         });
         return;
       }
 
+      if (candidates.length || conflictingIds) {
+        setRefResult({ parsed, localPaper: null, candidates, doi, year: parsed.year });
+        if (conflictingIds) setRefError(l('这条引用含多个 DOI', 'Multiple DOIs in this reference'));
+        return;
+      }
       try {
         const candidate = await lookupLiteratureMetadata({
+          doi,
           title: parsed.searchTitle, year: parsed.year,
         });
         if (version !== lookupVersion.current) return;
-        const meta = candidate?.reviewReason ? null : candidate;
+        const meta = candidate?.reviewReason || (doi && normalizeDoi(candidate?.doi) !== doi) ? null : candidate;
         setRefResult({
           parsed,
           localPaper: null,
           venue: meta?.publication || undefined,
           year: meta?.year ? String(meta.year) : parsed.year,
-          doi: meta?.doi || undefined,
+          doi: doi || meta?.doi || undefined,
           url: meta?.url || undefined,
         });
       } catch {
-        if (version === lookupVersion.current) setRefResult({ parsed, localPaper: null, year: parsed.year });
+        if (version === lookupVersion.current) setRefResult({ parsed, localPaper: null, doi, year: parsed.year });
       }
     } catch (error) {
       if (version === lookupVersion.current) setRefError(error instanceof Error ? error.message : l('解析参考文献失败', 'Failed to parse reference'));
@@ -320,6 +328,18 @@ export function ReaderBuddyToolsBar({
                   </span>
                 ) : null}
               </div>
+              {!!refResult.candidates?.length && onOpenLibraryPaper && (
+                <div className="mt-2 max-h-36 overflow-auto text-pq-sm">
+                  <span className="text-[var(--pq-text-muted)]">{l('文库候选', 'Possible matches')}</span>
+                  {refResult.candidates.map(item => (
+                    <button key={item.id} type="button" className="block w-full rounded px-1 py-1 text-left hover:bg-[var(--pq-hover)]"
+                      onClick={() => { onOpenLibraryPaper(item.id); setOpenPanel(null); }}>
+                      <span className="block truncate" title={item.title}>{item.title}</span>
+                      <small className="block truncate text-[var(--pq-text-muted)]">{[item.authors?.[0]?.name, item.year, item.doi || item.publication].filter(Boolean).join(' · ')}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="mt-2 flex items-center gap-1.5">
                 {refResult.localPaper && onOpenLibraryPaper ? (
                   <button

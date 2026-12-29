@@ -62,6 +62,11 @@ module.exports = async function exerciseBuddyInteractions() {
   await until(() => document.activeElement.closest('#pref-backup'), 'focus the match');
   press('f', true);
   await until(() => document.activeElement === search(), 'settings capture find while a PDF is open');
+  fill(search(), 'hermes');
+  await until(() => el('#pref-local-cli')?.closest('[data-pref-match]'), 'lookup by CLI name');
+  if (el('#pref-local-cli').textContent.trim() !== '本地 CLI' || !el('#pref-local-cli svg.lucide-plus')) {
+    throw Error('Local CLI should have the same add action as an API provider');
+  }
   fill(search(), '预热');
   await until(() => el('#pref-prewarm-reader-cli')?.closest('[data-pref-match]'), 'jump to local CLI');
   press('Escape');

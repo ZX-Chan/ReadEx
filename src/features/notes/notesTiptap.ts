@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/core';
 import type { Note } from '../../types/notes';
+import { noteMarkdownSource, parseNoteMarkdown } from './noteMarkdown.ts';
 
 export const EMPTY_TIPTAP_DOCUMENT: JSONContent = {
   type: 'doc',
@@ -137,11 +138,21 @@ function upgradeLegacyNoteAnchors(contentJson: JSONContent, note: Note): JSONCon
 }
 
 export function noteContentToTiptap(note: Note | null): JSONContent {
-  if (note?.contentJson && typeof note.contentJson === 'object') {
+  if (!note) return EMPTY_TIPTAP_DOCUMENT;
+  const source = noteMarkdownSource(note);
+  if (source?.trim()) {
+    try {
+      const parsed = parseNoteMarkdown(source, note.anchors ?? []);
+      if (parsed.content?.length) return parsed;
+    } catch {
+      // Keep an unreadable document available as text, without modifying storage.
+    }
+  }
+  if (note.contentJson?.type === 'doc' && Array.isArray(note.contentJson.content) && source === undefined) {
     return upgradeLegacyNoteAnchors(note.contentJson, note);
   }
 
-  const text = note?.contentText || note?.content || '';
+  const text = source ?? note.contentText ?? note.content ?? '';
   if (!text.trim()) return EMPTY_TIPTAP_DOCUMENT;
 
   return {

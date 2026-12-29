@@ -34,6 +34,7 @@ export function applyTheme(
   const root = document.documentElement;
   root.classList.toggle('dark', resolved === 'dark');
   root.dataset.scene = scene;
+  root.dataset.readerLayout = appearance.readerLayout;
   root.dataset.ambient = appearance.motion && !document.hidden ? 'on' : 'off';
   return { mode, resolved, appearance, scene, preview };
 }

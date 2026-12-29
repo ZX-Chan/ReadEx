@@ -55,6 +55,7 @@ import {
 } from './readerBuddyTools';
 import { useRecall } from '../desk/useRecall';
 import type { DiscussionLink } from '../literature/readingResume';
+import { blankChat, prepareRevision, scopeForCrop, stableHistory } from './buddyConversation';
 import { useBuddyDraft } from './useBuddyDraft';
 import { scopeAfterSend, type DraftPrompt } from './buddyDrafts';
 import { readerPrompt } from './buddyPrompts';
@@ -398,7 +399,7 @@ function DocumentReaderTab({
   const [selectedQaSessionId, setSelectedQaSessionId] = useState(() => qaSessions[0].id);
   const {
     qaInput, setQaInput, qaAttachments, setQaAttachments, qaError, setQaError, discardDraft,
-    drafts, swapSaved, seedDraft, restoreFailed,
+    drafts, swapSaved, seedDraft, restoreFailed, pinned, setPinned, setEdit,
     scope, setScope, sections: chosenSections, setSections, loadingAttachments, setLoadingAttachments,
   } = useBuddyDraft(selectedQaSessionId);
   const [selectedQaPresetId, setSelectedQaPresetId] = useState(settings.qaActivePresetId);
@@ -410,6 +411,9 @@ function DocumentReaderTab({
   const [qaRunningSessionIds, setQaRunningSessionIds] = useState<string[]>([]);
 
   const qaSessionsRef = useRef(qaSessions);
+  const revisions = useRef(new Map<string, DocumentChatSession>());
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
   const selectedQaSessionIdRef = useRef(selectedQaSessionId);
   const selectedQaPresetIdRef = useRef(selectedQaPresetId);
   const autoTranslatedSelectionKeyRef = useRef('');
@@ -660,6 +664,7 @@ function DocumentReaderTab({
         return;
       }
 
+      const stable = stableHistory(qaSessionsRef.current, selectedQaSessionIdRef.current, revisions.current);
       savePaperHistory({
         version: 6,
         workspaceId: currentDocument.workspaceId,
@@ -675,12 +680,12 @@ function DocumentReaderTab({
         workspaceStage,
         readingViewMode,
         selectedQaPresetId: selectedQaPresetIdRef.current,
-        selectedQaSessionId: selectedQaSessionIdRef.current || null,
+        selectedQaSessionId: stable.selected || null,
         paperSummary: paperSummary ?? historicalSummary.current?.summary ?? null,
         paperSummarySourceKey: paperSummarySourceKey || historicalSummary.current?.key || '',
         workspaceNoteMarkdown: '',
         annotations,
-        qaSessions: qaSessionsRef.current,
+        qaSessions: stable.sessions,
       });
     },
     [
@@ -1800,7 +1805,7 @@ function DocumentReaderTab({
     currentPage: currentPdfPage,
     active: isActive,
     sessionId: selectedQaSessionId,
-    scope, setScope, sections: chosenSections, chooseSections,
+    scope, setScope, pinned, setPinned, sections: chosenSections, chooseSections,
     title: currentDocument.title,
     loadText: loadCachedPdfDocumentText,
     question: qaInput,
@@ -1817,21 +1822,19 @@ function DocumentReaderTab({
   // A comparison or a reference question is a draft, never a send. Start clean
   // if a chat already contains materials or an unrelated conversation.
   const composePrompt = useCallback((prompt: DraftPrompt) => {
-    const canReuse = activeQaSession && !activeQaSession.messages.length && !selectedQaSessionLoading &&
-      !qaInput && !qaAttachments.length && !loadingAttachments && !capturingScreenshot && !controls.pinned &&
-      scope === 'auto' && !drafts.get(activeQaSession.id)?.saved.length;
+    const canReuse = activeQaSession && !selectedQaSessionLoading && !capturingScreenshot &&
+      blankChat(activeQaSession, drafts.get(activeQaSession.id));
     const session = canReuse ? activeQaSession : createQaSession(localeRef.current);
     if (!canReuse) {
       setQaSessions(current => [...current, session]);
       setSelectedQaSessionId(session.id);
     }
     seedDraft(session.id, prompt);
-  }, [activeQaSession, selectedQaSessionLoading, qaInput, qaAttachments.length, loadingAttachments,
-    capturingScreenshot, controls.pinned, scope, drafts, seedDraft]);
+  }, [activeQaSession, selectedQaSessionLoading, capturingScreenshot, drafts, seedDraft]);
   const buddyControls = useMemo(() => ({
     ...controls, questions: questions.controls, pickHighlights: clips.length ? openPicker : undefined,
-    clips, drafts, swapSaved, composePrompt,
-  }), [controls, questions.controls, clips, openPicker, drafts, swapSaved, composePrompt]);
+    clips, drafts, swapSaved, composePrompt, setEdit,
+  }), [controls, questions.controls, clips, openPicker, drafts, swapSaved, composePrompt, setEdit]);
 
   const handleReadingPosition = useCallback((position: ReadingPosition) => {
     currentPdfPageRef.current = position.page;
@@ -2290,13 +2293,15 @@ function DocumentReaderTab({
   }, []);
 
   const handleCreateQaSession = useCallback(() => {
+    if (activeQaSession && !selectedQaSessionLoading && !capturingScreenshot &&
+        blankChat(activeQaSession, drafts.get(activeQaSession.id))) return;
     const nextSession = createQaSession(localeRef.current);
 
     setQaSessions((current) => [...current, nextSession]);
     setSelectedQaSessionId(nextSession.id);
 
     setStatusMessage(lRef.current('已创建新会话', 'Created a new chat session'));
-  }, []);
+  }, [activeQaSession, capturingScreenshot, drafts, selectedQaSessionLoading]);
 
   const handleSelectQaSession = useCallback(
     (sessionId: string) => {
@@ -2321,7 +2326,7 @@ function DocumentReaderTab({
 
   const handleDeleteQaSession = useCallback(
     (sessionId: string) => {
-      if (qaRunningSessionIds.includes(sessionId)) {
+      if (qaRunningSessionIds.includes(sessionId) || [...revisions.current.values()].some(source => source.id === sessionId)) {
         setStatusMessage(lRef.current('当前会话正在回复，完成后再删除。', 'This chat is replying. Delete it after the reply finishes.'));
         return;
       }
@@ -2781,10 +2786,8 @@ function DocumentReaderTab({
   const handlePdfCrop = useCallback((attachment: DocumentChatAttachment, origin?: 'reference' | 'pin') => {
     // An isolated caption or crop should not send the surrounding paper by
     // default. Keep explicit reading scopes and in-progress comparisons intact.
-    if (scope === 'auto' && !buddyControls.pinned &&
-        (origin === 'pin' || (origin === 'reference' && !qaInput.trim() && !qaAttachmentsRef.current.length))) {
-      setScope('attachments');
-    }
+    const nextScope = scopeForCrop(scope, buddyControls.pinned, qaAttachmentsRef.current.length, origin, qaInput);
+    if (scope !== nextScope) setScope(nextScope);
     handleAddCustomAttachment(attachment);
     setCropRequested(false);
     setAssistantActivePanel('chat');
@@ -3750,6 +3753,7 @@ function DocumentReaderTab({
   const pendingQaTurns = useRef(new Map<string, AbortController>());
   useEffect(() => {
     const turns = pendingQaTurns.current;
+    revisions.current.clear();
     const requests = activeQaRequestIdBySessionRef.current;
     setQaRunningSessionIds(current => current.length ? [] : current);
     return () => {
@@ -3781,6 +3785,7 @@ function DocumentReaderTab({
         previousSession: DocumentChatSession;
         previousAttachments?: DocumentChatAttachment[];
         clearComposer: boolean;
+        editId?: string;
       },
     ) => {
       if (!currentDocument || !activeQaPreset || !qaConfigured) {
@@ -3794,6 +3799,10 @@ function DocumentReaderTab({
         setQaError(imageIssue);
         return;
       }
+      const revising = !options.clearComposer;
+      const branch = options.previousSession.id !== currentSession.id;
+      if (revising) revisions.current.set(currentSession.id, options.previousSession);
+      if (options.editId) setEdit(undefined);
       const started = performance.now();
       const local = activeQaPreset.apiMode === 'local_cli';
       const turn = new AbortController();
@@ -3809,9 +3818,16 @@ function DocumentReaderTab({
         ...nextMessages,
         nextAssistantMessage,
       ];
+      const messageIndex = nextMessages.length - 1;
+      const forkedFrom = branch ? {
+        sessionId: options.previousSession.id,
+        questionId: options.previousSession.messages[messageIndex].id,
+        messageIndex,
+      } : currentSession.forkedFrom;
       const pendingSession: DocumentChatSession = {
         ...currentSession,
-        title: buildQaSessionTitle(localeRef.current, nextMessages),
+        forkedFrom,
+        title: buildQaSessionTitle(localeRef.current, nextMessages.slice(forkedFrom?.messageIndex ?? 0)),
         createdAt: currentSession.createdAt || lastUserMsg?.createdAt || Date.now(),
         updatedAt: nextAssistantMessage.createdAt,
         messages: streamingMessages,
@@ -3917,6 +3933,7 @@ function DocumentReaderTab({
               updateStreamingAnswer(streamedAnswer);
             },
             onAborted: (partialText) => {
+              if (revising) turn.abort();
               if (partialText && partialText !== streamedAnswer) {
                 updateStreamingAnswer(partialText);
               }
@@ -3927,6 +3944,7 @@ function DocumentReaderTab({
           },
         );
 
+        if (revising) turn.signal.throwIfAborted();
         if (!answer.trim() && !streamedAnswer.trim()) throw new Error(lRef.current('模型未返回正文，请重试。', 'No answer returned. Please retry.'));
         if (qaContext.timing && !turn.signal.aborted) {
           qaContext = { ...qaContext, timing: { ...qaContext.timing, durationMs: Math.round(performance.now() - started) } };
@@ -3942,11 +3960,27 @@ function DocumentReaderTab({
       } catch (nextError) {
         const sessionStillActive = ownsSession();
 
-        if (!streamedAnswer.trim() && sessionStillActive) {
-          setQaSessions((current) => updateQaSession(current, options.previousSession));
+        if (sessionStillActive && (revising || !streamedAnswer.trim())) {
+          if (branch) {
+            // Never roll back changes made in the source chat while the fork ran.
+            const draft = draftsRef.current.get(currentSession.id);
+            const keepDraft = !blankChat(currentSession, draft);
+            setQaSessions(current => keepDraft ? updateQaSession(current, currentSession)
+              : current.filter(chat => chat.id !== currentSession.id));
+            if (!keepDraft) {
+              setSelectedQaSessionId(id => id === currentSession.id ? options.previousSession.id : id);
+              discardDraft(currentSession.id);
+            }
+          } else {
+            setQaSessions(current => updateQaSession(current, options.previousSession));
+          }
+          if (options.editId) {
+            const edit = { id: options.editId, text: lastUserMsg.content };
+            setEdit(current => current ?? edit);
+          }
           if (options.clearComposer) {
             restoreFailed(currentSession.id, {
-              input: lastUserMsg.content, attachments: options.previousAttachments ?? [], scope, sections: chosenSections,
+              input: lastUserMsg.content, attachments: options.previousAttachments ?? [], scope, sections: chosenSections, pinned,
             });
           }
         }
@@ -3957,6 +3991,7 @@ function DocumentReaderTab({
         }
       } finally {
         if (pendingQaTurns.current.get(currentSession.id) === turn) {
+          revisions.current.delete(currentSession.id);
           pendingQaTurns.current.delete(currentSession.id);
           activeQaRequestIdBySessionRef.current.delete(currentSession.id);
           setQaRunningSessionIds((current) => current.filter((sessionId) => sessionId !== currentSession.id));
@@ -3974,6 +4009,9 @@ function DocumentReaderTab({
       setScope,
       chosenSections,
       restoreFailed,
+      discardDraft,
+      pinned,
+      setEdit,
       prepareBuddy,
       setQaInput,
       setQaAttachments,
@@ -4036,105 +4074,31 @@ function DocumentReaderTab({
     runQaStreamTurn,
   ]);
 
-  const handleEditUserMessage = useCallback(async (messageId: string, newContent: string) => {
-    const trimmed = newContent.trim();
-    if (!currentDocument || !trimmed || !activeQaSession) {
-      return;
-    }
-    if (!activeQaPreset) {
-      setQaError(lRef.current('请先在设置中选择可用的问答模型配置。', 'Select an available QA model preset in Settings first.'));
+  const reviseQa = useCallback(async (messageId: string, edit?: string) => {
+    if (!currentDocument || !activeQaSession || qaRunningSessionIds.includes(activeQaSession.id)) return;
+    if (!activeQaPreset || !qaConfigured) {
+      setQaError(lRef.current('请先配置问答模型。', 'Set up a chat model first.'));
       onOpenPreferences();
       return;
     }
-    if (!qaConfigured) {
-      setQaError(lRef.current('问答模型未配置，请先填写 Base URL 和 API Key。', 'The QA model is not configured. Fill in the Base URL and API key first.'));
-      onOpenPreferences();
-      return;
-    }
-    if (qaRunningSessionIds.includes(activeQaSession.id)) {
-      setQaError(lRef.current('当前会话正在回复，请等待完成后再编辑。', 'This chat is currently replying. Wait for it to finish before editing.'));
-      return;
-    }
-
-    const targetIndex = activeQaSession.messages.findIndex(
-      (msg) => msg.id === messageId && msg.role === 'user',
-    );
-    if (targetIndex < 0) {
-      return;
-    }
-
-    const original = activeQaSession.messages[targetIndex];
-    const updatedUserMessage: DocumentChatMessage = {
-      ...original,
-      content: trimmed,
-      createdAt: Date.now(),
+    const revision = prepareRevision(activeQaSession, messageId, edit);
+    if (!revision) return;
+    const { messages, branch } = revision;
+    const question = messages[messages.length - 1];
+    messages[messages.length - 1] = {
+      ...question,
+      ...(branch && { id: crypto.randomUUID() }),
+      ...(edit != null && { createdAt: Date.now() }),
       modelId: activeQaPreset.id,
       modelLabel: activeQaPreset.label,
     };
-    const nextMessages: DocumentChatMessage[] = [
-      ...activeQaSession.messages.slice(0, targetIndex),
-      updatedUserMessage,
-    ];
-
-    await runQaStreamTurn(activeQaSession, nextMessages, {
-      previousSession: activeQaSession,
-      clearComposer: false,
+    await runQaStreamTurn(branch ? createQaSession(localeRef.current) : activeQaSession, messages, {
+      previousSession: activeQaSession, clearComposer: false, editId: edit == null ? undefined : messageId,
     });
-  }, [
-    activeQaPreset,
-    activeQaSession,
-    currentDocument,
-    onOpenPreferences,
-    qaConfigured,
-    qaRunningSessionIds,
-    runQaStreamTurn,
-  ]);
+  }, [activeQaPreset, activeQaSession, currentDocument, onOpenPreferences, qaConfigured, qaRunningSessionIds, runQaStreamTurn, setQaError]);
 
-  const handleRegenerateAssistantMessage = useCallback(async (messageId: string) => {
-    if (!currentDocument || !activeQaSession) {
-      return;
-    }
-    if (!activeQaPreset) {
-      setQaError(lRef.current('请先在设置中选择可用的问答模型配置。', 'Select an available QA model preset in Settings first.'));
-      onOpenPreferences();
-      return;
-    }
-    if (!qaConfigured) {
-      setQaError(lRef.current('问答模型未配置，请先填写 Base URL 和 API Key。', 'The QA model is not configured. Fill in the Base URL and API key first.'));
-      onOpenPreferences();
-      return;
-    }
-    if (qaRunningSessionIds.includes(activeQaSession.id)) {
-      setQaError(lRef.current('当前会话正在回复，请等待完成后再重新生成。', 'This chat is currently replying. Wait for it to finish before regenerating.'));
-      return;
-    }
-
-    const targetIndex = activeQaSession.messages.findIndex(
-      (msg) => msg.id === messageId && msg.role === 'assistant',
-    );
-    if (targetIndex <= 0) {
-      return;
-    }
-
-    const precedingMessages = activeQaSession.messages.slice(0, targetIndex);
-    const hasUserPrompt = precedingMessages.some((msg) => msg.role === 'user');
-    if (!hasUserPrompt) {
-      return;
-    }
-
-    await runQaStreamTurn(activeQaSession, precedingMessages, {
-      previousSession: activeQaSession,
-      clearComposer: false,
-    });
-  }, [
-    activeQaPreset,
-    activeQaSession,
-    currentDocument,
-    onOpenPreferences,
-    qaConfigured,
-    qaRunningSessionIds,
-    runQaStreamTurn,
-  ]);
+  const handleEditUserMessage = reviseQa;
+  const handleRegenerateAssistantMessage = reviseQa;
 
   useEffect(() => {
     const workspaceId = currentDocument.workspaceId;
@@ -4419,6 +4383,7 @@ function DocumentReaderTab({
     currentDocument.workspaceId,
     isActive,
     qaSessions,
+    qaRunningSessionIds,
     saveCurrentPaperHistory,
     selectedQaPresetId,
     selectedQaSessionId,

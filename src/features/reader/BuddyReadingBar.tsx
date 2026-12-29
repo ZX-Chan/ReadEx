@@ -198,9 +198,9 @@ export function BuddyReferenceLinks({ controls }: { controls: BuddyControls }) {
   const l = useLocaleText();
   const { preview, currentPage, pinnedPage } = controls;
   if (!preview || controls.scope !== 'auto' || preview.issue) return null;
-  const { references: refs, reading } = preview;
+  const { references: refs, reading, alternateFocus } = preview;
   const offPage = reading.page !== currentPage || (pinnedPage && pinnedPage !== currentPage);
-  if (!refs.length && !offPage && reading.source !== 'previous' && reading.source !== 'explicit') return null;
+  if (!refs.length && !offPage && !alternateFocus && reading.source !== 'previous' && reading.source !== 'explicit') return null;
   const pages = [...new Set(reading.pages)].sort((a, b) => a - b);
   if (!pages.length) return null;
   const pageList = (items: number[]) => l(`第 ${items.join('、')} 页`, 'p.' + items.join(', '));
@@ -214,6 +214,12 @@ export function BuddyReferenceLinks({ controls }: { controls: BuddyControls }) {
         {pageList(pages.slice(0, 5))}{pages.length > 5 ? ` +${pages.length - 5}` : ''}
         {!reading.imageCount && !preview.attachments.length && l(' · 仅文字', ' · Text only')}
       </span>
+      {alternateFocus && (
+        <button type="button" data-switch-buddy-focus onClick={() => controls.chooseFocus(alternateFocus.source)}>
+          {alternateFocus.source === 'viewport' ? l('改用当前页', 'Use current page') : l('改用上轮', 'Use previous')}
+          {' · p.' + alternateFocus.page}
+        </button>
+      )}
       {refs.map(item => {
         const name = referenceLabel(item, l('zh', 'en') === 'en');
         const label = name + ' · p.' + item.page;
@@ -318,6 +324,7 @@ export function BuddyStarter({ controls, sessions, onFill, onResume }: {
   const l = useLocaleText();
   const scene = useThemeStore(state => state.scene);
   const night = useThemeStore(state => state.resolved === 'dark');
+  const pageLayout = useThemeStore(state => state.appearance.readerLayout === 'page');
   const info = controls.preview?.reading;
   const page = controls.pinnedPage ?? controls.currentPage;
   const selected = controls.scope === 'sections' && controls.sections.length > 0;
@@ -405,7 +412,13 @@ export function BuddyStarter({ controls, sessions, onFill, onResume }: {
   return (
     <div className="pq-buddy-starter">
       <div className="pq-buddy-starter-inner">
-        {scene === 'classic' ? (
+        {pageLayout ? (
+          <div className="rx-bookplate" aria-hidden="true">
+            <span>{String(page).padStart(2, '0')}</span>
+            {controls.viewport?.pageCount && <small>/ {String(controls.viewport.pageCount).padStart(2, '0')}</small>}
+            {scene !== 'classic' && <div><SceneArt scene={scene} night={night} crop /></div>}
+          </div>
+        ) : scene === 'classic' ? (
           <div className="pq-reading-mark" aria-hidden="true">
             <BookOpen size={24} strokeWidth={1.6} />
           </div>
@@ -420,6 +433,7 @@ export function BuddyStarter({ controls, sessions, onFill, onResume }: {
           comparing ? l('对照两节', 'Compare sections') :
           selected ? l('精读选中章节', 'Read selected section') :
           controls.pinned ? l('已固定第 ' + page + ' 页', 'Pinned to page ' + page) :
+          pageLayout ? heading || l('从这一页开始', 'On this page') :
           l('正在读第 ' + page + ' 页', 'Reading page ' + page)}</h2>
         {attachmentsOnly ? <p>{l('仅附件，不含历史对话', 'Attachments only, no chat history')}</p>
           : scanned ? <p>{l('未检测到文字，可框选图片提问。', 'No text detected. Select a region to ask about it.')}</p>
@@ -427,7 +441,7 @@ export function BuddyStarter({ controls, sessions, onFill, onResume }: {
               {guidedLine && !equation && !showQuoteBelow ? <span data-guide-line>{guidedLine}</span>
                 : equation ? l('请核对公式的上下标', 'Check subscripts and superscripts')
                 : short ? l('仅当前段，不含历史对话', 'Current passage only, no chat history')
-                : heading}
+                : pageLayout && !selected && !controls.pinned ? null : heading}
             </p>}
         <div className="pq-buddy-prompts">
           {!scanned && prompts.map(item => (

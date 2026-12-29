@@ -95,6 +95,7 @@ export function FloatingMenuSurface({
     >
       <div
         ref={menuRef}
+        data-menu-side={coords.top < y ? 'up' : 'down'}
         className={`fixed max-h-[calc(100vh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto ${className}`}
         style={{
           ...style,

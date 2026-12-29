@@ -51,6 +51,29 @@ test('search includes unsent text, attachment names and source pages without ind
   assert.deepEqual(session.messages, []);
 });
 
+test('unsubmitted edits and follow-ups both appear in drafts without copying private material', () => {
+  const session: DocumentChatSession = { id: 's', title: 'New chat', createdAt: 1, updatedAt: 2, messages: [
+    { id: 'u', role: 'user', content: 'Earlier prompt', attachments: [image], createdAt: 1 },
+  ] };
+  const draft = { ...emptyDraft, edit: { id: 'u', text: 'Edited axis' }, input: 'Follow up', pinned: { page: 7, needle: 'private line' } };
+  const find = (q: string, only = true) => searchBuddyChats([session], q, new Map([['s', draft]]), only);
+  assert.equal(find('', false).length, 1);
+  assert.equal(find('').length, 2);
+  assert.equal(find('p.5 axis')[0].editId, 'u');
+  assert.equal(find('p.7')[0].snippet, 'Follow up');
+  assert.equal(find('private').length, 0);
+  assert.equal(find('p.2').length, 0);
+});
+
+test('a failed request keeps its own pin when a new draft has a different focus', () => {
+  const first = { ...failed, pinned: { page: 2 } };
+  const second = { ...emptyDraft, input: 'Other question', pinned: { page: 8 } };
+  const kept = restoreUnsent(second, first);
+  assert.equal(kept.pinned?.page, 8);
+  assert.equal(swapDraft(kept).pinned?.page, 2);
+  assert.deepEqual(swapDraft(swapDraft(kept)), kept);
+});
+
 test('cross-paper highlights keep the second page out of the current PDF and exclude surrounding context', () => {
   const left: HighlightClip = { id: 'a', page: 3, text: 'First quote alone', partial: null, pens: [], underline: false, location: { pageNumber: 3 } };
   const right: HighlightClip = { ...left, id: 'b', page: 29, text: 'Second quote only', location: { pageNumber: 29 }, partial: 'known' };

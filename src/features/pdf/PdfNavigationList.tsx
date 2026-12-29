@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
-  Bookmark, BookmarkPlus, Check, Highlighter, ListTree, MessageSquarePlus, PencilLine, Search, StickyNote, X,
+  Bookmark, BookmarkPlus, Check, ChevronRight, Highlighter, ListTree, MessageSquarePlus, PencilLine, Search, StickyNote, X,
 } from 'lucide-react';
+import { Fold, navigateBranch } from '../../components/Fold';
+import { groupOutline, type OutlineNode } from '../../utils/folderTree';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import type { BuddySectionRange, PaperAnnotation } from '../../types/reader';
 import { overlappingSections, sectionRanges } from '../reader/buddySections';
@@ -16,6 +18,8 @@ interface ListProps {
   page: number;
   position?: ReadingPosition;
   sections: PdfSection[];
+  foldedSections: Set<string>;
+  toggleSection: (id: string) => void;
   inferred: boolean;
   loading: boolean;
   index?: BuddyIndex;
@@ -30,7 +34,7 @@ interface ListProps {
 }
 
 export function PdfNavigationList({
-  mode, position, page, sections, inferred, loading, index,
+  mode, position, page, sections, foldedSections, toggleSection, inferred, loading, index,
   annotations, bookmarks, update, onNavigate, onShowPages, onToggleBookmark, onChooseSections, onPickHighlights,
 }: ListProps) {
   const l = useLocaleText();
@@ -52,7 +56,13 @@ export function PdfNavigationList({
   const focused = activeSection(sections, page, index?.pages.get(page)?.text,
     position?.page === page ? position.needle : undefined, position?.page === page ? position.ratio : 0);
   const current = bookmarks.some(item => item.page === page);
-  const visible = outline ? sections.filter(item => matchesNavigation(filter, item.page, item.title)) : [];
+  // Search and section selection always include descendants of folded rows.
+  const visible = useMemo(() => !outline ? [] : filter
+    ? sections.filter(item => matchesNavigation(filter, item.page, item.title)) : sections, [outline, filter, sections]);
+  const showHierarchy = !filter && !picks;
+  const tree = useMemo(() => showHierarchy ? groupOutline(visible)
+    : visible.map((item, index) => ({ item, index, children: [] })), [visible, showHierarchy]);
+  const hasBranches = tree.some(node => node.children.length > 0);
   const marks = outline ? [] : bookmarks.map(item => ({
     item, label: bookmarkTitle(item, sections, index) || l('第 ' + item.page + ' 页', 'Page ' + item.page),
   })).filter(({ item, label }) => matchesNavigation(filter, item.page, label));
@@ -74,7 +84,7 @@ export function PdfNavigationList({
       return;
     }
     const active = root.querySelector<HTMLElement>('[aria-current]');
-    if (!active) return;
+    if (!active || active.closest('[inert]')) return;
     const { top, bottom } = active.getBoundingClientRect();
     const panel = root.getBoundingClientRect();
     if (top < panel.top || bottom > panel.bottom) root.scrollTop += top - panel.top - root.clientHeight / 3;
@@ -97,16 +107,64 @@ export function PdfNavigationList({
       return;
     }
     if (editing || !list.current) return;
-    const rows = Array.from(list.current.querySelectorAll<HTMLButtonElement>('[data-pdf-go]:enabled'));
+    if (outline && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      navigateBranch(event);
+      return;
+    }
+    const rows = Array.from(list.current.querySelectorAll<HTMLButtonElement>('[data-pdf-go]:enabled'))
+      .filter(row => !row.closest('[inert]'));
     if (event.key === 'Enter' && event.target === input.current && rows[0]) {
       event.preventDefault();
       rows[0].click();
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    const i = rows.indexOf(event.target as HTMLButtonElement);
+    const button = (event.target as HTMLElement).closest('[data-branch]')?.querySelector<HTMLButtonElement>('[data-pdf-go]');
+    const i = rows.indexOf(button ?? event.target as HTMLButtonElement);
     if (event.key === 'ArrowUp' && i === 0) input.current?.focus();
     else rows[i < 0 ? (event.key === 'ArrowUp' ? rows.length - 1 : 0) : i + (event.key === 'ArrowUp' ? -1 : 1)]?.focus();
+  };
+
+  const renderSection = ({ item: section, index: i, children }: OutlineNode<PdfSection>): JSX.Element => {
+    const key = i + '-' + section.page + '-' + section.title;
+    const canFold = children.length > 0;
+    const expanded = !foldedSections.has(key);
+    const inset = filter ? 0 : 13 * Math.min(section.depth, 4);
+    const range = available?.get(section);
+    const checked = Boolean(range && isSelected(range));
+    const blocked = picks && !checked && (!range ? l('没有匹配到正文', 'No matching text')
+      : picks.length >= 2 ? l('最多选两节', 'Choose up to two sections')
+      : picks.some(entry => overlappingSections(entry, range)) ? l('与已选章节重叠', 'Overlaps a selected section') : null);
+    const button = (
+      <button data-branch-label type="button" className="pq-navigation-row"
+        data-pdf-go={section.page} aria-current={focused === section ? 'location' : undefined}
+        disabled={Boolean(blocked)} aria-pressed={picks ? checked : undefined}
+        style={{ paddingLeft: inset + (hasBranches ? 23 : 11) }}
+        data-level={section.depth} title={blocked || section.title}
+        onClick={() => {
+          if (!picks) onNavigate({ kind: 'section', section });
+          else if (range) toggleRange(range);
+        }}>
+        {picks && <span className="pq-section-check" aria-hidden>{checked && <Check size={11} strokeWidth={2.6} />}</span>}
+        <span className="pq-navigation-label">{section.title}</span>
+        <span className="pq-navigation-number">{section.page}</span>
+      </button>
+    );
+    return (
+      <div key={key} data-branch>
+        <div className="relative">
+          {canFold && (
+            <button type="button" data-branch-toggle aria-expanded={expanded}
+              aria-label={(expanded ? l('收起', 'Collapse') : l('展开', 'Expand')) + ' ' + section.title}
+              className="pq-outline-toggle" style={{ left: inset }} onClick={() => toggleSection(key)}>
+              <ChevronRight size={14} />
+            </button>
+          )}
+          {button}
+        </div>
+        {canFold && <Fold open={expanded}>{() => children.map(renderSection)}</Fold>}
+      </div>
+    );
   };
 
   return (
@@ -142,28 +200,7 @@ export function PdfNavigationList({
         </button>
       )}
       <div ref={list} data-wheel-scroll-target className="pq-navigation-list">
-        {visible.map((section, i) => {
-          const range = available?.get(section);
-          const checked = Boolean(range && isSelected(range));
-          const blocked = picks && !checked && (!range ? l('没有匹配到正文', 'No matching text')
-            : picks.length >= 2 ? l('最多选两节', 'Choose up to two sections')
-            : picks.some(entry => overlappingSections(entry, range)) ? l('与已选章节重叠', 'Overlaps a selected section') : null);
-          return (
-            <button key={section.page + '-' + i} type="button" className="pq-navigation-row"
-              data-pdf-go={section.page} aria-current={focused === section ? 'location' : undefined}
-              disabled={Boolean(blocked)} aria-pressed={picks ? checked : undefined}
-              style={{ paddingLeft: 11 + (filter ? 0 : 13 * Math.min(section.depth, 4)) }}
-              data-level={section.depth} title={blocked || section.title}
-              onClick={() => {
-                if (!picks) onNavigate({ kind: 'section', section });
-                else if (range) toggleRange(range);
-              }}>
-              {picks && <span className="pq-section-check" aria-hidden>{checked && <Check size={11} strokeWidth={2.6} />}</span>}
-              <span className="pq-navigation-label">{section.title}</span>
-              <span className="pq-navigation-number">{section.page}</span>
-            </button>
-          );
-        })}
+        {tree.map(renderSection)}
         {marks.length > 0 && <h4>{l('我的书签', 'Bookmarks')} · {marks.length}</h4>}
         {marks.map(({ item, label }) => editing?.bookmark.page === item.page ? (
           <form className="pq-navigation-edit" key={item.page}

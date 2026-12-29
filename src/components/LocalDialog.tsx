@@ -38,7 +38,7 @@ export function LocalDialog({ label, className, anchor, onDismiss, children }: L
     };
   }, [anchor]);
   return (
-    <dialog ref={ref} className={className} aria-label={label}
+    <dialog ref={ref} data-local-dialog className={className} aria-label={label}
       onCancel={event => { event.preventDefault(); onDismiss(); }}
       onKeyDown={event => {
         event.stopPropagation();

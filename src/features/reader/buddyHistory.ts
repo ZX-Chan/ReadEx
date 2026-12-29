@@ -6,6 +6,7 @@ interface ChatMatch {
   session: DocumentChatSession;
   messageId?: string;
   draft?: boolean;
+  editId?: string;
   savedIndex?: number;
   page?: number;
   snippet?: string;
@@ -71,11 +72,28 @@ export function searchBuddyChats(
     const draft = drafts?.get(session.id);
     let matched = false;
     if (draft) {
+      // Inline edits and the next question are independent drafts. In the
+      // unfiltered list, still show only one row for this conversation.
+      const edit = draft.edit;
+      const question = edit && session.messages.find(message => message.role === 'user' && message.id === edit.id);
+      if (edit && question) {
+        const pages = messagePages(question);
+        const text = edit.text.trim().replace(/\s+/g, ' ');
+        const offset = text.toLowerCase().indexOf(term);
+        if (offset >= 0 && (!page || pages.includes(page))) {
+          const start = Math.max(0, offset - 16);
+          matches.push({ session, draft: true, editId: question.id, page: page || pages[0],
+            snippet: (start ? '…' : '') + text.slice(start, start + 85) });
+          matched = true;
+          if (!draftsOnly && !term && !page) continue;
+        }
+      }
       const entries = [draft, ...draft.saved];
       for (const [i, entry] of entries.entries()) {
         const files = entry.attachments;
         if (!entry.input.trim() && !files.length) continue;
         const pages = files.map(file => file.pdfLocation?.pageNumber).filter(Boolean);
+        if (entry.pinned && entry.scope !== 'attachments' && entry.scope !== 'sections') pages.push(entry.pinned.page);
         if (entry.scope === 'sections') pages.push(...entry.sections.map(section => section.startPage));
         if (page && !pages.includes(page)) continue;
         // Only names, visible draft text and page references. Do not search file payloads.

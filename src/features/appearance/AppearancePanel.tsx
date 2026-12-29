@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LocalDialog } from '../../components/LocalDialog';
-import { CalendarDays, Check, ChevronDown, Clock3, Images, ListFilter, Maximize2, Monitor, Moon, PanelTop, ArrowRight, SkipForward, Sun, SunMoon, SwatchBook, Wind, X } from 'lucide-react';
+import { BookOpen, PanelsTopLeft, CalendarDays, Check, ChevronDown, Clock3, Images, ListFilter, Maximize2, Monitor, Moon, PanelTop, ArrowRight, SkipForward, Sun, SunMoon, SwatchBook, Wind, X } from 'lucide-react';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import { useThemeStore } from '../../stores/useThemeStore';
 import { SCENES, resolveScene, rotateFrom, sceneChoice, sceneNames, type Appearance, type Illustration, type Scene, type ThemeMode } from './appearance';
@@ -168,6 +168,18 @@ export function AppearancePanel() {
         ))}
       </div>
       {mode === 'clock' && <Hours dayAt={appearance.dayAt} nightAt={appearance.nightAt} />}
+      <div className="rx-layout-choice" role="group" aria-label={l('阅读器版式', 'Reader layout')}>
+        <span>{l('阅读器版式', 'Reader layout')}</span>
+        <div className="rx-mode-strip">
+          {([['classic', PanelsTopLeft, l('原版', 'Original')], ['page', BookOpen, l('书页', 'Book')]] as const)
+            .map(([layout, Icon, label]) => (
+              <button type="button" key={layout} data-reader-layout={layout}
+                aria-pressed={appearance.readerLayout === layout} onClick={() => setAppearance({ readerLayout: layout })}>
+                <Icon size={15} />{label}
+              </button>
+            ))}
+        </div>
+      </div>
       <div className="rx-scenes-heading">
         <span>{editing ? l('勾选参与轮换的风景', 'Pick scenes to rotate')
           : preview ? l('正在预览 · ', 'Preview · ') + l(...sceneNames[preview])

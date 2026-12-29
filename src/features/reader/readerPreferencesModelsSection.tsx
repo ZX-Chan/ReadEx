@@ -6,13 +6,14 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
-  Terminal,
   TestTube2,
   Trash2,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { Fold } from '../../components/Fold';
+import { LOCAL_CLI_KINDS } from '../../types/reader';
 import { detectLocalCliTools, type DetectedLocalCliTool } from '../../services/desktop';
 import type {
   LocalCliKind,
@@ -84,15 +85,6 @@ interface ReaderPreferencesModelsSectionProps {
   onProviderModelToggle: (providerId: string, model: string, reasoningMeta?: ModelReasoningMetadata) => void;
   onProviderModelUpdate: (providerId: string, modelItemId: string, patch: Partial<ModelProviderModelItem>) => void;
 }
-
-const LOCAL_CLI_KINDS: readonly LocalCliKind[] = [
-  'agy',
-  'pi',
-  'hermes',
-  'claude',
-  'codex',
-  'opencode',
-];
 
 function buildModelRoleBindings(l: ReaderPreferencesLocalizer): ModelRoleBinding[] {
   return [
@@ -291,8 +283,8 @@ export function ReaderPreferencesModelsSection({
               onClick={() => onModelProviderAdd('local_cli')}
               className="pq-button h-7 gap-1 px-2 text-pq-sm"
             >
-              <Terminal className="h-3 w-3" strokeWidth={2} />
-              <span>{l('本地 Codex / agy', 'Local Codex / agy')}</span>
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>{l('本地 CLI', 'Local CLI')}</span>
             </button>
           </div>
         </div>
@@ -328,9 +320,9 @@ export function ReaderPreferencesModelsSection({
               `${provider.models.length} 个模型`,
               `${provider.models.length} ${provider.models.length === 1 ? 'model' : 'models'}`,
             );
-            const subtitle = isLocalCli
-              ? [modelCountLabel, cliKind].filter(Boolean).join(' · ')
-              : [modelCountLabel, shortHost(provider.baseUrl)].filter(Boolean).join(' · ');
+            const source = isLocalCli ? cliKind : shortHost(provider.baseUrl);
+            const subtitle = source && source.toLowerCase() !== displayName.trim().toLowerCase()
+              ? modelCountLabel + ' · ' + source : modelCountLabel;
 
             return (
               <div key={provider.id} className="py-1">
@@ -364,19 +356,17 @@ export function ReaderPreferencesModelsSection({
                           ? 'Responses'
                           : 'API'}
                     </span>
-                    {subtitle ? (
-                      <span className="hidden min-w-0 truncate text-pq-sm text-[var(--pq-text-faint)] sm:inline">
-                        {subtitle}
-                      </span>
-                    ) : null}
+                    <span className="hidden min-w-0 truncate text-pq-sm text-[var(--pq-text-faint)] sm:inline">
+                      {subtitle}
+                    </span>
                   </div>
                   <span className="shrink-0 text-pq-sm text-[var(--pq-text-faint)]">
-                    {configured ? (expanded ? l('收起', 'Hide') : l('管理', 'Edit')) : l('待配置', 'Setup')}
+                    {expanded ? l('收起', 'Hide') : configured ? l('管理', 'Edit') : l('待配置', 'Setup')}
                   </span>
                 </button>
 
-                {expanded ? (
-                  <div className="pq-fade-in mb-2 ml-6 mr-1 mt-1 space-y-3 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-3">
+                <Fold open={expanded}>{() => (
+                  <div className="mb-2 ml-6 mr-1 mt-1 space-y-3 rounded-[var(--pq-radius-md)] border border-[var(--pq-border)] bg-[var(--pq-surface-2)] p-3">
                     <div className="grid gap-2.5 sm:grid-cols-2">
                       <label className="space-y-1">
                         <div className="text-pq-xs text-[var(--pq-text-muted)]">
@@ -762,7 +752,7 @@ export function ReaderPreferencesModelsSection({
                       ) : null}
                     </div>
                   </div>
-                ) : null}
+                )}</Fold>
               </div>
             );
           })}
@@ -822,6 +812,7 @@ export function ReaderPreferencesModelsSection({
                       type="button"
                       onClick={() => setExpandedModelConfigKey(expanded ? null : binding.key)}
                       disabled={!selectedPreset}
+                      aria-expanded={expanded && Boolean(selectedPreset)}
                       title={l('参数', 'Params')}
                       className={clsx(
                         'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] border transition-colors disabled:opacity-40',
@@ -835,8 +826,8 @@ export function ReaderPreferencesModelsSection({
                   </div>
                 </div>
 
-                {expanded && selectedPreset ? (
-                  <div className="pq-fade-in mt-2 grid grid-cols-2 gap-2.5 rounded-[var(--pq-radius-md)] bg-[var(--pq-surface-2)] p-2.5">
+                <Fold open={expanded && Boolean(selectedPreset)}>{() => (
+                  <div className="mt-2 grid grid-cols-2 gap-2.5 rounded-[var(--pq-radius-md)] bg-[var(--pq-surface-2)] p-2.5">
                     <label className="space-y-1">
                       <div className="text-pq-xs text-[var(--pq-text-muted)]">Temperature</div>
                       <SettingsInput
@@ -890,7 +881,7 @@ export function ReaderPreferencesModelsSection({
                       </label>
                     )}
                   </div>
-                ) : null}
+                )}</Fold>
               </div>
             );
           })}

@@ -83,7 +83,7 @@
   color: var(--pq-accent);
 }
 
-.pq-navigation-header [role="group"] button[aria-pressed="true"]::after {
+.pq-navigation-header [role="group"]:not([data-marker]) button[aria-pressed="true"]::after {
   content: "";
   position: absolute;
   bottom: 0;
@@ -406,3 +406,16 @@
   border-top: 1px solid var(--pq-border);
 }
 .pq-navigation-commit button { height: 31px; font-size: 12.5px; }
+
+.pq-outline-toggle {
+  position: absolute;
+  z-index: 1;
+  top: 5px;
+  width: 21px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  color: var(--pq-text-muted);
+  border-radius: var(--pq-radius-sm);
+}
+.pq-outline-toggle:hover { color: var(--pq-accent); background: var(--pq-hover); }

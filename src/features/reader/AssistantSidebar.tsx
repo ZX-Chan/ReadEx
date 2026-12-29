@@ -10,6 +10,7 @@
   Settings2,
 } from 'lucide-react';
 import { lazy, useEffect, useRef, useState } from 'react';
+import { useClosingPanel, useTabMarker } from '../../hooks/usePanelMotion';
 import { useLocaleText } from '../../i18n/uiLanguage';
 import type {
   Note,
@@ -275,6 +276,10 @@ function AssistantSidebar({
   const l = useLocaleText();
   const [sidebarZoom, setSidebarZoom] = useState(readStoredSidebarZoom);
   const sidebarRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const railRef = useRef<HTMLDivElement>(null);
+  const visiblePanel = useClosingPanel(panelRef, activePanel);
+  useTabMarker(railRef, activePanel);
 
   useEffect(() => {
     try {
@@ -348,10 +353,12 @@ function AssistantSidebar({
       ref={sidebarRef}
     >
       <div
+        ref={panelRef}
         data-pq-assistant-panel="true"
+        data-closing={!activePanel || undefined}
+        data-resizing={isResizing || undefined}
         className={cn(
           'pq-reader-pane pq-reader-sidebar-panel overflow-hidden border-l',
-          isResizing || !activePanel ? 'transition-none' : 'transition-[width] duration-200 ease-out',
           !activePanel && 'border-transparent',
         )}
         style={{ width: activePanel ? panelWidth : 0 }}
@@ -366,8 +373,8 @@ function AssistantSidebar({
             zoom: sidebarZoom,
           }}
         >
-          <div className="min-h-0 flex-1">
-            {activePanel === 'chat' ? (
+          <div className="rx-assistant-body min-h-0 flex-1" data-panel={visiblePanel}>
+            {visiblePanel === 'chat' ? (
               <ChatWorkspacePanel
                 sessions={qaSessions}
                 selectedSessionId={selectedQaSessionId}
@@ -433,7 +440,7 @@ function AssistantSidebar({
               />
             ) : null}
 
-            {activePanel === 'translate' ? (
+            {visiblePanel === 'translate' ? (
               <TranslateDrawerContent
                 selectedExcerpt={selectedExcerpt}
                 selectedExcerptTranslation={selectedExcerptTranslation}
@@ -447,7 +454,7 @@ function AssistantSidebar({
               />
             ) : null}
 
-            {activePanel === 'info' ? (
+            {visiblePanel === 'info' ? (
               <InfoDrawerContent
                 documentTitle={documentTitle}
                 documentMeta={documentMeta}
@@ -463,7 +470,7 @@ function AssistantSidebar({
               />
             ) : null}
 
-            <div className="h-full min-h-0" hidden={activePanel !== 'notes'}>
+            <div className="h-full min-h-0" hidden={visiblePanel !== 'notes'}>
               <OnFirstUse active={activePanel === 'notes' || Boolean(pendingAnchorInsert)}
                 fallback={<div role="status" className="p-3 text-pq-sm text-[var(--pq-text-muted)]">{l('正在打开笔记…', 'Opening notes…')}</div>}>
                 <NotesSidebar
@@ -500,7 +507,7 @@ function AssistantSidebar({
       </div>
 
       <div className="pq-reader-pane z-10 flex h-full w-11 flex-col items-center rounded-none border-l py-3">
-        <div className="flex flex-col items-center gap-1">
+        <div ref={railRef} className="rx-assistant-rail flex flex-col items-center gap-1">
           {activityItems.map((item) => {
             const active = activePanel === item.key;
             const Icon = item.icon;
@@ -510,10 +517,11 @@ function AssistantSidebar({
                 type="button"
                 onClick={item.onClick}
                 title={item.label}
+                aria-pressed={active}
                 className={cn(
                   'relative flex h-8 w-8 items-center justify-center rounded-[var(--pq-radius-sm)] transition-colors',
                   active
-                    ? 'bg-[var(--pq-accent-soft)] text-[var(--pq-accent)]'
+                    ? 'text-[var(--pq-accent)]'
                     : 'text-[var(--pq-text-muted)] hover:bg-[var(--pq-hover)] hover:text-[var(--pq-text)]',
                 )}
               >

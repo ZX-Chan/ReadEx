@@ -286,10 +286,25 @@ module.exports = async function exerciseReadingRoom(exerciseBuddyInteractions) {
   const phrase = () => all('.page[data-page-number="2"] .textLayer span')
     .find(span => !span.childElementCount && span.textContent.includes('The score combines'));
   await until(phrase, 'selectable text on page two');
+  const term = all('.page[data-page-number="2"] .textLayer span')
+    .find(span => !span.childElementCount && span.textContent.includes('MRR'));
+  const start = term.textContent.indexOf('MRR');
+  const acronym = document.createRange();
+  acronym.setStart(term.firstChild, start);
+  acronym.setEnd(term.firstChild, start + 3);
+  getSelection().removeAllRanges();
+  getSelection().addRange(acronym);
+  await until(() => el('[data-inline-acronym]')?.textContent.includes('mean reciprocal rank'), 'inline MRR definition');
+  await click('[data-inline-acronym]');
+  await until(() => !el('[data-inline-acronym]') && page() === 1 && el('[data-pdf-back]'), 'jump to MRR definition');
+  await click('[data-pdf-back]');
+  await until(() => page() === 2 && phrase() && !CSS.highlights.has('readex-pinned'), 'return after MRR lookup');
   const range = document.createRange();
   range.selectNodeContents(phrase());
   getSelection().removeAllRanges();
   getSelection().addRange(range);
+  phrase().dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  await until(() => el('[data-more-selection]') && !el('[data-inline-acronym]'), 'new selection after acronym jump');
   await click('[data-more-selection]');
   await click('[data-create-postcard]');
   const preview = () => el('[data-postcard-preview]:not([hidden])');

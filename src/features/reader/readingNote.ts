@@ -1,15 +1,10 @@
 import type { JSONContent } from '@tiptap/core';
-import { MarkdownManager } from '@tiptap/markdown';
-import StarterKit from '@tiptap/starter-kit';
-import { TableKit } from '@tiptap/extension-table';
-import Mathematics from '@tiptap/extension-mathematics';
-import { TaskItem, TaskList } from '@tiptap/extension-list';
+import { parseNoteMarkdown } from '../notes/noteMarkdown.ts';
 import type { CreateNoteRequest, Note, NoteAnchor, NotePdfLocation, UpdateNoteRequest } from '../../types/notes';
 import type { DocumentChatMessage, DocumentChatSession, PaperAnnotation } from '../../types/reader';
 import { cleanQaAssistantOutput } from '../../utils/qaOutput.ts';
-import { normalizeMarkdownMath } from '../../utils/markdown.ts';
-import { collectText } from '../notes/notesTiptap.ts';
-import { noteAnchorMarkdown, restoreNoteReferences } from '../notes/noteAnchorMarkdown.ts';
+import { collectText, noteContentToTiptap } from '../notes/notesTiptap.ts';
+import { noteAnchorMarkdown } from '../notes/noteAnchorMarkdown.ts';
 import { inspectBuddyEvidence } from './buddyEvidence.ts';
 import { isSectionSelection } from './buddySections.ts';
 import { fragmentAt, type BuddyIndex } from './buddyIndex.ts';
@@ -25,15 +20,9 @@ export type ReadingMaterial =
   | { session: DocumentChatSession; answer?: DocumentChatMessage }
   | { marks: PaperAnnotation[] };
 
-const markdown = new MarkdownManager({
-  extensions: [StarterKit, TableKit, Mathematics, TaskList, TaskItem],
-  markedOptions: { breaks: true, gfm: true },
-});
-
 function documentBlocks(content: string, anchors: NoteAnchor[]) {
   if (!content.trim()) return [];
-  const doc = markdown.parse(normalizeMarkdownMath(content));
-  return restoreNoteReferences(doc, anchors).content ?? [];
+  return parseNoteMarkdown(content, anchors).content ?? [];
 }
 
 function literal(value: string) {
@@ -167,7 +156,7 @@ export function buildReadingNote(paper: ReadingPaper, material: ReadingMaterial,
  * through Markdown when adding a new turn to an existing reading note. */
 export function appendReadingNote(note: Note, addition: CreateNoteRequest): UpdateNoteRequest {
   const oldText = (note.content || note.contentText || '').trimEnd();
-  const original = note.contentJson?.content ?? documentBlocks(oldText, note.anchors);
+  const original = noteContentToTiptap(note).content ?? [];
   const hasContent = original.some(node => node.type !== 'paragraph' || node.content?.length);
   const blocks = [
     ...(hasContent ? [...original, { type: 'horizontalRule' }] : []),

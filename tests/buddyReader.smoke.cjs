@@ -12,20 +12,25 @@ const temp = path.resolve(os.tmpdir());
 
 if (!process.versions.electron) {
   assert.ok(fs.existsSync(dist), 'Build the frontend with npm run build first.');
-  const profile = fs.mkdtempSync(path.join(temp, 'readex-reader-'));
-  try {
-    const env = { ...process.env, READEX_SMOKE_PROFILE: profile };
-    delete env.ELECTRON_RUN_AS_NODE;
-    const run = spawnSync(require('electron'), [__filename], {
-      stdio: 'inherit', env, windowsHide: true, timeout: 150000,
-    });
-    if (run.error) throw run.error;
-    process.exitCode = run.status ?? 1;
-  } finally {
-    // Wait for Chromium to release its file locks before removing this test's profile.
-    assert.equal(path.dirname(path.resolve(profile)), temp);
-    assert.match(path.basename(profile), /^readex-reader-[a-z0-9]{6}$/i);
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  const modes = process.env.READEX_BUDDY_ONLY === '1' ? ['conversation']
+    : process.env.READEX_NOTES_ONLY === '1' ? ['notes'] : ['reader', 'conversation'];
+  for (const mode of modes) {
+    const profile = fs.mkdtempSync(path.join(temp, 'readex-reader-'));
+    try {
+      const env = { ...process.env, READEX_SMOKE_MODE: mode, READEX_SMOKE_PROFILE: profile };
+      delete env.ELECTRON_RUN_AS_NODE;
+      const run = spawnSync(require('electron'), [__filename], {
+        stdio: 'inherit', env, windowsHide: true, timeout: 190000,
+      });
+      if (run.error) throw run.error;
+      process.exitCode = run.status ?? 1;
+      if (process.exitCode) break;
+    } finally {
+      // Wait for Chromium to release its file locks before removing this test's profile.
+      assert.equal(path.dirname(path.resolve(profile)), temp);
+      assert.match(path.basename(profile), /^readex-reader-[a-z0-9]{6}$/i);
+      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    }
   }
 } else {
   const { app, BrowserWindow, session, ipcMain } = require('electron');
@@ -111,8 +116,10 @@ if (!process.versions.electron) {
     const services = require('./readerSettings.smoke.cjs')();
     let overviewQueue;
     const draftTest = require('./buddyDrafts.smoke.cjs')();
+    const conversation = process.env.READEX_SMOKE_MODE === 'conversation' ? require('./buddyConversation.smoke.cjs')() : null;
     ipcMain.handle('paperquay:invoke', (event, command, args) => {
       if (/^(github_sync_|app_update_)/.test(command)) return services.invoke(command, args);
+      if (conversation && command === 'ask_document_openai_compatible_stream') return conversation.reply(event, args);
       if (overviewQueue && command === 'ask_document_openai_compatible_stream') return draftTest.reply(event, args);
       if (overviewQueue && command === 'summarize_document_openai_compatible') return overviewQueue.generate(args.options);
       if (overviewQueue && command === 'library_update_paper' && args.request.aiSummary) {
@@ -214,6 +221,8 @@ if (!process.versions.electron) {
     } else {
       ipcMain.handle('paperquay:window-control', () => 'normal');
     }
+    const folders = conversation && require('./folderTree.smoke.cjs');
+    if (folders) await folders.seed(backend);
     await window.loadFile(dist);
     const themeScript = await window.webContents.executeJavaScript(`(() => {
       const mark = performance.getEntriesByName('readex-theme-ready', 'mark')[0];
@@ -228,6 +237,16 @@ if (!process.versions.electron) {
     }, 180);
     try {
       await services.exercisePrompt(window.webContents);
+      if (conversation) {
+        await folders.exercise(window.webContents, backend);
+        await conversation.exercise(window.webContents);
+        assert.deepEqual(unexpected, []);
+        return;
+      }
+      if (process.env.READEX_NOTES_ONLY === '1') {
+        await require('./notesWorkspace.smoke.cjs')(window, backend);
+        return;
+      }
       await exerciseChrome(window);
       const organize = require('./buddyOrganize.smoke.cjs');
       await window.webContents.executeJavaScript('(' + organize.toString() + ')(true)', true);
@@ -313,6 +332,9 @@ if (!process.versions.electron) {
       assert.equal(linked.userNote, 'Existing notes');
       assert.notEqual(linked.attachments[0].storedPath, upload);
       assert.deepEqual(fs.readFileSync(linked.attachments[0].storedPath), fs.readFileSync(upload));
+      // Simulated restart leaves the modal open, so run the directory keyboard
+      // checks before the settings test takes ownership of Escape.
+      await require('./notesWorkspace.smoke.cjs')(window, backend);
       await services.exercise(window.webContents);
       // A capture still pending when the renderer reloads can be orphaned by Chromium.
       clearInterval(redraw);
@@ -354,7 +376,7 @@ if (!process.versions.electron) {
 async function printSample(BrowserWindow, file, doi) {
   const pages = [
     '1 Introduction\nThis study compares approaches to document search. See Figure 1. We measure mean reciprocal rank (MRR).',
-    '2 Method\n2.1 Context\nThe score combines lexical relevance and a position prior.',
+    '2 Method\n2.1 Context\nThe score combines lexical relevance and a position prior.\nWe report MRR.',
     '3 Training\nThe training split contains six collections.\nFigure 1. Trends across the training collections.',
     '4 Ablation\nRemoving the position prior decreases recall from 81 percent to 69 percent.',
   ];
@@ -797,6 +819,17 @@ async function exerciseReader() {
   await click('[data-src-page="4"]');
   await until(() => onPage(4) && exact(), 'second source jump');
   await wait(550);
+  fill('为什么这几行差这么多？');
+  const switchFocus = () => el('[data-switch-buddy-focus]');
+  await until(() => switchFocus()?.innerText.includes('p.2'), 'follow current page across a page change');
+  switchFocus().click();
+  await until(() => switchFocus()?.textContent.includes('p.4') && switchFocus().parentElement.textContent.includes('上轮'),
+    'use previous page while the PDF scrolls to page 4');
+  await wait(300);
+  if (!switchFocus()?.textContent.includes('p.4')) throw Error('Scrolling cleared the selected question context');
+  if (!onPage(4)) throw Error('Changing question context moved the PDF');
+  fill('');
+  await until(() => !switchFocus(), 'clear one-turn page override');
   await click('[data-reading-note=save]');
   const links = () => document.querySelectorAll('.pq-note-editor-compact [data-type=noteAnchorLink]');
   await until(() => links().length === 2, 'two inline source links');

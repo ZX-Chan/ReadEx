@@ -1,3 +1,4 @@
+import './pageLayout.css';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
 import type { ImmersiveControls } from './useReaderPanels';
 import { BookA, Calculator, Highlighter, MessageCircleQuestion, Maximize2, Minimize2, ScanLine } from 'lucide-react';
@@ -762,7 +763,7 @@ function ReaderWorkspace(props: ReaderWorkspaceProps) {
   }, [active, workspaceStage, props.pdfSource, room, onEnterImmersive]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--pq-bg-primary)]">
+    <div className="rx-document-reader flex h-full min-h-0 flex-col overflow-hidden bg-[var(--pq-bg-primary)]">
       {!immersiveReading ? (
         <ReaderWorkspaceHeader
           workspaceId={currentDocument.workspaceId}

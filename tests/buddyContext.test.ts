@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBuddyIndex, estimateTextTokens, excerptAttachedPdf, findReadingPassage, findTermOccurrences, readingFragments, tokenPrefix } from '../src/features/reader/buddyIndex.ts';
+import { readHeading, buildBuddyIndex, estimateTextTokens, excerptAttachedPdf, findReadingPassage, findTermOccurrences, readingFragments, tokenPrefix } from '../src/features/reader/buddyIndex.ts';
 import { planBuddyTurn, type BuddyTurn } from '../src/features/reader/buddyContext.ts';
 import { previousPageAnswer, searchBuddyChats } from '../src/features/reader/buddyHistory.ts';
 import { loadStoredNumber } from '../src/features/reader/readerWorkspaceShared.ts';
@@ -35,6 +35,12 @@ const history: DocumentChatMessage[] = [
     qaContext: { origin: 'pdf-text', retrievalState: 'disabled', reading: first.reading },
     reasoningContent: 'private scratch text' },
 ];
+
+test('initials in a byline are not appendix headings', () => {
+  assert.equal(readHeading('A. Lin · S. Chen · M. Zhou'), undefined);
+  assert.equal(readHeading('A. Lin, S. Chen and M. Zhou'), undefined);
+  assert.equal(readHeading('A. Experimental Setup'), 'A. Experimental Setup');
+});
 
 test('PDF gaps stay intact and article titles are not lettered headings', () => {
   assert.deepEqual([...index.pages.keys()], [1, 2, 3, 5, 6, 7]);

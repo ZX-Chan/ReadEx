@@ -42,6 +42,8 @@ export function readHeading(line: string): string | undefined {
   const text = line.replace(/\s+/g, ' ').trim().replace(/\s*[:：]$/, '');
   if (text.length > 88 || /[。!?！？;；=]|[.,，]$/.test(text)) return;
   if (commonHeading.test(text)) return text;
+  // A line of author initials can look like an appendix ("A. Lin · S. Chen").
+  if (/^[A-Z]\.\s+\p{Lu}/u.test(text) && /(?:[,·•&]|\band\b)\s*[A-Z]\.\s+\p{Lu}/u.test(text)) return;
   const numbered = text.match(/^(?:(?:[1-9]\d?(?:\.\d{1,2}){0,3}|[IVX]{2,5})(?:[.、)]\s*|\s+|(?=[\u3400-\u9fff]))|[A-Z][.、)]\s*|第[一二三四五六七八九十百\d]+[章节]\s*)(.+)$/u);
   if (numbered && /^[A-Z\u3400-\u9fff]/.test(numbered[1]) && numbered[1].length >= 2 &&
       numbered[1].split(' ').length <= 11) return text;

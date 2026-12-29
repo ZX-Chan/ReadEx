@@ -29,6 +29,7 @@ export interface NoteEditorDraft {
   baseUpdatedAt: number | null;
   savedSignature: string;
   draftSignature: string;
+  markdown?: string;
   title: string;
   tagText: string;
   color: string;

@@ -129,7 +129,8 @@ export type SummarySourceMode = "pdf-text" | "mineru-markdown";
 
 export type QaSourceMode = "pdf-text" | "mineru-markdown";
 
-export type LocalCliKind = "agy" | "claude" | "codex" | "pi" | "opencode" | "hermes";
+export const LOCAL_CLI_KINDS = ['agy', 'pi', 'hermes', 'claude', 'codex', 'opencode'] as const;
+export type LocalCliKind = (typeof LOCAL_CLI_KINDS)[number];
 
 export type OpenAICompatibleApiMode = "chat_completions" | "responses" | "local_cli";
 export type TranslationProvider = "microsoft-free" | "openai";
@@ -536,6 +537,7 @@ export interface DocumentChatMessage {
 
 export interface DocumentChatSession {
   id: string;
+  forkedFrom?: { sessionId: string; questionId: string; messageIndex: number };
   title: string;
   createdAt: number;
   updatedAt: number;

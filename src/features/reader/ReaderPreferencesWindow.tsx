@@ -7,6 +7,7 @@ import { useSyncEditor } from './readerPreferencesSyncSection';
 import { findPreferences } from './preferenceSearch';
 import './preferences.css';
 
+import { useTabMarker } from '../../hooks/usePanelMotion';
 import { useWheelScrollDelegate } from '../../hooks/useWheelScrollDelegate';
 import { pickLocaleText, type PreferencesSectionKey } from './readerShared';
 import {
@@ -46,6 +47,7 @@ export default function ReaderPreferencesWindow({
   const syncVisible = open && activeSection === 'sync' && (!searching || !!hit);
   const syncEditor = useSyncEditor(syncVisible, l);
   const sidebarRef = useRef<HTMLElement | null>(null);
+  useTabMarker(sidebarRef, open ? (searching ? target ?? null : activeSection) : null);
   const contentRef = useRef<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const handleSidebarWheelCapture = useWheelScrollDelegate({ rootRef: sidebarRef });
@@ -231,7 +233,7 @@ export default function ReaderPreferencesWindow({
                 </div>
               ) : (
                 <>
-                  <h2 className="mb-4 text-pq-md font-semibold tracking-tight text-[var(--pq-text)]">{current?.title}</h2>
+                  <h2 key={activeSection} className="rx-section-title mb-4 text-pq-md font-semibold tracking-tight text-[var(--pq-text)]">{current?.title}</h2>
                   <ReaderPreferencesContent activeSection={activeSection} syncEditor={syncEditor} l={l} settings={settings} {...contentProps} />
                 </>
               )}

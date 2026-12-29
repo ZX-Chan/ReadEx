@@ -24,6 +24,7 @@ export interface ReadingPosition {
 }
 
 export interface BuddyTurn {
+  focusChoice?: 'previous' | 'viewport';
   index: BuddyIndex;
   position: ReadingPosition;
   pinned?: ReadingPosition | null;
@@ -40,6 +41,7 @@ export interface BuddyTurn {
 }
 
 export interface BuddyPlan {
+  alternateFocus?: { source: 'previous' | 'viewport'; page: number };
   reading: BuddyReadingContext;
   documentText: string;
   history: DocumentChatMessage[];
@@ -81,7 +83,7 @@ function referencedPages(text: string) {
 }
 
 const followUp = /^(?:那|那么|还|接着|继续|进一步|为什么|举个例子|换个|再|如果|假如|上面|刚才|前面|它|其中|上述|第二|第三|对应|所以|也就是说|有没|能否|是否|how about|what (?:about|if)|why\b|and\b|then\b|so\b|does it|can you|explain further|continue)|(?:这一步|这一项|第[一二三四五\d]+项|上一个|刚刚|previous|your answer|that term)/i;
-const deictic = /(?:本页|这一?页|现在这|这里|此处|当前|这[个一]?(?:图|张图|段|表|节|部分|公式|个符号|行|句话)|\b(?:here|this (?:page|passage|paragraph|formula|equation|section|table|figure)|current page)\b)/i;
+const deictic = /(?:本页|这一?页|现在这|这里|此处|当前|这些|这几(?:个|行|段|张|句|项|组|列)|这[个一]?(?:图|张图|段|表|节|部分|公式|个符号|行|句话)|\b(?:here|this (?:page|passage|paragraph|formula|equation|section|table|figure|row|line)|these (?:rows|lines|paragraphs|columns|figures|tables)|current page)\b)/i;
 const globalQuestion = /全文|整篇|这篇|概要|概述|概括|总结|贡献|审稿|综述|复现|组会|研究问题|核心|创新|有什么局限|主要发现|summary|summari[sz]e|overview|entire paper|contribution|review the paper|reproduc/i;
 const sectionQuestion = /这一?节|本节|这一?章|当前章节|this (section|chapter)/i;
 
@@ -139,6 +141,7 @@ function getFocus(turn: BuddyTurn) {
   let focus = position;
   let source: BuddyReadingContext['source'] = 'viewport';
   let offset: number | undefined;
+  let alternateFocus: BuddyPlan['alternateFocus'];
   if (references.length) {
     focus = { page: references[0].page, offset: references[0].offset };
     source = 'explicit';
@@ -155,10 +158,18 @@ function getFocus(turn: BuddyTurn) {
   } else if (pinned) {
     focus = pinned;
     source = 'pinned';
-  } else if (scope === 'auto' && lastReading && lastReading.scope !== 'attachments' && !deictic.test(question) && followUp.test(question.trim())) {
-    focus = { page: lastReading.page };
-    offset = lastReading.offset;
-    source = 'previous';
+  } else if (scope === 'auto' && !attachments.length && lastReading && lastReading.scope !== 'attachments' &&
+      (deictic.test(question) || followUp.test(question.trim()))) {
+    const canSwitch = lastReading.page !== position.page && index.pages.has(lastReading.page) && index.pages.has(position.page);
+    const usePrevious = turn.focusChoice ? turn.focusChoice === 'previous' : !deictic.test(question);
+    if (usePrevious) {
+      focus = { page: lastReading.page };
+      offset = lastReading.offset;
+      source = 'previous';
+    }
+    if (canSwitch) alternateFocus = usePrevious
+      ? { source: 'viewport', page: position.page }
+      : { source: 'previous', page: lastReading.page };
   }
   const guideQuote = focus.guided && focus.needle && (scope === 'auto' || scope === 'passage')
     ? guidedSentence(index, focus.page, focus.needle, focus.lineChar ?? 0)
@@ -171,7 +182,7 @@ function getFocus(turn: BuddyTurn) {
   // Reuse the short location hint. Never duplicate a long sentence in the prompt.
   const anchor = guideQuote ? Array.from(guideQuote.text).slice(0, 96).join('')
     : needle && passage?.text.includes(needle) ? needle : passage?.text.split('\n').find(line => line.length > 30)?.slice(0, 80);
-  return { page: focus.page, source, passage, scope, explicit, anchor, fragment, references, guideQuote };
+  return { page: focus.page, source, passage, scope, explicit, anchor, fragment, references, guideQuote, alternateFocus };
 }
 
 function selectPassages(turn: BuddyTurn, focus: ReturnType<typeof getFocus>) {
@@ -385,7 +396,7 @@ export function planBuddyTurn(turn: BuddyTurn): BuddyPlan {
       truncated: evidence.truncated,
     },
     documentText: evidence.text,
-    content, attachments, history: past.history,
+    content, attachments, history: past.history, alternateFocus: focus.alternateFocus,
     hasSection: Boolean(passage?.sectionId), fragment: focus.fragment, guideQuote: focus.guideQuote, issue, references: focus.references,
   };
 }

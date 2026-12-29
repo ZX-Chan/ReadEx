@@ -1,0 +1,187 @@
+/* Moving selection markers follow measured button edges, including when a
+   translated label changes length or a narrow window hides the labels. */
+.pq-top-workspaces, .rx-workspace-rail, .rx-assistant-rail,
+.pq-navigation-header [role="group"], .rx-prefs-nav {
+  position: relative;
+}
+[data-marker]::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  width: var(--rx-w);
+  height: 2px;
+  border-radius: 2px;
+  background: var(--pq-accent);
+  translate: var(--rx-x) var(--rx-y);
+  transition: translate var(--pq-motion-slow), width var(--pq-motion), height var(--pq-motion);
+}
+.pq-top-workspaces[data-marker]::before,
+.pq-navigation-header [data-marker]::before {
+  --rx-inset: 8px;
+  left: var(--rx-inset);
+  top: auto;
+  bottom: -1px;
+  width: calc(var(--rx-w) - 2 * var(--rx-inset));
+  translate: var(--rx-x) 0;
+}
+.pq-navigation-header [data-marker]::before { --rx-inset: 5px; bottom: 0; }
+.rx-workspace-rail[data-marker]::before {
+  top: .625rem;
+  width: 2px;
+  height: calc(var(--rx-h) - 1.25rem);
+}
+.rx-assistant-rail { isolation: isolate; }
+.rx-assistant-rail[data-marker]::before {
+  height: var(--rx-h);
+  z-index: -1;
+  border-radius: var(--pq-radius-sm);
+  background: var(--pq-accent-soft);
+}
+.rx-prefs-nav[data-marker] button[aria-current="true"]::before { display: none; }
+.rx-prefs-nav[data-marker]::before {
+  width: 2px;
+  height: 15px;
+  top: calc((var(--rx-h) - 15px) / 2);
+}
+@media (max-width: 767px) {
+  .rx-prefs-nav[data-marker]::before {
+    top: calc(var(--rx-h) - 2px);
+    left: calc(var(--rx-w) * .12);
+    width: calc(var(--rx-w) * .76);
+    height: 2px;
+  }
+}
+
+/* The rail remains clickable while the panel closes. During manual resizing
+   the inner content and the hit target track the pointer without easing. */
+.pq-reader-sidebar-panel:not([data-resizing]), .rx-notes-outline {
+  transition: width var(--pq-motion-slow), opacity var(--pq-motion);
+}
+.pq-reader-sidebar-panel[data-closing], .rx-notes-outline[data-closing] {
+  opacity: 0;
+  width: 0;
+  pointer-events: none;
+}
+.rx-notes-outline, .rx-notes-outline > aside { width: clamp(244px, 22vw, 300px); }
+@starting-style {
+  .rx-notes-outline { width: 0; opacity: 0; }
+}
+.rx-assistant-body > :not([hidden]), .pq-navigation-body, .pq-navigation-pages {
+  animation: pq-view-in 135ms ease-out;
+}
+.pq-pdf-navigation, [data-drawer] > div {
+  --rx-edge: -14px;
+  transition: translate var(--pq-motion-slow), opacity var(--pq-motion);
+}
+[data-drawer="right"] > div { --rx-edge: 14px; }
+[data-drawer] { transition: opacity var(--pq-motion); }
+[data-drawer][data-closing], .pq-pdf-navigation[data-closing] {
+  pointer-events: none;
+  opacity: 0;
+}
+/* Release docked space once on close. Never resize the PDF on every frame
+   of the outline animation. */
+.pq-navigation-frame .pq-pdf-navigation[data-closing] { position: absolute; }
+.pq-pdf-navigation[data-closing], [data-drawer][data-closing] > div {
+  translate: var(--rx-edge) 0;
+  transition-duration: 130ms;
+}
+@starting-style {
+  [data-drawer], .pq-pdf-navigation { opacity: 0; }
+  .pq-pdf-navigation, [data-drawer] > div { translate: var(--rx-edge) 0; }
+}
+
+/* Small surfaces. Use individual transform properties to preserve centering
+   and avoid moving page anchors or changing the dimensions used for menus. */
+@keyframes rx-reveal {
+  from { opacity: .15; translate: 0 5px; }
+}
+@keyframes rx-ink {
+  from { opacity: .62; translate: 0 2px; }
+}
+@keyframes rx-acknowledge {
+  from { opacity: .5; scale: .78; }
+  60% { scale: 1.09; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes rx-check {
+  from { stroke-dashoffset: 26; }
+  to { stroke-dashoffset: 0; }
+}
+dialog[data-local-dialog]:not(.pq-popover-in)[open] {
+  animation: rx-reveal var(--pq-motion);
+}
+dialog[data-local-dialog][open]::backdrop { animation: pq-fade-in 130ms ease-out; }
+.rx-section-title, [data-note-preview] > header h2,
+[data-tab-track] [data-active-tab="true"], .rx-question-editor {
+  animation: rx-ink var(--pq-motion);
+}
+.pq-navigation-feedback, .pq-attachment-item, .rx-saved-question,
+[data-chat-latest], .pq-navigation-controls:not([hidden]) {
+  animation: rx-reveal var(--pq-motion);
+}
+.pq-reader-sidebar-chat-area :is(.pq-ask-submit:enabled, [data-stop-reply]) > svg,
+.pq-reading-pin[aria-pressed="true"] > svg,
+.pq-navigation-controls button[aria-pressed="true"] > svg,
+.pq-inspector-tools button[aria-pressed="true"] > svg,
+[data-annotation-color][aria-pressed="true"], .pq-pdf-color-menu > span,
+.rx-scene-caption > svg {
+  animation: rx-acknowledge 205ms ease-out;
+}
+:is(.pq-reader-sidebar-chat-area, .pq-paper-inspector) button > .lucide-check path {
+  stroke-dasharray: 26;
+  animation: rx-check 185ms ease-out;
+}
+:is(.pq-icon-button, .pq-pdf-toolbar button, .pq-inspector-tools button,
+    .rx-assistant-rail button, .pq-navigation-controls button, .pq-ask-submit) > svg {
+  transition: scale var(--pq-motion-fast);
+}
+:is(.pq-icon-button, .pq-pdf-toolbar button, .pq-inspector-tools button,
+    .rx-assistant-rail button, .pq-navigation-controls button, .pq-ask-submit):enabled:active > svg {
+  scale: .88;
+  transition-duration: 65ms;
+}
+.pq-buddy-prompts button > svg:last-child { transition: translate var(--pq-motion); }
+.pq-buddy-prompts button:is(:hover, :focus-visible) > svg:last-child { translate: 2px -2px; }
+[data-annotation-color] { transition: scale var(--pq-motion-fast), border-color var(--pq-motion); }
+[data-annotation-color]:hover { scale: 1.12; }
+.rx-switch { transition: background-color var(--pq-motion); }
+.rx-switch::after, .rx-desk-options summary > svg:last-child,
+details[data-venue-proof] summary > svg:last-child { transition: transform var(--pq-motion); }
+.rx-thumbnail { overflow: hidden; }
+.rx-thumbnail > svg { transition: scale var(--pq-motion-slow); }
+.rx-scenes button:is(:hover, :focus-visible) .rx-thumbnail > svg { scale: 1.035; }
+
+/* Native details retain keyboard and focus behavior during disclosure. */
+:is(.rx-desk-options, details[data-venue-proof])::details-content {
+  interpolate-size: allow-keywords;
+  block-size: 0;
+  opacity: 0;
+  overflow: clip;
+  transition: block-size var(--pq-motion-slow), opacity var(--pq-motion),
+    content-visibility 220ms allow-discrete;
+}
+:is(.rx-desk-options, details[data-venue-proof])[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+
+/* One track per branch, never one animation per row. Zero-height branches
+   release their contents after transition completion, including on cancel. */
+[data-fold] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--pq-motion), opacity var(--pq-motion-fast);
+}
+[data-fold="closed"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+[data-fold] > div { min-height: 0; overflow: hidden; }
+[data-branch-toggle] > svg { transition: transform var(--pq-motion); }
+[data-branch-toggle][aria-expanded="true"] > svg { transform: rotate(90deg); }

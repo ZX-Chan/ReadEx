@@ -1,3 +1,4 @@
+import { normalizeDoi } from '../../../electron/backend/publicationIdentifiers.mjs';
 import { DEFAULT_MARGIN_ANNOTATION_PROMPT_EN, DEFAULT_MARGIN_ANNOTATION_PROMPT_ZH } from './buddyPrompts.ts';
 import type { LiteraturePaper } from '../../types/library';
 import type { BuddyLensPrompts, DocumentChatAttachment } from '../../types/reader';
@@ -409,37 +410,47 @@ function normalizeMatchTitle(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ').trim();
 }
 
-export function matchLocalLibraryPaper(
-  ref: ParsedPdfReference,
-  allPapers: LiteraturePaper[],
-): LiteraturePaper | null {
-  const refNorm = normalizeMatchTitle(ref.searchTitle);
-  const rawNorm = normalizeMatchTitle(ref.rawText);
-  if (refNorm.length < 8) {
-    return null;
-  }
-
-  for (const paper of allPapers) {
-    const paperNorm = normalizeMatchTitle(paper.title);
-    if (paperNorm.length < 8) {
+/** Compare the entire candidate set. A title fragment is not an identifier. */
+export function resolveLocalReference(ref: ParsedPdfReference, papers: LiteraturePaper[]) {
+  const dois = new Set((ref.rawText.match(/\b10\.\d{4,9}\/[^\s<>"，。；]+/gi) ?? [])
+    .map(normalizeDoi).filter(Boolean));
+  const doi = dois.size === 1 ? [...dois][0] : undefined;
+  const title = normalizeMatchTitle(ref.searchTitle);
+  const exact: LiteraturePaper[] = [];
+  const possible: LiteraturePaper[] = [];
+  const terms = new Set(title.split(' ').filter(word => word.length >= 3));
+  const titleStart = ref.rawText.indexOf(ref.searchTitle);
+  const authors = titleStart > 0 ? normalizeMatchTitle(ref.rawText.slice(0, titleStart)).split(' ') : [];
+  for (const paper of papers) {
+    const key = normalizeDoi(paper.doi) || (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(paper.url || '') ? normalizeDoi(paper.url) : '');
+    if (key && dois.size) {
+      if (dois.has(key)) (doi ? exact : possible).push(paper);
       continue;
     }
-    if (paperNorm === refNorm || (paperNorm.length >= 16 && rawNorm.includes(paperNorm))) {
-      return paper;
-    }
-    const refTokens = new Set(refNorm.split(' ').filter((w) => w.length >= 3));
-    const paperTokens = new Set(paperNorm.split(' ').filter((w) => w.length >= 3));
-    if (refTokens.size >= 3 && paperTokens.size >= 3) {
-      let overlap = 0;
-      for (const t of paperTokens) {
-        if (refTokens.has(t)) overlap += 1;
-      }
-      if (overlap / Math.max(refTokens.size, paperTokens.size) >= 0.82) {
-        return paper;
-      }
+    const candidate = normalizeMatchTitle(paper.title);
+    if (candidate.length < 8 || title.length < 8) continue;
+    if (candidate === title) {
+      const yearMatches = !ref.year || !paper.year || String(paper.year) === ref.year;
+      const surnames = (paper.authors ?? []).map(a => normalizeMatchTitle(a.name ?? '').split(' ').pop() ?? '')
+        .filter(name => name.length >= 3);
+      const authorConflict = authors.some(name => name.length >= 3) && surnames.length && !surnames.some(name => authors.includes(name));
+      (dois.size || !yearMatches || authorConflict ? possible : exact).push(paper);
+    } else if (terms.size >= 3) {
+      const words = new Set(candidate.split(' ').filter(word => word.length >= 3));
+      const shared = [...words].filter(word => terms.has(word)).length;
+      if (shared / Math.max(words.size, terms.size) >= 0.82) possible.push(paper);
     }
   }
-  return null;
+  const sorted = (items: LiteraturePaper[]) => items.sort((a, b) => a.id.localeCompare(b.id));
+  return {
+    doi, conflictingIds: dois.size > 1,
+    paper: exact.length === 1 ? exact[0] : null,
+    candidates: exact.length === 1 ? [] : exact.length ? sorted(exact) : sorted(possible),
+  };
+}
+
+export function matchLocalLibraryPaper(ref: ParsedPdfReference, papers: LiteraturePaper[]) {
+  return resolveLocalReference(ref, papers).paper;
 }
 
 export function buildAnnotationSummaryPrompt(input: {

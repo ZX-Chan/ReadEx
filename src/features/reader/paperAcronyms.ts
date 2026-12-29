@@ -70,14 +70,25 @@ export function matchAcronym(row: PaperAcronym, term: string) {
   return row.short === key || row.long.toLowerCase() === key.toLowerCase();
 }
 
-/** Only run on an explicit lookup. No dictionary or cross-paper guesses. */
+/** A quick selection only reveals the short form as printed in this paper. */
+export function inlineAcronyms(index: BuddyIndex, term: string) {
+  if (term.length > 24) return [];
+  const short = clean(term);
+  return abbreviation(short) ? paperAcronyms(index).filter(row => row.short === short) : [];
+}
 export function paperAcronyms(index: BuddyIndex): readonly PaperAcronym[] {
   const stored = cache.get(index);
   if (stored) return stored;
   const seen = new Set<string>();
   const rows: PaperAcronym[] = [];
+  let inReferences = false;
   for (const { number, text } of index.pages.values()) {
-    for (const paragraph of text.split(/\r?\n\s*\r?\n/)) {
+    const body = text.split(/\r?\n/).map(line => {
+      if (/^\s*(?:#{1,6}\s*)?(?:\d+\.?\s*)?(?:references|bibliography|参考文献)\s*[:：]?\s*$/i.test(line)) inReferences = true;
+      else if (/^\s*(?:#{1,6}\s*)?(?:appendix\b|appendices\b|附录)/i.test(line)) inReferences = false;
+      return inReferences ? '' : line;
+    }).join('\n');
+    for (const paragraph of body.split(/\r?\n\s*\r?\n/)) {
       const line = clean(paragraph.replace(/([-‐‑])\s*\r?\n\s*(?=[A-Za-z])/g, '$1'));
       for (const m of line.matchAll(/\(([^()]{2,180})\)/g)) {
         const from = Math.max(0, m.index! - 200);

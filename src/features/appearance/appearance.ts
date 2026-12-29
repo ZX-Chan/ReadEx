@@ -18,6 +18,7 @@ interface SceneryPlan {
 }
 
 export interface Appearance {
+  readerLayout: 'classic' | 'page';
   scene: Scene;
   previousScenery: SceneryPlan | null;
   nightScene: Illustration | null;
@@ -47,6 +48,7 @@ export const sceneNames: Record<Scene, [string, string]> = {
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
+  readerLayout: 'classic',
   scene: 'pine', previousScenery: null, nightScene: null, nickname: '', showCat: true, companion: 'cat', companionName: '',
   daily: false, rotation: SCENES, cycleOffset: 0,
   motion: true, compact: false,
@@ -101,6 +103,7 @@ export function normalizeAppearance(value: unknown): Appearance {
       nightScene: previous.daily !== true && previous.nightScene && SCENES.includes(previous.nightScene)
         ? previous.nightScene : null,
     } : null,
+    readerLayout: data.readerLayout === 'page' ? 'page' : 'classic',
     scene, daily: data.daily === true && scene !== 'classic', rotation,
     cycleOffset: typeof offset === 'number' && Number.isInteger(offset) && offset >= 0 && offset < rotation.length ? offset : 0,
     nightScene: scene !== 'classic' && !data.daily && SCENES.includes(data.nightScene as Illustration) ? data.nightScene! : null,

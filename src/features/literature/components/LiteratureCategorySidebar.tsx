@@ -1,7 +1,7 @@
 import clsx from 'clsx';
 import { DeskLink } from '../../desk/ReadingDeskPanel';
 import { DeskCat } from '../../desk/DeskCat';
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDown,
@@ -35,6 +35,8 @@ import {
   setCategoryColor,
   type CategoryColorMap,
 } from '../../../utils/categoryColors';
+import { Fold, navigateBranch, useDragExpand } from '../../../components/Fold';
+import { groupOutline, type OutlineNode } from '../../../utils/folderTree';
 import { FloatingMenuSurface } from '../../../components/FloatingMenuSurface';
 import { useWheelScrollDelegate } from '../../../hooks/useWheelScrollDelegate';
 import {
@@ -113,7 +115,8 @@ export default function LiteratureCategorySidebar({
   const [viewContextMenu, setViewContextMenu] = useState<{ x: number; y: number; view: SavedLibraryView } | null>(null);
   const [collapsedCategoryIds, setCollapsedCategoryIds] = useState<Set<string>>(() => new Set());
   const [draggingCategoryId, setDraggingCategoryId] = useState<string | null>(null);
-  const draggingCategoryIdRef = useRef<string | null>(null);
+  const cancelDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelDrag.current?.(), []);
   const suppressClickCategoryIdRef = useRef<string | null>(null);
   const [dragGhost, setDragGhost] = useState<{ name: string; x: number; y: number; color: string | null } | null>(null);
   const [dragOverCategoryId, setDragOverCategoryId] = useState<string | null>(null);
@@ -151,31 +154,10 @@ export default function LiteratureCategorySidebar({
       .filter((category) => category.parentId)
       .map((category) => category.parentId as string),
   );
-  const visibleCategories = (() => {
-    let collapsedDepth: number | null = null;
-
-    return categories.filter((category) => {
-      if (collapsedDepth !== null) {
-        if (category.depth > collapsedDepth) {
-          return false;
-        }
-
-        collapsedDepth = null;
-      }
-
-      if (!category.isSystem && collapsedCategoryIds.has(category.id)) {
-        collapsedDepth = category.depth;
-      }
-
-      return true;
-    });
-  })();
-  const systemCategories = visibleCategories.filter(
-    (category) => category.isSystem || category.systemKey,
-  );
-  const userCategories = visibleCategories.filter(
-    (category) => !category.isSystem && !category.systemKey,
-  );
+  const systemCategories = categories.filter(category => category.isSystem || category.systemKey);
+  const userCategories = useMemo(() => groupOutline(
+    categories.filter(category => !category.isSystem && !category.systemKey),
+  ), [categories]);
   const contextMenuCategoryHasChildren =
     contextMenu?.category ? categoryIdsWithChildren.has(contextMenu.category.id) : false;
 
@@ -193,7 +175,7 @@ export default function LiteratureCategorySidebar({
     });
   };
 
-  const expandCategory = (categoryId: string) => {
+  const expandCategory = useCallback((categoryId: string) => {
     setCollapsedCategoryIds((current) => {
       if (!current.has(categoryId)) {
         return current;
@@ -203,7 +185,10 @@ export default function LiteratureCategorySidebar({
       next.delete(categoryId);
       return next;
     });
-  };
+  }, []);
+
+  const expandTarget = externalDragOverCategoryId ?? (dragDropPosition === 'inside' ? dragOverCategoryId : null);
+  useDragExpand(expandTarget && collapsedCategoryIds.has(expandTarget) ? expandTarget : null, expandCategory);
 
   const openContextMenu = (
     event: MouseEvent,
@@ -245,6 +230,11 @@ export default function LiteratureCategorySidebar({
     if (category.isSystem || event.button !== 0) return;
     if ((event.target as HTMLElement | null)?.closest('[data-category-chevron="true"]')) return;
 
+    cancelDrag.current?.();
+    suppressClickCategoryIdRef.current = null;
+    const pointerId = event.pointerId;
+    const previousCursor = document.body.style.cursor;
+    const previousSelection = document.body.style.userSelect;
     const startX = event.clientX;
     const startY = event.clientY;
     let started = false;
@@ -255,10 +245,13 @@ export default function LiteratureCategorySidebar({
     const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      draggingCategoryIdRef.current = null;
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('keydown', onKey, true);
+      cancelDrag.current = null;
+      if (!started) return;
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousSelection;
       setDraggingCategoryId(null);
       setDragGhost(null);
       setDragOverCategoryId(null);
@@ -266,13 +259,27 @@ export default function LiteratureCategorySidebar({
       setRootDragOver(false);
     };
 
+    const cancel = () => {
+      if (started) suppressClickCategoryIdRef.current = category.id;
+      cleanup();
+    };
+    const onCancel = (e: PointerEvent) => {
+      if (e.pointerId === pointerId) cancel();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (!started || e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    };
+
     const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
       const dx = moveEvent.clientX - startX;
       const dy = moveEvent.clientY - startY;
       if (!started) {
         if (Math.hypot(dx, dy) < 5) return;
         started = true;
-        draggingCategoryIdRef.current = category.id;
         setDraggingCategoryId(category.id);
         document.body.style.cursor = 'grabbing';
         document.body.style.userSelect = 'none';
@@ -285,19 +292,18 @@ export default function LiteratureCategorySidebar({
         color: effectiveHex,
       });
 
-      const rowNodes = Array.from(
-        rootRef.current?.querySelectorAll<HTMLElement>('[data-paperquay-category-drop-id]') ?? [],
-      );
-      const sidebarRect = rootRef.current?.getBoundingClientRect();
-      const withinSidebarX =
-        !sidebarRect || (moveEvent.clientX >= sidebarRect.left && moveEvent.clientX <= sidebarRect.right);
-
+      // Respect clipping during a fold. Measuring every child row here can
+      // both force layout and identify a currently invisible drop target.
+      const root = rootRef.current;
+      const sidebarRect = root?.getBoundingClientRect();
+      const withinSidebarX = sidebarRect && moveEvent.clientX >= sidebarRect.left && moveEvent.clientX <= sidebarRect.right;
+      const rowSelector = '[data-paperquay-category-drop-id]';
       let matchedRow: HTMLElement | null = null;
-      if (withinSidebarX && rowNodes.length > 0) {
-        for (const el of rowNodes) {
-          const rect = el.getBoundingClientRect();
-          if (moveEvent.clientY >= rect.top - 2 && moveEvent.clientY <= rect.bottom + 2) {
-            matchedRow = el;
+      if (withinSidebarX) {
+        for (const offset of [0, -2, 2]) {
+          const row = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY + offset)?.closest<HTMLElement>(rowSelector);
+          if (row && root?.contains(row) && !row.closest('[inert]')) {
+            matchedRow = row;
             break;
           }
         }
@@ -335,7 +341,9 @@ export default function LiteratureCategorySidebar({
         }
       }
 
-      const lastRowRect = rowNodes.length > 0 ? rowNodes[rowNodes.length - 1].getBoundingClientRect() : null;
+      const rowNodes = withinSidebarX && category.parentId
+        ? Array.from(root?.querySelectorAll<HTMLElement>(rowSelector) ?? []).filter(row => !row.closest('[inert]')) : [];
+      const lastRowRect = rowNodes[rowNodes.length - 1]?.getBoundingClientRect();
       const clearlyBelowList = Boolean(
         withinSidebarX &&
           category.parentId &&
@@ -351,7 +359,8 @@ export default function LiteratureCategorySidebar({
       }
     };
 
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
       const targetId = activeTargetId;
       const pos = activePos;
       const dropToRoot = overRoot;
@@ -367,6 +376,7 @@ export default function LiteratureCategorySidebar({
       }, 80);
 
       if (targetId) {
+        if (pos === 'inside') expandCategory(targetId);
         if (onCategoryReorder) {
           onCategoryReorder(category.id, targetId, pos);
         } else {
@@ -379,7 +389,10 @@ export default function LiteratureCategorySidebar({
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', cancel);
+    window.addEventListener('keydown', onKey, true);
+    cancelDrag.current = cancel;
   };
 
   const handleCategoryRowDrop = (
@@ -403,8 +416,7 @@ export default function LiteratureCategorySidebar({
   const hasDragType = (event: DragEvent, type: string) =>
     Array.from(event.dataTransfer.types).includes(type);
 
-  const renderCategoryRow = (category: FlatLiteratureCategory) => {
-    const hasChildren = categoryIdsWithChildren.has(category.id);
+  const renderCategoryRow = (category: FlatLiteratureCategory, hasChildren: boolean) => {
     const collapsed = hasChildren && collapsedCategoryIds.has(category.id);
     const canDropOnCategory = !category.isSystem;
     const isCategoryDragOver = dragOverCategoryId === category.id;
@@ -470,8 +482,28 @@ export default function LiteratureCategorySidebar({
             <span className="h-[2px] flex-1 bg-[var(--pq-accent)]" />
           </div>
         ) : null}
+        {hasChildren && (
+          <button
+            type="button"
+            data-category-chevron="true"
+            data-branch-toggle
+            aria-expanded={!collapsed}
+            aria-label={(collapsed ? l('展开', 'Expand') : l('收起', 'Collapse')) + ' ' + category.name}
+            title={collapsed ? l('展开', 'Expand') : l('收起', 'Collapse')}
+            className={clsx(
+              'absolute z-10 flex h-6 w-5 items-center justify-center rounded-[var(--pq-radius-sm)] transition-colors hover:bg-[var(--pq-active)]',
+              isSelected ? 'text-[var(--pq-accent)]' : 'text-[var(--pq-text-faint)]',
+            )}
+            style={{ left: 4 + category.depth * 16 }}
+            onClick={() => toggleCategoryCollapse(category.id)}
+            onContextMenu={event => openContextMenu(event, category)}
+          >
+            <ChevronRight size={13} strokeWidth={2} />
+          </button>
+        )}
         <button
           type="button"
+          data-branch-label={!category.isSystem || undefined}
           onClick={() => {
             if (suppressClickCategoryIdRef.current === category.id) {
               suppressClickCategoryIdRef.current = null;
@@ -501,38 +533,7 @@ export default function LiteratureCategorySidebar({
           aria-current={isSelected ? 'page' : undefined}
         >
           <span className="flex min-w-0 items-center gap-2">
-            {!category.isSystem ? (
-              hasChildren ? (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  data-category-chevron="true"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    toggleCategoryCollapse(category.id);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      toggleCategoryCollapse(category.id);
-                    }
-                  }}
-                  title={collapsed ? l('展开', 'Expand') : l('折叠', 'Collapse')}
-                  className={clsx(
-                    'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[var(--pq-radius-sm)] transition-colors hover:bg-[var(--pq-active)]',
-                    isSelected ? 'text-[var(--pq-accent)]' : 'text-[var(--pq-text-faint)]',
-                  )}
-                >
-                  <ChevronRight
-                    className={clsx('h-3 w-3 transition-transform', !collapsed && 'rotate-90')}
-                    strokeWidth={2}
-                  />
-                </span>
-              ) : (
-                <span aria-hidden="true" className="inline-block h-4 w-4 shrink-0" />
-              )
-            ) : null}
+            {!category.isSystem && <span aria-hidden="true" className="inline-block h-4 w-4 shrink-0" />}
             <span
               className={clsx(
                 'shrink-0',
@@ -581,6 +582,17 @@ export default function LiteratureCategorySidebar({
     );
   };
 
+  const renderBranch = ({ item, children }: OutlineNode<FlatLiteratureCategory>): JSX.Element => (
+    <div key={item.id} data-branch>
+      {renderCategoryRow(item, children.length > 0)}
+      {children.length > 0 && (
+        <Fold open={!collapsedCategoryIds.has(item.id)}>{() => (
+          <div className="space-y-0.5 pt-0.5">{children.map(renderBranch)}</div>
+        )}</Fold>
+      )}
+    </div>
+  );
+
   return (
     <aside
       ref={rootRef}
@@ -609,7 +621,7 @@ export default function LiteratureCategorySidebar({
             ) : null}
           </div>
           <div className="space-y-0.5">
-            {systemCategories.map(renderCategoryRow)}
+            {systemCategories.map(item => renderCategoryRow(item, false))}
             <DeskLink onClose={onClose} />
           </div>
         </div>
@@ -678,8 +690,8 @@ export default function LiteratureCategorySidebar({
             </button>
           </div>
           {userCategories.length > 0 ? (
-            <div className="space-y-0.5">
-              {userCategories.map(renderCategoryRow)}
+            <div className="space-y-0.5" onKeyDown={navigateBranch}>
+              {userCategories.map(renderBranch)}
             </div>
           ) : (
             <button

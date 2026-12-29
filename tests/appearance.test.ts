@@ -13,6 +13,14 @@ import {
   updateAppearance,
 } from '../src/features/appearance/appearance.ts';
 
+test('reader layout is optional, independent of scenery and safe to revert', () => {
+  assert.equal(normalizeAppearance({ scene: 'pine' }).readerLayout, 'classic');
+  assert.equal(normalizeAppearance({ readerLayout: 'unknown' }).readerLayout, 'classic');
+  const page = updateAppearance(defaults, { readerLayout: 'page' });
+  assert.equal(updateAppearance(page, { scene: 'classic' }).readerLayout, 'page');
+  assert.deepEqual(updateAppearance(page, { readerLayout: 'classic' }), defaults);
+});
+
 const at = (hours: number, minutes = 0, day = 30) => new Date(2026, 11, day, hours, minutes);
 
 test('appearance keeps existing modes and recovers from malformed local preferences', () => {

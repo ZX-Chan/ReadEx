@@ -6,7 +6,7 @@ import { emptyDraft, hasDraftContent, restoreUnsent, swapDraft, type Draft, type
 // capture the chat id so a late upload or failed request returns to its owner.
 export function useBuddyDraft(sessionId: string) {
   const [drafts, setDrafts] = useState<Map<string, Draft>>(() => new Map());
-  const unsent = [...drafts.values()].some(item => hasDraftContent(item) || item.saved.length || item.loadingAttachments);
+  const unsent = [...drafts.values()].some(item => hasDraftContent(item) || item.edit || item.saved.length || item.loadingAttachments);
   useEffect(() => unsent ? registerUnsentBuddyDraft() : undefined, [unsent]);
   const draft = drafts.get(sessionId) ?? emptyDraft;
   const updateDraft = useCallback((id: string, transform: (draft: Draft) => Draft) => {
@@ -38,7 +38,7 @@ export function useBuddyDraft(sessionId: string) {
     }
     return {
       setLoadingAttachments: setter('loadingAttachments'), setScope: setter('scope'),
-      setSections: setter('sections'),
+      setSections: setter('sections'), setPinned: setter('pinned'), setEdit: setter('edit'),
       setQaInput: setter('input'), setQaAttachments: setter('attachments'), setQaError: setter('error'),
     };
   }, [sessionId, updateDraft]);
@@ -52,7 +52,7 @@ export function useBuddyDraft(sessionId: string) {
     });
   }, []);
   return {
-    ...actions, drafts, swapSaved, seedDraft, restoreFailed, scope: draft.scope, sections: draft.sections, loadingAttachments: draft.loadingAttachments,
+    ...actions, drafts, swapSaved, seedDraft, restoreFailed, pinned: draft.pinned ?? null, scope: draft.scope, sections: draft.sections, loadingAttachments: draft.loadingAttachments,
     qaInput: draft.input, qaAttachments: draft.attachments, qaError: draft.error, discardDraft,
   };
 }
